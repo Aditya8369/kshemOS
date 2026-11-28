@@ -3272,3 +3272,83 @@ class VoiceClusterNodeResponse(BaseModel):
     linked_locations: List[str]
     incident_ids: List[str]
 
+
+# ============================================================================
+# TRAI TCCCPR SMS Header & DLT Template Spoofing Verifier Models
+# ============================================================================
+
+class SmsHeaderVerifyRequest(BaseModel):
+    header: str = Field(..., description="SMS sender header e.g. AD-SBIINB, VK-HDFCBK, or 10-digit mobile number")
+    message_body: str = Field(..., description="Full SMS message content for DLT template validation and URL scanning")
+    received_timestamp: Optional[str] = Field(None, description="ISO timestamp when SMS was received")
+    target_phone: Optional[str] = Field(None, description="Recipient phone number")
+
+
+class UrlRedirectHop(BaseModel):
+    hop_number: int
+    url: str
+    status_code: Optional[int] = None
+    destination: str
+
+
+class UnshortenedUrlTrace(BaseModel):
+    original_short_url: str
+    final_destination_url: str
+    final_domain: str
+    final_ip: Optional[str] = None
+    redirect_count: int = 0
+    redirect_chain: List[UrlRedirectHop] = Field(default_factory=list)
+    is_threat_domain: bool = False
+    is_legitimate_bank_domain: bool = False
+    threat_summary: Optional[str] = None
+
+
+class DltTemplateMatchResult(BaseModel):
+    template_matched: bool
+    template_id: Optional[str] = None
+    principal_entity_id: Optional[str] = None
+    principal_entity_name: Optional[str] = None
+    template_category: Optional[Literal["TRANSACTIONAL", "SERVICE_IMPLICIT", "SERVICE_EXPLICIT", "PROMOTIONAL", "UNREGISTERED_TAMPERED"]] = None
+    template_pattern: Optional[str] = None
+    extracted_variables: Dict[str, str] = Field(default_factory=dict)
+    tampering_detected: bool = False
+    tampering_reason: Optional[str] = None
+
+
+class SmsHeaderVerifyResponse(BaseModel):
+    header_raw: str
+    header_format_valid: bool
+    is_personal_10_digit_sim: bool
+    access_provider_code: Optional[str] = None
+    access_provider_name: Optional[str] = None
+    circle_code: Optional[str] = None
+    circle_name: Optional[str] = None
+    entity_header: Optional[str] = None
+    dlt_registered: bool = False
+    principal_entity_name: Optional[str] = None
+    principal_entity_id: Optional[str] = None
+    dlt_template_result: DltTemplateMatchResult
+    unshortened_urls: List[UnshortenedUrlTrace] = Field(default_factory=list)
+    classification: Literal[
+        "DLT_COMPLIANT_AUTHENTIC",
+        "ROGUE_PERSONAL_SIM_SMISHING",
+        "CRITICAL_DLT_SPOOF_SMISHING",
+        "DLT_TEMPLATE_MISMATCH_SPOOF",
+        "SUSPICIOUS_UNREGISTERED_HEADER"
+    ]
+    tcccpr_2018_violation: bool
+    tcccpr_statutory_reference: str
+    risk_score: float
+    risk_level: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW", "CLEAN"]
+    advisory_recommendation: str
+    mitigation_actions: List[str] = Field(default_factory=list)
+
+
+class UrlUnshortenRequest(BaseModel):
+    url: str = Field(..., description="Shortened URL to recursively resolve and trace")
+
+
+class UrlUnshortenResponse(BaseModel):
+    trace: UnshortenedUrlTrace
+
+
