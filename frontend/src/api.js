@@ -10,6 +10,13 @@ import {
 
 import { recordIncident } from './incidentStore.js';
 
+import {
+  sealNfcHardwareTokenLocally,
+  verifyNfcHardwareTokenLocally,
+  recordCustodyHandoverLocally,
+  getCustodyLedgerLocally,
+} from './fieldSeizureStore.js';
+
 // Money-trail analysis and offline fallback store
 import { defaultMoneyTrailStore } from './moneyTrailStore.js';
 export { MONEY_TRAIL_CHANGED_EVENT } from './moneyTrailStore.js';
@@ -1404,4 +1411,85 @@ export async function generateSection102PdfApi(payload = {}) {
   }
 
   return { success: true, filename, size: blob.size };
+}
+
+// ---------------------------------------------------------------------
+// CRYPTOGRAPHIC EVIDENCE CHAIN-OF-CUSTODY NFC TOKEN & LEDGER APIS
+// ---------------------------------------------------------------------
+
+export async function issueNfcChallengeApi(seizureId, nfcTokenUid, officerBadge = 'OFFICER') {
+  try {
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/nfc/challenge`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        seizure_id: seizureId,
+        nfc_token_uid: nfcTokenUid,
+        officer_badge: officerBadge,
+      }),
+    });
+    return await handle(res);
+  } catch {
+    const nonce = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+    return {
+      seizure_id: seizureId,
+      nfc_token_uid: (nfcTokenUid || '').toUpperCase(),
+      challenge_nonce: nonce,
+      challenge_issued_at_iso: new Date().toISOString(),
+      expected_algorithm: 'AES-128-CMAC',
+    };
+  }
+}
+
+export async function sealNfcTokenApi(payload) {
+  try {
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/nfc/seal`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return await handle(res);
+  } catch {
+    return sealNfcHardwareTokenLocally(payload);
+  }
+}
+
+export async function verifyNfcTokenApi(payload) {
+  try {
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/nfc/verify`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return await handle(res);
+  } catch {
+    return verifyNfcHardwareTokenLocally(payload);
+  }
+}
+
+export async function recordCustodyHandoverApi(payload) {
+  try {
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/custody/handover`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return await handle(res);
+  } catch {
+    return recordCustodyHandoverLocally(payload);
+  }
+}
+
+export async function getCustodyLedgerApi(seizureId) {
+  try {
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/records/${seizureId}/custody-ledger`;
+    const res = await fetch(url);
+    return await handle(res);
+  } catch {
+    return getCustodyLedgerLocally(seizureId);
+  }
 }
