@@ -2777,6 +2777,74 @@ class MoneyTrailNode(BaseModel):
     mule_hub_score: float = 0.0
     transfer_velocity_minutes: Optional[float] = None
     freeze_priority: str = "TIER_3_MONITOR"  # TIER_1_CRITICAL_RESTING, TIER_2_HIGH_VELOCITY, TIER_3_MONITOR
+    mule_score: float = 0.0  # 0.0 to 100.0 composite bottleneck score
+    pagerank: float = 0.0  # NetworkX PageRank score
+    betweenness_centrality: float = 0.0  # NetworkX Betweenness Centrality
+    community_cluster_id: Optional[str] = None  # Louvain community cluster (e.g. CLUSTER-01)
+    detected_archetypes: List[str] = Field(default_factory=list)  # RAPID_MICRO_CREDITS_SWEEP, DORMANT_ACCOUNT_REACTIVATION, HIGH_RISK_BORDER_CIRCLE_ROUTING
+
+
+class MuleBehavioralArchetype(BaseModel):
+    account_id: str
+    archetype_type: str  # RAPID_MICRO_CREDITS_SWEEP, DORMANT_ACCOUNT_REACTIVATION, HIGH_RISK_BORDER_CIRCLE_ROUTING, BOTTLENECK_MULE_HUB
+    severity: str  # CRITICAL, HIGH, MEDIUM
+    risk_score: float  # 0.0 to 100.0
+    matched_signals: List[str]
+    description: str
+    detected_at: str
+
+
+class NetworkCommunityCluster(BaseModel):
+    cluster_id: str
+    cluster_name: str
+    member_accounts: List[str]
+    total_volume_inr: float
+    internal_edge_count: int
+    primary_hub_account: Optional[str] = None
+    dominant_archetype: Optional[str] = None
+
+
+class NetworkClusterAnalysisResponse(BaseModel):
+    case_id: str
+    total_nodes: int
+    total_edges: int
+    louvain_communities_count: int
+    modularity_score: float
+    communities: List[NetworkCommunityCluster]
+    top_bottlenecks: List[Dict[str, Any]]
+    archetype_detections: List[MuleBehavioralArchetype]
+    analyzed_at_iso: str
+
+
+class PMLASection12STRExportRequest(BaseModel):
+    case_id: str = "CASE-2026-DELHI-01"
+    reporting_entity_id: str = "RE-KSHEMOS-LE-0091"
+    reporting_entity_name: str = "National Cyber Financial Fraud Triage Desk"
+    officer_name: str = "Inspector R. K. Sharma"
+    officer_badge_id: str = "CYBER-INV-7749"
+    police_station: str = "Special Cyber Crime Police Station, Central District, Delhi"
+    fir_number: Optional[str] = "FIR-2026-CYBER-8841"
+    include_all_accounts: bool = True
+    target_account_ids: Optional[List[str]] = None
+    export_format: str = "JSON"  # JSON | XML | BOTH
+
+
+class PMLASection12STRResponse(BaseModel):
+    report_reference_no: str
+    statutory_authority: str = "Section 12 Prevention of Money Laundering Act, 2002 (PMLA)"
+    fiu_ind_reporting_entity_id: str
+    case_id: str
+    fir_number: str
+    reporting_timestamp_iso: str
+    total_suspected_amount_inr: float
+    suspect_accounts_count: int
+    grounds_of_suspicion: List[str]
+    louvain_network_clusters: List[Dict[str, Any]]
+    suspicious_transactions: List[Dict[str, Any]]
+    suspicious_subjects: List[Dict[str, Any]]
+    str_json_payload: Dict[str, Any]
+    fiu_finnet_xml: str
+    hash_sha256: str
 
 
 class MoneyTrailHopFlow(BaseModel):
@@ -2857,6 +2925,8 @@ class MoneyTrailAnalysisResponse(BaseModel):
     edges: List[MoneyTrailHopFlow]
     sankey_data: SankeyDiagramData
     section_102_schedule: Section102CrPCScheduleResponse
+    network_clusters: Optional[List[Dict[str, Any]]] = None
+    bottleneck_mule_nodes: Optional[List[str]] = None
 
 
 class Section102PdfGenerationRequest(BaseModel):
