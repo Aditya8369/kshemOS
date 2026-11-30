@@ -213,5 +213,13 @@ def get_protected_brands_directory_endpoint():
     actively monitored under the Brand Homoglyph Typosquatting Radar.
     """
     return takedown_service.get_protected_brands_directory()
+@router.get("/extension-rules")
+def get_takedown_extension_rules_endpoint():
+    """
+    Compiles declarativeNetRequest rules from active takedown records for the
+    Citizen Digital Safety Guardian browser extension.
+    """
+    from app.services import extension_guardian
+    return extension_guardian.compile_declarative_rules()
 
 
