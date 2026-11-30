@@ -2873,6 +2873,139 @@ class TakedownStatsResponse(BaseModel):
 
 
 # =============================================================================
+# BRAND HOMOGLYPH TYPOSQUATTING RADAR & PHISHING KIT CLONER MODELS
+# =============================================================================
+
+class PhishingScrapedFormField(BaseModel):
+    name: str
+    field_type: str  # text, password, number, email, hidden
+    placeholder: Optional[str] = None
+    credential_type: Literal[
+        "NETBANKING_USERNAME",
+        "NETBANKING_PASSWORD",
+        "OTP_VERIFICATION",
+        "DEBIT_CREDIT_CARD",
+        "CARD_CVV",
+        "CARD_EXPIRY",
+        "ATM_PIN",
+        "AADHAAR_NUMBER",
+        "PAN_NUMBER",
+        "MOBILE_NUMBER",
+        "GENERIC_INPUT",
+    ]
+
+
+class PhishingScrapedForm(BaseModel):
+    form_id: Optional[str] = None
+    action_url: str
+    method: str = "POST"
+    fields: List[PhishingScrapedFormField] = Field(default_factory=list)
+    credential_harvesting_risk: Literal["CRITICAL", "HIGH", "MEDIUM", "LOW"]
+
+
+class PhishingC2Endpoint(BaseModel):
+    endpoint_url: str
+    endpoint_type: Literal[
+        "TELEGRAM_BOT_C2",
+        "PHP_EXFILTRATION_SCRIPT",
+        "DISCORD_WEBHOOK",
+        "REMOTE_REST_DROP",
+        "DYNAMIC_DNS_DROP",
+    ]
+    risk_level: Literal["CRITICAL", "HIGH"]
+    extracted_token_or_chat: Optional[str] = None
+    detection_signature: str
+
+
+class PhishingScrapeResult(BaseModel):
+    target_url: str
+    target_domain: str
+    page_title: str
+    dom_sha256: str
+    dom_html_preview: str
+    screenshot_base64_preview: Optional[str] = None
+    screenshot_filename: str = "phishing_dom_evidence.png"
+    extracted_forms: List[PhishingScrapedForm] = Field(default_factory=list)
+    c2_drop_endpoints: List[PhishingC2Endpoint] = Field(default_factory=list)
+    phishing_kit_family: str
+    is_live_phishing: bool = True
+    scraped_at_iso: str
+    forensic_summary: str
+
+
+class BrandHomoglyphDetection(BaseModel):
+    detection_id: str
+    rogue_domain: str
+    canonical_brand: str
+    canonical_domain: str
+    similarity_algorithm: Literal[
+        "Damerau-Levenshtein",
+        "Homoglyph-Punycode",
+        "Combosquatting",
+        "Bit-Squatting",
+        "Subdomain-Crafting",
+    ]
+    similarity_score: float = Field(..., ge=0.0, le=1.0)
+    edit_distance: int
+    homoglyph_replacements: Dict[str, str] = Field(default_factory=dict)
+    ct_log_source: str
+    ssl_cert_issuer: str
+    detected_at_iso: str
+    live_dns_status: Literal["ACTIVE_ONLINE", "NXDOMAIN", "HOSTING_PROXIED", "PARKED"]
+    scraped_evidence: Optional[PhishingScrapeResult] = None
+    takedown_status: Literal[
+        "NEW_RADAR_FLAG",
+        "SCRAPED",
+        "TAKEDOWN_QUEUED",
+        "TAKEDOWN_DISPATCHED",
+        "RESOLVED",
+    ] = "NEW_RADAR_FLAG"
+    linked_notice_id: Optional[str] = None
+
+
+class CtLogIngestRequest(BaseModel):
+    domain: str = Field(..., description="Certificate Transparency domain entry")
+    issuer: Optional[str] = Field("Let's Encrypt Authority X3", description="Certificate Authority issuer")
+    san_entries: Optional[List[str]] = Field(default_factory=list, description="Subject Alternative Names (SAN)")
+    auto_scrape: bool = Field(default=True, description="Whether to trigger headless phishing scraper immediately")
+
+
+class DomainScrapeRequest(BaseModel):
+    domain_or_url: str = Field(..., description="Suspicious phishing domain or full URL")
+    brand_hint: Optional[str] = Field(None, description="Optional target brand hint")
+
+
+class OneTapTakedownRequisitionRequest(BaseModel):
+    detection_id: str = Field(..., description="Radar detection ID to convert to official takedown")
+    officer_badge_id: str = Field(default="OFF-DELHI-104", description="Investigating officer badge ID")
+    officer_name: str = Field(default="Inspector Rajesh Sharma", description="Officer full legal name")
+    officer_email: str = Field(default="cybercell.delhi@gov.in", description="Official police email")
+    include_cert_in_cc: bool = Field(default=True, description="Whether to include CERT-In in CC")
+    urgency_level: Literal["CRITICAL_IMMINENT_FRAUD", "HIGH_CREDENTIAL_PHISH", "MODERATE_IMPERSONATION"] = "CRITICAL_IMMINENT_FRAUD"
+
+
+class OneTapTakedownRequisitionResponse(BaseModel):
+    detection_id: str
+    notice_record: TakedownNoticeRecord
+    action_taken: str
+    cert_in_incident_ref: str
+    message: str
+
+
+class ProtectedBrandInfo(BaseModel):
+    brand_name: str
+    canonical_domain: str
+    category: Literal["BANKING_PSU", "BANKING_PRIVATE", "PAYMENT_UPI", "GOVERNMENT_STATUTORY", "UTILITY_POWER"]
+    keywords: List[str]
+
+
+class ProtectedBrandDirectoryResponse(BaseModel):
+    total_protected_brands: int
+    brands: List[ProtectedBrandInfo]
+
+
+
+# =============================================================================
 # MULTILINGUAL AUTOMATED VOICE SAFETY HOTLINE MODELS
 # =============================================================================
 

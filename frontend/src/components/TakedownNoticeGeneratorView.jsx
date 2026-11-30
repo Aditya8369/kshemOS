@@ -28,6 +28,12 @@ import {
   checkDomainDnsStatusApi,
   dispatchTakedownApi,
   fetchTakedownStatsApi,
+  fetchRadarLiveFeedApi,
+  ingestCtLogEntryApi,
+  scrapePhishingDomainApi,
+  oneTapTakedownRequisitionApi,
+  fetchProtectedBrandsDirectoryApi,
+  DEFAULT_RADAR_DETECTIONS,
 } from '../api';
 
 import {
@@ -61,6 +67,18 @@ export default function TakedownNoticeGeneratorView() {
   const [apiDispatchSuccess, setApiDispatchSuccess] = useState(null);
   const [showPgpDrawer, setShowPgpDrawer] = useState(false);
 
+  // Brand Homoglyph Radar & Phishing Scraper State
+  const [activeMainTab, setActiveMainTab] = useState('radar'); // 'radar' | 'generator'
+  const [radarDetections, setRadarDetections] = useState(DEFAULT_RADAR_DETECTIONS);
+  const [selectedRadarItem, setSelectedRadarItem] = useState(DEFAULT_RADAR_DETECTIONS[0]);
+  const [radarLoading, setRadarLoading] = useState(false);
+  const [oneTapLoading, setOneTapLoading] = useState(false);
+  const [oneTapResult, setOneTapResult] = useState(null);
+  const [simDomainInput, setSimDomainInput] = useState('sbi-netbаnking.com');
+  const [simIssuerInput, setSimIssuerInput] = useState("Let's Encrypt Authority X3");
+  const [protectedBrands, setProtectedBrands] = useState([]);
+  const [showBrandModal, setShowBrandModal] = useState(false);
+
   // History & stats
   const [notices, setNotices] = useState([]);
   const [stats, setStats] = useState({
@@ -75,6 +93,7 @@ export default function TakedownNoticeGeneratorView() {
   // Load initial data
   useEffect(() => {
     loadData();
+    loadRadarData();
     // Generate notice for default preset on initial view mount
     handleGenerateNotice();
   }, []);
@@ -93,6 +112,70 @@ export default function TakedownNoticeGeneratorView() {
       }
     } catch (e) {
       console.warn('Failed to load takedown notices/stats:', e);
+    }
+  }
+
+  async function loadRadarData() {
+    try {
+      const feed = await fetchRadarLiveFeedApi();
+      if (Array.isArray(feed) && feed.length > 0) {
+        setRadarDetections(feed);
+        if (!selectedRadarItem) setSelectedRadarItem(feed[0]);
+      }
+      const brandsResp = await fetchProtectedBrandsDirectoryApi();
+      if (brandsResp?.brands) {
+        setProtectedBrands(brandsResp.brands);
+      }
+    } catch (e) {
+      console.warn('Failed to load radar data:', e);
+    }
+  }
+
+  async function handleOneTapTakedown(item) {
+    if (!item) return;
+    setOneTapLoading(true);
+    setOneTapResult(null);
+    try {
+      const res = await oneTapTakedownRequisitionApi({
+        detection_id: item.detection_id,
+        officer_name: officerName,
+        officer_badge_id: officerBadgeId,
+        officer_email: officerEmail,
+        include_cert_in_cc: includeCertIn,
+        urgency_level: 'CRITICAL_IMMINENT_FRAUD',
+      });
+      setOneTapResult(res);
+      if (res.notice_record) {
+        setCurrentNotice(res.notice_record);
+        setTargetUrl(res.notice_record.target_url);
+        setBrandImpersonated(res.notice_record.evidence_package.target_brand_impersonated);
+      }
+      await loadRadarData();
+      await loadData();
+    } catch (e) {
+      console.error('Failed 1-Tap takedown requisition:', e);
+    } finally {
+      setOneTapLoading(false);
+    }
+  }
+
+  async function handleSimulateCtIngest() {
+    if (!simDomainInput.trim()) return;
+    setRadarLoading(true);
+    try {
+      const res = await ingestCtLogEntryApi({
+        domain: simDomainInput.trim(),
+        issuer: simIssuerInput.trim() || "Let's Encrypt Authority X3",
+        auto_scrape: true,
+      });
+      if (res) {
+        setSelectedRadarItem(res);
+        setRadarDetections((prev) => [res, ...prev.filter((x) => x.detection_id !== res.detection_id)]);
+      }
+    } catch (e) {
+      console.error('CT log ingestion error:', e);
+    } finally {
+      setRadarLoading(false);
     }
   }
 
@@ -257,27 +340,445 @@ export default function TakedownNoticeGeneratorView() {
         </div>
       </div>
 
-      {/* Preset Quick Selectors */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
-        <div className="flex items-center justify-between mb-3">
-          <label className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-            <Zap className="w-4 h-4 text-amber-500" />
-            Active Phishing & Impersonation Campaign Presets
-          </label>
-          <span className="text-xs text-slate-400 dark:text-slate-500">
-            Click to auto-populate live hosting & registrar targets
+      {/* Navigation Tabs */}
+      <div className="flex border-b border-slate-700/60 gap-4 text-sm font-semibold">
+        <button
+          type="button"
+          onClick={() => setActiveMainTab('radar')}
+          className={`pb-3 transition-colors border-b-2 flex items-center gap-2 ${
+            activeMainTab === 'radar'
+              ? 'border-blue-500 text-blue-400'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />
+          <span>Brand Homoglyph Typosquatting Radar & Phishing Scraper</span>
+          <span className="px-2 py-0.5 text-[10px] font-mono rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+            {radarDetections.length} Live Flags
           </span>
-        </div>
+        </button>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {TAKEDOWN_PRESETS.map((p) => {
-            const isSelected = selectedPresetId === p.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => handleSelectPreset(p)}
-                className={`text-left p-3.5 rounded-lg border transition-all ${
+        <button
+          type="button"
+          onClick={() => setActiveMainTab('generator')}
+          className={`pb-3 transition-colors border-b-2 flex items-center gap-2 ${
+            activeMainTab === 'generator'
+              ? 'border-blue-500 text-blue-400'
+              : 'border-transparent text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          <FileText className="w-4 h-4 text-blue-400" />
+          <span>Takedown Requisition & Notice Vault</span>
+        </button>
+      </div>
+
+      {/* ============================================================= */}
+      {/* TAB 1: Brand Homoglyph Radar & Headless Phishing Scraper */}
+      {/* ============================================================= */}
+      {activeMainTab === 'radar' && (
+        <div className="space-y-6">
+          {/* Radar Controls & Ingest Simulator */}
+          <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 shadow-sm text-white space-y-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping" />
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    CertStream CT Log Daemon & Typosquatting Radar
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-400 mt-1">
+                  Continuously monitors Certificate Transparency logs for newly issued SSL certificates.
+                  Evaluates Damerau-Levenshtein proximity and Cyrillic/Greek homoglyph substitutions against 54 curated Indian institutions.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBrandModal(true)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-mono text-slate-300 hover:text-white hover:border-blue-400 transition"
+                >
+                  🛡️ 54 Protected Brands
+                </button>
+                <button
+                  type="button"
+                  onClick={loadRadarData}
+                  className="px-3 py-1.5 rounded-lg bg-blue-600/30 border border-blue-500/50 text-xs font-mono text-blue-200 hover:bg-blue-600/50 transition flex items-center gap-1.5"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Refresh Radar</span>
+                </button>
+              </div>
+            </div>
+
+            {/* 1-Tap Takedown Success Banner */}
+            {oneTapResult && (
+              <div className="p-3.5 rounded-lg bg-emerald-950/60 border border-emerald-500/50 text-xs text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>
+                    <strong>1-Tap Requisition Dispatched:</strong> {oneTapResult.message}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveMainTab('generator')}
+                  className="px-2.5 py-1 rounded bg-emerald-800 text-white font-mono text-[10px] hover:bg-emerald-700 transition"
+                >
+                  View RFC Notice & PGP Package →
+                </button>
+              </div>
+            )}
+
+            {/* Inbound CT Log Simulation Bar */}
+            <div className="bg-slate-950/60 border border-slate-800/80 rounded-lg p-3 space-y-2">
+              <label className="block text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                Simulate Inbound Certificate Transparency (CT) Stream Entry
+              </label>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  value={simDomainInput}
+                  onChange={(e) => setSimDomainInput(e.target.value)}
+                  placeholder="e.g. sbi-netbаnking.com (with Cyrillic а)"
+                  className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                />
+                <input
+                  value={simIssuerInput}
+                  onChange={(e) => setSimIssuerInput(e.target.value)}
+                  placeholder="Issuer CA (e.g. Let's Encrypt)"
+                  className="w-full sm:w-56 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+                />
+                <button
+                  type="button"
+                  onClick={handleSimulateCtIngest}
+                  disabled={radarLoading || !simDomainInput.trim()}
+                  className="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs transition disabled:opacity-50 shrink-0"
+                >
+                  {radarLoading ? 'Scanning...' : 'Ingest & Scrape'}
+                </button>
+              </div>
+
+              {/* Quick simulation buttons */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+                <span className="text-slate-500 font-mono">Test Samples:</span>
+                {[
+                  { domain: 'sbi-netbаnking.com', desc: 'Homoglyph Cyrillic а' },
+                  { domain: 'onlinesbi-verification-kyc.xyz', desc: 'Combosquatting SBI' },
+                  { domain: 'hdfc-secure-auth-login.top', desc: 'HDFC Lookalike' },
+                  { domain: 'myaadhaar-update-portal.online', desc: 'UIDAI Phish' },
+                  { domain: 'echallan-parivahan-pay.vip', desc: 'eChallan Dropper' },
+                ].map((s) => (
+                  <button
+                    key={s.domain}
+                    type="button"
+                    onClick={() => {
+                      setSimDomainInput(s.domain);
+                      setSimIssuerInput("Let's Encrypt Authority X3");
+                    }}
+                    className="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 font-mono text-[10px] text-slate-300"
+                  >
+                    {s.domain}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* 2-Column Layout: Radar Feed & Headless Evidence Drawer */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Left Column: Live Radar Detections (lg:col-span-7) */}
+            <div className="lg:col-span-7 space-y-4">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span className="font-semibold uppercase font-mono tracking-wider">
+                  Live Typosquatting Detections ({radarDetections.length})
+                </span>
+                <span>Sorted by discovery recency</span>
+              </div>
+
+              <div className="space-y-3">
+                {radarDetections.map((item) => {
+                  const isSelected = selectedRadarItem?.detection_id === item.detection_id;
+                  const isHomoglyph = item.similarity_algorithm === 'Homoglyph-Punycode';
+                  const isDispatched = item.takedown_status === 'TAKEDOWN_DISPATCHED';
+
+                  return (
+                    <div
+                      key={item.detection_id}
+                      className={`p-4 rounded-xl border transition-all ${
+                        isSelected
+                          ? 'bg-slate-900/90 border-blue-500 shadow-lg'
+                          : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 hover:border-blue-400/50'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold font-mono text-red-500 break-all">
+                            {item.rogue_domain}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
+                              isHomoglyph
+                                ? 'bg-red-500/20 text-red-400 border border-red-500/30'
+                                : 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                            }`}
+                          >
+                            {item.similarity_algorithm}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-mono font-bold text-blue-400">
+                            {Math.round(item.similarity_score * 100)}% Proximity
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="mt-2 text-xs space-y-1 text-slate-600 dark:text-slate-300">
+                        <div className="flex items-center gap-2">
+                          <span className="text-slate-400">Impersonating:</span>
+                          <span className="font-semibold text-slate-800 dark:text-white">
+                            {item.canonical_brand}
+                          </span>
+                          <span className="font-mono text-slate-400 text-[11px]">
+                            ({item.canonical_domain})
+                          </span>
+                        </div>
+
+                        {item.homoglyph_replacements &&
+                          Object.keys(item.homoglyph_replacements).length > 0 && (
+                            <div className="text-[11px] text-red-400 font-mono bg-red-950/30 p-1.5 rounded border border-red-800/30">
+                              Homoglyph Substitution:{' '}
+                              {Object.entries(item.homoglyph_replacements).map(
+                                ([rogue, latin]) => (
+                                  <span key={rogue}>
+                                    '{rogue}' (Unicode) replaces '{latin}' (Latin)
+                                  </span>
+                                )
+                              )}
+                            </div>
+                          )}
+
+                        <div className="text-[11px] text-slate-400 font-mono">
+                          Source: {item.ct_log_source} • Edit Distance: {item.edit_distance}
+                        </div>
+                      </div>
+
+                      <div className="mt-3 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedRadarItem(item)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs font-mono text-slate-700 dark:text-slate-200 hover:text-white hover:bg-slate-700 transition"
+                        >
+                          👁️ Inspect Phishing Kit
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleOneTapTakedown(item)}
+                          disabled={oneTapLoading || isDispatched}
+                          className={`px-3.5 py-1.5 rounded-lg text-xs font-bold font-mono transition flex items-center gap-1.5 ${
+                            isDispatched
+                              ? 'bg-emerald-950 text-emerald-300 border border-emerald-500/40 cursor-default'
+                              : 'bg-red-600 hover:bg-red-700 text-white shadow-sm disabled:opacity-50'
+                          }`}
+                        >
+                          <span>⚡</span>
+                          <span>
+                            {isDispatched
+                              ? 'Takedown Dispatched (CERT-In / Registrar)'
+                              : oneTapLoading
+                              ? 'Dispatching...'
+                              : '1-Tap Takedown Requisition'}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right Column: Headless Phishing Scraper Evidence (lg:col-span-5) */}
+            <div className="lg:col-span-5 space-y-4">
+              <div className="text-xs font-semibold uppercase font-mono tracking-wider text-slate-400">
+                Forensic Evidence & Phishing Kit Analyzer
+              </div>
+
+              {selectedRadarItem?.scraped_evidence ? (
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 text-white space-y-4">
+                  {/* Screenshot Preview */}
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-mono text-slate-400 flex items-center justify-between">
+                      <span>Full-Page Evidence Capture</span>
+                      <span className="text-[10px] text-slate-500">Section 63 BSA Certified</span>
+                    </div>
+                    {selectedRadarItem.scraped_evidence.screenshot_base64_preview ? (
+                      <div className="rounded-lg overflow-hidden border border-slate-700 bg-black flex justify-center">
+                        <img
+                          src={selectedRadarItem.scraped_evidence.screenshot_base64_preview}
+                          alt="DOM Evidence Preview"
+                          className="w-full max-h-48 object-cover"
+                        />
+                      </div>
+                    ) : (
+                      <div className="p-6 rounded-lg border border-slate-800 bg-slate-950 text-center text-xs text-slate-500">
+                        Screenshot archived in Evidence Vault ({selectedRadarItem.scraped_evidence.screenshot_filename})
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Phishing Kit Info */}
+                  <div className="p-3 rounded-lg bg-slate-950 border border-slate-800 space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-400 font-mono text-[11px]">Kit Signature:</span>
+                      <span className="font-mono text-amber-300 font-bold text-[11px]">
+                        {selectedRadarItem.scraped_evidence.phishing_kit_family}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 font-mono text-[11px]">DOM SHA-256:</span>
+                      <div className="font-mono text-[10px] text-blue-300 break-all select-all">
+                        {selectedRadarItem.scraped_evidence.dom_sha256}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Harvested Credential Input Fields */}
+                  <div className="space-y-2">
+                    <div className="text-xs font-mono text-slate-400 uppercase">
+                      Harvested Credential Inputs ({selectedRadarItem.scraped_evidence.extracted_forms[0]?.fields?.length || 0})
+                    </div>
+                    <div className="space-y-1 max-h-36 overflow-y-auto">
+                      {selectedRadarItem.scraped_evidence.extracted_forms[0]?.fields?.map((f, i) => (
+                        <div
+                          key={i}
+                          className="p-2 rounded bg-slate-950 border border-slate-800 text-[11px] flex items-center justify-between font-mono"
+                        >
+                          <span className="text-slate-300">{f.name} ({f.field_type})</span>
+                          <span className="text-red-400 text-[10px] font-bold">{f.credential_type}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Extracted C2 Drop Endpoints */}
+                  <div className="space-y-2">
+                    <div className="text-xs font-mono text-slate-400 uppercase">
+                      Backend C2 Drop Endpoints ({selectedRadarItem.scraped_evidence.c2_drop_endpoints?.length || 0})
+                    </div>
+                    <div className="space-y-1.5">
+                      {selectedRadarItem.scraped_evidence.c2_drop_endpoints?.map((c2, i) => (
+                        <div
+                          key={i}
+                          className="p-2.5 rounded bg-red-950/30 border border-red-500/40 text-xs space-y-1"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono text-[10px] font-bold text-red-400">
+                              {c2.endpoint_type}
+                            </span>
+                            <span className="text-[9px] bg-red-500/20 text-red-300 px-1.5 py-0.2 rounded font-mono">
+                              CRITICAL
+                            </span>
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-200 break-all">
+                            {c2.endpoint_url}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 1-Tap Trigger in Scraper Drawer */}
+                  <button
+                    type="button"
+                    onClick={() => handleOneTapTakedown(selectedRadarItem)}
+                    disabled={oneTapLoading || selectedRadarItem.takedown_status === 'TAKEDOWN_DISPATCHED'}
+                    className="w-full py-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-semibold text-xs uppercase font-mono tracking-wider transition disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    <span>⚡</span>
+                    <span>
+                      {selectedRadarItem.takedown_status === 'TAKEDOWN_DISPATCHED'
+                        ? 'Takedown Dispatched'
+                        : '1-Tap Takedown Requisition to Host & CERT-In'}
+                    </span>
+                  </button>
+                </div>
+              ) : (
+                <div className="p-8 rounded-xl border border-slate-800 bg-slate-900 text-center text-xs text-slate-400">
+                  Select a radar detection on the left to inspect its harvested forms, C2 endpoints, and forensic screenshot.
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 54 Monitored Brands Modal */}
+          {showBrandModal && (
+            <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl max-w-3xl w-full p-6 text-white space-y-4 max-h-[85vh] overflow-y-auto">
+                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                  <div>
+                    <h3 className="text-lg font-bold">54 Protected Indian Institutions</h3>
+                    <p className="text-xs text-slate-400">
+                      Continuously monitored for brand homoglyphs, typosquatting, and typosquatting SSL issuance.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowBrandModal(false)}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 text-xs font-mono text-slate-300 hover:text-white"
+                  >
+                    Close
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                  {protectedBrands.map((b, i) => (
+                    <div
+                      key={i}
+                      className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between"
+                    >
+                      <div>
+                        <div className="font-bold text-slate-200">{b.brand_name}</div>
+                        <div className="font-mono text-slate-500 text-[11px]">{b.canonical_domain}</div>
+                      </div>
+                      <span className="font-mono text-[9px] px-2 py-0.5 rounded bg-slate-800 text-slate-400">
+                        {b.category}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ============================================================= */}
+      {/* TAB 2: Takedown Requisition & Notice Vault (Existing View) */}
+      {/* ============================================================= */}
+      {activeMainTab === 'generator' && (
+        <div className="space-y-6">
+          {/* Preset Quick Selectors */}
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 shadow-sm">
+            <div className="flex items-center justify-between mb-3">
+              <label className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                <Zap className="w-4 h-4 text-amber-500" />
+                Active Phishing & Impersonation Campaign Presets
+              </label>
+              <span className="text-xs text-slate-400 dark:text-slate-500">
+                Click to auto-populate live hosting & registrar targets
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {TAKEDOWN_PRESETS.map((p) => {
+                const isSelected = selectedPresetId === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => handleSelectPreset(p)}
+                    className={`text-left p-3.5 rounded-lg border transition-all ${
                   isSelected
                     ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 dark:border-blue-500 ring-2 ring-blue-500/20'
                     : 'border-slate-200 dark:border-slate-800 hover:border-blue-300 dark:hover:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40'
@@ -839,6 +1340,8 @@ export default function TakedownNoticeGeneratorView() {
         </div>
       </div>
     </div>
+    )}
+  </div>
   );
 }
 
