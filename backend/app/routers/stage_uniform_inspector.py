@@ -10,9 +10,14 @@ from app.models import (
     StageUniformInspectionResponse,
     UniformRegulationRecord,
     StageInspectionStatsResponse,
+    VideoForensicAnalysisRequest,
+    VideoForensicAnalysisResponse,
 )
 from app.services.stage_uniform_inspector import (
     default_stage_inspector_service,
+)
+from app.services.video_forensics import (
+    default_video_forensics_service,
 )
 
 router = APIRouter(prefix="/api/stage-inspector", tags=["Stage & Uniform Inspector"])
@@ -53,4 +58,49 @@ def get_inspection_detail(inspection_id: str):
 def get_inspection_statistics():
     """Returns aggregate visual stage forgery statistics and Evidence Vault counts."""
     return default_stage_inspector_service.get_stats()
+
+
+# -----------------------------------------------------------------------------
+# AI Digital Arrest Video Call Interceptor & Watermark Forensics Endpoints
+# -----------------------------------------------------------------------------
+
+@router.post("/video/analyze", response_model=VideoForensicAnalysisResponse)
+def analyze_video_call_stream(request: VideoForensicAnalysisRequest):
+    """
+    Samples video call stream at 5 FPS and inspects facial landmark gaze-vs-pose divergence,
+    collar seam spectral boundary discontinuities, and cross-references authoritative police crests.
+    Preserves forensic exhibit in the Evidence Vault under Section 35/105 BNSS 2023.
+    """
+    return default_video_forensics_service.analyze_video_call(request)
+
+
+@router.get("/video/inspections", response_model=List[VideoForensicAnalysisResponse])
+def list_video_inspections():
+    """Lists recent frame-by-frame digital arrest video call forensics analyses."""
+    return default_video_forensics_service.list_analyses()
+
+
+@router.get("/video/inspections/{analysis_id}", response_model=VideoForensicAnalysisResponse)
+def get_video_inspection(analysis_id: str):
+    """Retrieves full frame-by-frame anomaly telemetry for a video call inspection."""
+    res = default_video_forensics_service.get_analysis(analysis_id)
+    if not res:
+        raise HTTPException(status_code=404, detail=f"Video analysis '{analysis_id}' not found")
+    return res
+
+
+@router.get("/video/report/{analysis_id}")
+def get_video_forensic_report(analysis_id: str):
+    """Exports formal Section 63 BSA Digital Arrest Forensic Examination Certificate."""
+    res = default_video_forensics_service.get_analysis(analysis_id)
+    if not res:
+        raise HTTPException(status_code=404, detail=f"Video analysis '{analysis_id}' not found")
+    return {
+        "analysis_id": analysis_id,
+        "video_sha256": res.video_sha256,
+        "forensic_report_markdown": res.forensic_report_markdown,
+        "risk_verdict": res.risk_verdict,
+        "synthetic_probability": res.overall_synthetic_probability,
+    }
+
 
