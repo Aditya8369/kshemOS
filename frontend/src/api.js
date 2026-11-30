@@ -1419,6 +1419,54 @@ export async function generateSection102PdfApi(payload = {}) {
   return { success: true, filename, size: blob.size };
 }
 
+export async function fetchNetworkClusterAnalysisApi(caseId = 'CASE-2026-DELHI-01') {
+  const params = new URLSearchParams();
+  if (caseId) params.set('case_id', caseId);
+
+  try {
+    const query = params.toString();
+    const response = await fetch(
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/cluster-analysis${query ? `?${query}` : ''}`
+    );
+    return await handle(response);
+  } catch {
+    return defaultMoneyTrailStore.getNetworkClusterAnalysis(caseId);
+  }
+}
+
+export async function fetchPmlaSection12StrApi(caseId = 'CASE-2026-DELHI-01') {
+  const params = new URLSearchParams();
+  if (caseId) params.set('case_id', caseId);
+
+  try {
+    const query = params.toString();
+    const response = await fetch(
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/pmla-str${query ? `?${query}` : ''}`
+    );
+    return await handle(response);
+  } catch {
+    return defaultMoneyTrailStore.generatePmlaSection12Str(caseId);
+  }
+}
+
+export async function exportPmlaSection12StrApi(payload = {}) {
+  const caseId = payload.case_id || 'CASE-2026-DELHI-01';
+
+  try {
+    const response = await fetch(
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/pmla-str/export`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    return await handle(response);
+  } catch {
+    return defaultMoneyTrailStore.generatePmlaSection12Str(caseId, payload);
+  }
+}
+
 // ---------------------------------------------------------------------
 // CRYPTOGRAPHIC EVIDENCE CHAIN-OF-CUSTODY NFC TOKEN & LEDGER APIS
 // ---------------------------------------------------------------------
