@@ -1619,11 +1619,11 @@ export async function sendSyndicateHoneypotMessageApi(sessionId, message) {
 
   const now = new Date().toISOString();
   const entities = session.harvested_entities;
-  const accountMatches = [...text.matchAll(/(?:a\\/c|account|acct)\\s*[:#-]?\\s*(\\d{9,18})/gi)].map((m) => m[1]);
-  const apkUrls = text.match(/https?:\\/\\/[^\\s]+\\.apk(?:\\?[^\\s]*)?/gi) || [];
-  const whatsapp = text.match(/(?:https?:\\/\\/)?(?:wa\\.me\\/\\d+|chat\\.whatsapp\\.com\\/[^\\s]+)/gi) || [];
+  const accountMatches = [...text.matchAll(/(?:a\/c|account|acct)\s*[:#-]?\s*(\d{9,18})/gi)].map((m) => m[1]);
+  const apkUrls = text.match(/https?:\/\/[^\s]+\.apk(?:\?[^\s]*)?/gi) || [];
+  const whatsapp = text.match(/(?:https?:\/\/)?(?:wa\.me\/\d+|chat\.whatsapp\.com\/[^\s]+)/gi) || [];
   const telegram = text.match(/@[a-zA-Z0-9_]{4,32}/g) || [];
-  const crypto = text.match(/\\b(?:0x[a-fA-F0-9]{40}|T[1-9A-HJ-NP-Za-km-z]{33})\\b/g) || [];
+  const crypto = text.match(/\b(?:0x[a-fA-F0-9]{40}|T[1-9A-HJ-NP-Za-km-z]{33})\b/g) || [];
   const upi = text.match(/[a-zA-Z0-9._-]+@[a-zA-Z0-9]+/g) || [];
 
   for (const account of accountMatches) {
