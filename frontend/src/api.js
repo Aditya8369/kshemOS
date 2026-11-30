@@ -1175,6 +1175,12 @@ export {
   checkDomainDnsStatusApi,
   dispatchTakedownApi,
   fetchTakedownStatsApi,
+  fetchRadarLiveFeedApi,
+  ingestCtLogEntryApi,
+  scrapePhishingDomainApi,
+  oneTapTakedownRequisitionApi,
+  fetchProtectedBrandsDirectoryApi,
+  DEFAULT_RADAR_DETECTIONS,
 } from './takedownStore.js';
 // -----------------------------------------------------------------------------
 // Privacy-Preserving Regional Threat Broadcast & Micro-Advisory Mesh

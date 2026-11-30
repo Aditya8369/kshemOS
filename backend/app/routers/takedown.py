@@ -10,6 +10,13 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Path
 
 from app.models import (
+    BrandHomoglyphDetection,
+    CtLogIngestRequest,
+    DomainScrapeRequest,
+    OneTapTakedownRequisitionRequest,
+    OneTapTakedownRequisitionResponse,
+    PhishingScrapeResult,
+    ProtectedBrandDirectoryResponse,
     TakedownNoticeRecord,
     TakedownNoticeRequest,
     TakedownNoticeStatusUpdateRequest,
@@ -117,4 +124,102 @@ def get_takedown_stats_endpoint():
     domains suspended, SLA breaches, and offline domains detected.
     """
     return takedown_service.get_takedown_stats()
+
+
+# =============================================================================
+# BRAND HOMOGLYPH TYPOSQUATTING RADAR & PHISHING SCRAPER ENDPOINTS
+# =============================================================================
+
+@router.get("/radar/live-feed", response_model=List[BrandHomoglyphDetection])
+def get_radar_live_feed_endpoint():
+    """
+    Returns live feed of Certificate Transparency (CT) log detections flagged
+    for high Damerau-Levenshtein proximity, homoglyph substitutions, or combosquatting
+    against 50+ curated Indian banking and government institutions.
+    """
+    return takedown_service.list_radar_detections()
+
+
+@router.post("/radar/ingest-ct-entry", response_model=Optional[BrandHomoglyphDetection])
+def ingest_ct_log_entry_endpoint(payload: CtLogIngestRequest):
+    """
+    Simulates or receives an inbound Certificate Transparency log certificate entry.
+    Flags suspicious domains, calculates proximity metrics, and triggers headless scraping.
+    """
+    try:
+        return takedown_service.ingest_ct_log_entry(
+            domain=payload.domain,
+            issuer=payload.issuer or "Let's Encrypt Authority X3",
+            auto_scrape=payload.auto_scrape,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"CT Log ingestion error: {exc}")
+
+
+@router.post("/radar/scrape-domain", response_model=PhishingScrapeResult)
+def scrape_phishing_domain_endpoint(payload: DomainScrapeRequest):
+    """
+    Triggers automated headless crawler to inspect a phishing domain:
+    - Takes forensic full-page DOM evidence screenshot.
+    - Extracts credential input forms (NetBanking, OTP, Cards, Aadhaar, PAN).
+    - Extracts backend C2 exfiltration drop endpoints (Telegram Bot API, PHP drops).
+    - Generates Section 63 BSA cryptographic SHA-256 fingerprint.
+    """
+    try:
+        return takedown_service.headless_phishing_scraper(
+            target_domain_or_url=payload.domain_or_url,
+            brand_hint=payload.brand_hint,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Headless scraping error: {exc}")
+
+
+@router.post("/radar/one-tap-takedown", response_model=OneTapTakedownRequisitionResponse)
+def one_tap_takedown_endpoint(payload: OneTapTakedownRequisitionRequest):
+    """
+    1-Tap Takedown Requisition Pipeline:
+    Converts a radar-flagged domain into an official certified takedown notice.
+    Pre-fills abuse emails, CERT-In CC, forensic SHA-256 DOM hash, and evidence package.
+    """
+    try:
+        return takedown_service.one_tap_takedown_pipeline(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"1-Tap takedown error: {exc}")
+
+
+@router.post("/radar/{detection_id}/one-tap-takedown", response_model=OneTapTakedownRequisitionResponse)
+def one_tap_takedown_by_id_endpoint(
+    detection_id: str = Path(..., description="Radar detection identifier"),
+):
+    """
+    1-Tap Takedown Requisition Pipeline (Path ID variant):
+    Converts a radar-flagged domain into an official certified takedown notice.
+    """
+    try:
+        req = OneTapTakedownRequisitionRequest(detection_id=detection_id)
+        return takedown_service.one_tap_takedown_pipeline(req)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"1-Tap takedown error: {exc}")
+
+
+@router.get("/radar/protected-brands", response_model=ProtectedBrandDirectoryResponse)
+def get_protected_brands_directory_endpoint():
+    """
+    Returns the curated directory of 50+ Indian banking, payment, and statutory government institutions
+    actively monitored under the Brand Homoglyph Typosquatting Radar.
+    """
+    return takedown_service.get_protected_brands_directory()
+@router.get("/extension-rules")
+def get_takedown_extension_rules_endpoint():
+    """
+    Compiles declarativeNetRequest rules from active takedown records for the
+    Citizen Digital Safety Guardian browser extension.
+    """
+    from app.services import extension_guardian
+    return extension_guardian.compile_declarative_rules()
+
 
