@@ -14,10 +14,17 @@ import {
   SAMPLE_CHAT_WHATSAPP,
   SAMPLE_CHAT_TELEGRAM,
   SAMPLE_APK_PAYLOAD,
+  fetchSyndicateHoneypotPersonasApi,
+  startSyndicateHoneypotSessionApi,
+  sendSyndicateHoneypotMessageApi,
+  fetchSyndicateHoneypotSessionsApi,
+  fetchSyndicateHoneypotSessionDetailApi,
+  freezeSyndicateHoneypotMulesApi,
+  SAMPLE_HONEYPOT_PERSONAS,
 } from '../api';
 
 export default function SyndicateTriageView({ activeIncidentId = null, onTraceInGraph = null }) {
-  const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'apk' | 'webhook' | 'clusters'
+  const [activeTab, setActiveTab] = useState('chat'); // 'chat' | 'apk' | 'webhook' | 'clusters' | 'honeypot'
 
   // Stats
   const [stats, setStats] = useState({
@@ -62,6 +69,18 @@ export default function SyndicateTriageView({ activeIncidentId = null, onTraceIn
   const [webhookResult, setWebhookResult] = useState(null);
   const [webhookError, setWebhookError] = useState(null);
   const [webhookDispatches, setWebhookDispatches] = useState([]);
+
+  // Honeypot Agent State
+  const [honeypotPersonaId, setHoneypotPersonaId] = useState('EAGER_RETIREE_CITIZEN');
+  const [honeypotPlatform, setHoneypotPlatform] = useState('telegram');
+  const [honeypotScammerHandle, setHoneypotScammerHandle] = useState('@syndicate_recruiter_bot');
+  const [honeypotSession, setHoneypotSession] = useState(null);
+  const [honeypotLoading, setHoneypotLoading] = useState(false);
+  const [scammerInputMessage, setScammerInputMessage] = useState('');
+  const [honeypotError, setHoneypotError] = useState(null);
+  const [freezeDispatching, setFreezeDispatching] = useState(false);
+  const [freezeResult, setFreezeResult] = useState(null);
+
 
   useEffect(() => {
     loadStats();
@@ -171,6 +190,68 @@ export default function SyndicateTriageView({ activeIncidentId = null, onTraceIn
     setTimeout(() => setCopiedKey(null), 2000);
   }
 
+  // Honeypot Agent Handlers
+  async function handleStartHoneypot(e) {
+    if (e) e.preventDefault();
+    setHoneypotLoading(true);
+    setHoneypotError(null);
+    setFreezeResult(null);
+    try {
+      const res = await startSyndicateHoneypotSessionApi({
+        persona_id: honeypotPersonaId,
+        platform: honeypotPlatform,
+        target_phone_or_handle: honeypotScammerHandle.trim() || undefined,
+        officer_badge: chatOfficerBadge.trim() || 'OFFICER-SYS',
+      });
+      setHoneypotSession(res);
+      loadStats();
+      loadCorrelations();
+    } catch (err) {
+      setHoneypotError(err.message || 'Failed to start honeypot session.');
+    } finally {
+      setHoneypotLoading(false);
+    }
+  }
+
+  async function handleSendScammerMessage(textToSend) {
+    const msg = (textToSend || scammerInputMessage).trim();
+    if (!msg || !honeypotSession) return;
+    setHoneypotLoading(true);
+    setHoneypotError(null);
+    try {
+      const res = await sendSyndicateHoneypotMessageApi(honeypotSession.session_id, msg);
+      setHoneypotSession(res);
+      setScammerInputMessage('');
+      loadStats();
+      loadCorrelations();
+    } catch (err) {
+      setHoneypotError(err.message || 'Failed to process scammer message.');
+    } finally {
+      setHoneypotLoading(false);
+    }
+  }
+
+  async function handleFreezeMules() {
+    if (!honeypotSession) return;
+    setFreezeDispatching(true);
+    try {
+      const res = await freezeSyndicateHoneypotMulesApi(honeypotSession.session_id, {
+        officer_badge_id: chatOfficerBadge || 'CYBER-INV-7749',
+        officer_name: 'Inspector R. K. Sharma',
+        police_station: 'Special Cyber Crime Police Station, Central District',
+      });
+      setFreezeResult(res);
+      // Refresh session detail
+      const updated = await fetchSyndicateHoneypotSessionDetailApi(honeypotSession.session_id);
+      if (updated) setHoneypotSession(updated);
+    } catch (err) {
+      setHoneypotError(err.message || 'Mule freeze dispatch failed.');
+    } finally {
+      setFreezeDispatching(false);
+    }
+  }
+
+
   return (
     <div className="space-y-6 text-white">
       {/* Header Banner */}
@@ -272,6 +353,19 @@ export default function SyndicateTriageView({ activeIncidentId = null, onTraceIn
             }`}
           >
             🕸️ Syndicate Correlation Matrix ({stats.total_syndicate_clusters})
+          </button>
+          <button
+            onClick={() => setActiveTab('honeypot')}
+            className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors min-h-[40px] flex items-center gap-1.5 ${
+              activeTab === 'honeypot'
+                ? 'bg-[var(--saffron)] text-white shadow-sm'
+                : 'text-[var(--mist)] hover:text-white bg-[var(--navy)]/50'
+            }`}
+          >
+            <span>🤖 Autonomous Honeypot Agent</span>
+            <span className="px-1.5 py-0.5 text-[10px] font-mono rounded bg-purple-500/30 text-purple-200 border border-purple-400/40">
+              AI Persona
+            </span>
           </button>
         </div>
       </div>
@@ -1127,7 +1221,487 @@ export default function SyndicateTriageView({ activeIncidentId = null, onTraceIn
           </div>
         </div>
       )}
+
+      {/* ------------------------------------------------------------- */}
+      {/* TAB 5: Autonomous Conversational Honeypot Agent */}
+      {/* ------------------------------------------------------------- */}
+      {activeTab === 'honeypot' && (
+        <div className="space-y-6">
+          {/* Honeypot Overview Banner */}
+          <div className="bg-[var(--navy)] border border-purple-500/30 rounded-2xl p-6 relative overflow-hidden">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-mono uppercase tracking-wider font-semibold text-purple-400">
+                    Syndicate Intelligence Harvesting
+                  </span>
+                  <span className="px-2 py-0.5 text-[10px] font-mono rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/30">
+                    State Machine & Direct Triage
+                  </span>
+                </div>
+                <h3 className="font-display text-xl font-bold text-white mt-1">
+                  Autonomous Conversational Honeypot Agent
+                </h3>
+                <p className="text-xs sm:text-sm text-[var(--mist)] mt-1 max-w-3xl leading-relaxed">
+                  Deploys realistic, constrained citizen personas to engage syndicate recruiters on Telegram,
+                  WhatsApp, and SMS. Naturally extracts beneficiary mule accounts, malicious APK links, and
+                  supervisor contacts, automatically piping them into the Officer Feed and queuing debit freezes.
+                </p>
+              </div>
+
+              {honeypotSession && (
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={handleStartHoneypot}
+                    disabled={honeypotLoading}
+                    className="px-3 py-2 text-xs font-mono rounded-lg bg-[var(--ink)] border border-[var(--navy-line)] text-[var(--mist)] hover:text-white hover:border-[var(--saffron)] transition-colors min-h-[38px]"
+                  >
+                    🔄 Reset Session
+                  </button>
+                  <button
+                    onClick={handleFreezeMules}
+                    disabled={
+                      freezeDispatching ||
+                      !honeypotSession.harvested_entities.mule_accounts.some((m) => !m.is_frozen)
+                    }
+                    className="px-4 py-2 text-xs font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white transition-colors shadow-sm disabled:opacity-50 min-h-[38px] flex items-center gap-1.5"
+                  >
+                    <span>❄️</span>
+                    <span>
+                      {freezeDispatching ? 'Dispatching...' : 'Freeze Discovered Mules (Sec 102)'}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {honeypotError && (
+              <div className="mt-4 p-3 rounded-xl bg-red-900/40 border border-red-500/40 text-xs text-red-200">
+                {honeypotError}
+              </div>
+            )}
+            {freezeResult && (
+              <div className="mt-4 p-3 rounded-xl bg-emerald-900/40 border border-emerald-500/40 text-xs text-emerald-200 flex items-center justify-between">
+                <span>
+                  ✓ Provisional Debit Freeze Dispatched for {freezeResult.frozen_count} mule account(s) under
+                  Section 102 CrPC / 106 BNSS.
+                </span>
+                <span className="font-mono text-[10px] text-emerald-300">
+                  Ref: {freezeResult.dispatched_records?.join(', ') || 'DISPATCHED'}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* LEFT COLUMN: Persona Configuration & Live Dialogue (lg:col-span-7) */}
+            <div className="lg:col-span-7 space-y-5">
+              {/* Persona Selection Card (when starting or changing) */}
+              <div className="bg-[var(--navy)] border border-[var(--navy-line)] rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between border-b border-[var(--navy-line)] pb-3">
+                  <h4 className="font-display text-base font-semibold text-white flex items-center gap-2">
+                    <span>🎭</span> Citizen Persona Engine
+                  </h4>
+                  <span className="text-xs font-mono text-[var(--mist)]">Simulating Naive Victim</span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {SAMPLE_HONEYPOT_PERSONAS.map((p) => {
+                    const isSelected = honeypotPersonaId === p.persona_id;
+                    return (
+                      <button
+                        key={p.persona_id}
+                        type="button"
+                        onClick={() => setHoneypotPersonaId(p.persona_id)}
+                        className={`text-left p-3 rounded-xl border transition-all ${
+                          isSelected
+                            ? 'bg-purple-950/40 border-purple-500 shadow-sm'
+                            : 'bg-[var(--ink)]/60 border-[var(--navy-line)] hover:border-purple-400/50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-xs text-white">{p.name}</span>
+                          <span className="text-[10px] font-mono text-purple-300">Age {p.age}</span>
+                        </div>
+                        <div className="text-[11px] font-mono text-[var(--saffron)] mt-0.5">
+                          {p.archetype}
+                        </div>
+                        <div className="text-[10px] text-[var(--mist)] mt-1 line-clamp-2">
+                          {p.city} • {p.tone}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Platform and Target Controls */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                  <div>
+                    <label className="block text-xs font-mono uppercase text-[var(--mist)] mb-1">
+                      Inbound Platform
+                    </label>
+                    <select
+                      value={honeypotPlatform}
+                      onChange={(e) => setHoneypotPlatform(e.target.value)}
+                      className="w-full bg-[var(--ink)] border border-[var(--navy-line)] rounded-xl px-3 py-2 text-xs text-white font-mono focus:border-purple-400 focus:outline-none"
+                    >
+                      <option value="telegram">Telegram Direct Message / Group</option>
+                      <option value="whatsapp">WhatsApp Direct Number</option>
+                      <option value="sms">SMS Smishing Number</option>
+                      <option value="web_dm">Web Recruitment DM</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-mono uppercase text-[var(--mist)] mb-1">
+                      Target Scammer Handle / Number
+                    </label>
+                    <input
+                      value={honeypotScammerHandle}
+                      onChange={(e) => setHoneypotScammerHandle(e.target.value)}
+                      className="w-full bg-[var(--ink)] border border-[var(--navy-line)] rounded-xl px-3 py-2 text-xs text-white font-mono focus:border-purple-400 focus:outline-none"
+                      placeholder="@syndicate_recruiter_bot"
+                    />
+                  </div>
+                </div>
+
+                {!honeypotSession && (
+                  <button
+                    onClick={handleStartHoneypot}
+                    disabled={honeypotLoading}
+                    className="w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs uppercase font-mono tracking-wider transition-colors shadow-sm disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    <span>🚀</span>
+                    <span>
+                      {honeypotLoading ? 'Deploying Honeypot...' : 'Launch Conversational Honeypot Agent'}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              {/* Active Conversation Dialogue Box */}
+              {honeypotSession && (
+                <div className="bg-[var(--navy)] border border-[var(--navy-line)] rounded-2xl p-5 space-y-4">
+                  {/* State Machine Status & Targeted Extraction Goal */}
+                  <div className="p-3 rounded-xl bg-[var(--ink)] border border-purple-500/30 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping" />
+                        <span className="text-xs font-bold text-white font-mono">
+                          State: {honeypotSession.current_state}
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/40">
+                        {honeypotSession.status}
+                      </span>
+                    </div>
+                    <div className="text-xs text-[var(--mist)] flex items-start gap-1.5">
+                      <span className="font-semibold text-[var(--saffron)] shrink-0">
+                        Targeted Goal:
+                      </span>
+                      <span>{honeypotSession.target_extraction_goal}</span>
+                    </div>
+                  </div>
+
+                  {/* Multi-turn Chat Transcript Feed */}
+                  <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+                    {honeypotSession.messages.map((m) => {
+                      const isBot = m.sender === 'HONEYPOT_AGENT';
+                      return (
+                        <div
+                          key={m.message_id}
+                          className={`flex flex-col ${isBot ? 'items-end' : 'items-start'}`}
+                        >
+                          <div className="flex items-center gap-1.5 mb-1 text-[10px] font-mono text-[var(--mist)]">
+                            <span className="font-semibold text-white">
+                              {isBot ? honeypotSession.persona.name : 'Syndicate Operator'}
+                            </span>
+                            <span>•</span>
+                            <span>{new Date(m.timestamp_iso).toLocaleTimeString()}</span>
+                            {m.intent_detected && (
+                              <span className="px-1.5 py-0.2 rounded bg-black/40 text-[9px] border border-[var(--navy-line)]">
+                                {m.intent_detected}
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            className={`p-3 rounded-2xl text-xs max-w-[85%] leading-relaxed ${
+                              isBot
+                                ? 'bg-purple-900/60 border border-purple-500/40 text-purple-100 rounded-tr-none'
+                                : 'bg-[var(--ink)] border border-red-500/40 text-red-100 rounded-tl-none'
+                            }`}
+                          >
+                            {m.text}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Quick Scammer Simulation Presets */}
+                  <div className="pt-2 border-t border-[var(--navy-line)] space-y-2">
+                    <span className="text-[11px] font-mono text-[var(--mist)] uppercase tracking-wider">
+                      Simulate Scammer Responses (Quick Test Turns)
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-left">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSendScammerMessage(
+                            'Pay Rs 3,000 security deposit to State Bank of India A/C: 92102004812901 IFSC: SBIN0001234 (A/C Name: Global Tech Services) or UPI: taskdeposit.pay@okhdfcbank'
+                          )
+                        }
+                        className="p-2 rounded-lg bg-[var(--ink)] hover:bg-[var(--ink)]/80 border border-[var(--navy-line)] hover:border-[var(--saffron)] text-[11px] text-[var(--mist)] hover:text-white transition-colors"
+                      >
+                        💳 Send Mule Bank A/C & IFSC
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSendScammerMessage(
+                            'Install our official merchant task app to track your daily commissions: https://task-vip-cloud.com/app/v3/task_terminal.apk'
+                          )
+                        }
+                        className="p-2 rounded-lg bg-[var(--ink)] hover:bg-[var(--ink)]/80 border border-[var(--navy-line)] hover:border-[var(--saffron)] text-[11px] text-[var(--mist)] hover:text-white transition-colors"
+                      >
+                        📦 Drop Malicious Task APK
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSendScammerMessage(
+                            'Send payment screenshot to our Telegram supervisor @VipTaskSupervisorBot or WhatsApp manager at wa.me/85598765432 to get withdrawal code.'
+                          )
+                        }
+                        className="p-2 rounded-lg bg-[var(--ink)] hover:bg-[var(--ink)]/80 border border-[var(--navy-line)] hover:border-[var(--saffron)] text-[11px] text-[var(--mist)] hover:text-white transition-colors"
+                      >
+                        📲 Send WhatsApp Supervisor Link
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSendScammerMessage(
+                            'VIP Tier 3 requires 200 USDT deposit. Transfer to TRON (TRC-20) address: TLyqzVGLV1srkB7dToTApwdgLFJ48QsesX'
+                          )
+                        }
+                        className="p-2 rounded-lg bg-[var(--ink)] hover:bg-[var(--ink)]/80 border border-[var(--navy-line)] hover:border-[var(--saffron)] text-[11px] text-[var(--mist)] hover:text-white transition-colors"
+                      >
+                        🪙 Demand USDT TRON Deposit
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Free-form Scammer Input */}
+                  <div className="flex gap-2 pt-2">
+                    <input
+                      value={scammerInputMessage}
+                      onChange={(e) => setScammerInputMessage(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleSendScammerMessage()}
+                      placeholder="Type or paste scammer reply..."
+                      className="flex-1 bg-[var(--ink)] border border-[var(--navy-line)] rounded-xl px-3 py-2 text-xs text-white placeholder-gray-500 focus:border-purple-400 focus:outline-none font-mono"
+                    />
+                    <button
+                      onClick={() => handleSendScammerMessage()}
+                      disabled={honeypotLoading || !scammerInputMessage.trim()}
+                      className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-semibold text-xs transition-colors disabled:opacity-50"
+                    >
+                      {honeypotLoading ? 'Processing...' : 'Send Turn'}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* RIGHT COLUMN: Live Harvested Syndicate Intelligence Board (lg:col-span-5) */}
+            <div className="lg:col-span-5 space-y-5">
+              <div className="bg-[var(--navy)] border border-[var(--navy-line)] rounded-2xl p-5 space-y-4">
+                <div className="flex items-center justify-between border-b border-[var(--navy-line)] pb-3">
+                  <h4 className="font-display text-base font-semibold text-white flex items-center gap-2">
+                    <span>🎯</span> Harvested Syndicate Intelligence
+                  </h4>
+                  <span className="text-xs font-mono font-bold text-[var(--saffron)]">
+                    {honeypotSession?.total_indicators_harvested || 0} Indicators
+                  </span>
+                </div>
+
+                {/* Direct Triage Status Callout */}
+                <div className="p-3 rounded-xl bg-purple-950/30 border border-purple-500/30 space-y-2 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-mono uppercase text-purple-300 font-bold">
+                      Direct Triage Piping
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px]">
+                      _syncStatus: 'synced'
+                    </span>
+                  </div>
+                  <div className="space-y-1 text-[11px] text-[var(--mist)]">
+                    <div>
+                      <span className="font-semibold text-white">Incident Ref:</span>{' '}
+                      <span className="font-mono text-cyan-300">
+                        {honeypotSession?.incident_id || 'Will auto-generate on first turn'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="font-semibold text-white">Fraud Graph:</span>{' '}
+                      <span className="font-mono text-purple-300">
+                        {honeypotSession?.fraud_graph_nodes_injected || 0} Nodes Connected to{' '}
+                        {honeypotSession?.cluster_id || 'Pending Cluster'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 1. Harvested Mule Accounts */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs font-mono text-[var(--mist)] uppercase">
+                    <span>Discovered Mule Accounts & UPI</span>
+                    <span className="text-white font-bold">
+                      {honeypotSession?.harvested_entities.mule_accounts.length || 0}
+                    </span>
+                  </div>
+
+                  {honeypotSession?.harvested_entities.mule_accounts.length > 0 ? (
+                    <div className="space-y-2">
+                      {honeypotSession.harvested_entities.mule_accounts.map((mule, i) => (
+                        <div
+                          key={i}
+                          className="p-3 rounded-xl bg-[var(--ink)] border border-red-500/30 space-y-1 text-xs"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-red-400">
+                              {mule.bank_name || 'Commercial Bank'}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.2 font-mono text-[10px] rounded ${
+                                mule.is_frozen
+                                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                                  : 'bg-red-500/20 text-red-300 border border-red-500/30'
+                              }`}
+                            >
+                              {mule.is_frozen ? 'FROZEN (SEC 102)' : 'FLAGGED MULE'}
+                            </span>
+                          </div>
+                          {mule.account_number && (
+                            <div className="font-mono text-white text-[11px]">
+                              A/C: {mule.account_number} • IFSC: {mule.ifsc || 'N/A'}
+                            </div>
+                          )}
+                          {mule.vpa && (
+                            <div className="font-mono text-emerald-300 text-[11px]">
+                              UPI: {mule.vpa}
+                            </div>
+                          )}
+                          {mule.freeze_record_id && (
+                            <div className="text-[10px] font-mono text-emerald-400">
+                              Order ID: {mule.freeze_record_id}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-xl bg-[var(--ink)]/40 border border-[var(--navy-line)] text-center text-xs text-[var(--mist)]">
+                      Awaiting mule account disclosure from scammer...
+                    </div>
+                  )}
+                </div>
+
+                {/* 2. Malicious APK Links */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs font-mono text-[var(--mist)] uppercase">
+                    <span>Delivered APK Payloads</span>
+                    <span className="text-white font-bold">
+                      {honeypotSession?.harvested_entities.apk_urls.length || 0}
+                    </span>
+                  </div>
+
+                  {honeypotSession?.harvested_entities.apk_urls.length > 0 ? (
+                    <div className="space-y-2">
+                      {honeypotSession.harvested_entities.apk_urls.map((apk, i) => (
+                        <div
+                          key={i}
+                          className="p-2.5 rounded-xl bg-[var(--ink)] border border-amber-500/30 text-xs font-mono text-amber-300 break-all"
+                        >
+                          📦 {apk}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="p-2.5 rounded-xl bg-[var(--ink)]/40 border border-[var(--navy-line)] text-center text-xs text-[var(--mist)]">
+                      No APK URLs delivered yet.
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. WhatsApp Managers & Telegram Handles */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs font-mono text-[var(--mist)] uppercase">
+                    <span>Syndicate Contacts & Supervisors</span>
+                    <span className="text-white font-bold">
+                      {(honeypotSession?.harvested_entities.whatsapp_contacts.length || 0) +
+                        (honeypotSession?.harvested_entities.telegram_handles.length || 0)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {honeypotSession?.harvested_entities.whatsapp_contacts.map((wa, i) => (
+                      <span
+                        key={i}
+                        className="px-2 py-1 rounded bg-[var(--ink)] border border-[var(--navy-line)] text-xs font-mono text-emerald-400"
+                      >
+                        wa: {wa}
+                      </span>
+                    ))}
+                    {honeypotSession?.harvested_entities.telegram_handles.map((tg, i) => (
+                      <span
+                        key={i}
+                        className="px-2 py-1 rounded bg-[var(--ink)] border border-[var(--navy-line)] text-xs font-mono text-cyan-400"
+                      >
+                        {tg}
+                      </span>
+                    ))}
+                    {!honeypotSession?.harvested_entities.whatsapp_contacts.length &&
+                      !honeypotSession?.harvested_entities.telegram_handles.length && (
+                        <span className="text-xs text-[var(--mist)]">
+                          No supervisors revealed yet.
+                        </span>
+                      )}
+                  </div>
+                </div>
+
+                {/* 4. Crypto Wallets */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs font-mono text-[var(--mist)] uppercase">
+                    <span>Crypto Laundering Wallets</span>
+                    <span className="text-white font-bold">
+                      {honeypotSession?.harvested_entities.crypto_wallets.length || 0}
+                    </span>
+                  </div>
+
+                  {honeypotSession?.harvested_entities.crypto_wallets.length > 0 ? (
+                    <div className="space-y-1.5">
+                      {honeypotSession.harvested_entities.crypto_wallets.map((cw, i) => (
+                        <div
+                          key={i}
+                          className="p-2 rounded bg-[var(--ink)] border border-amber-500/20 text-xs font-mono text-amber-200 break-all"
+                        >
+                          <span className="text-[10px] text-[var(--mist)] uppercase mr-1">
+                            {cw.network || 'TRON'}:
+                          </span>
+                          {cw.address || cw}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-[var(--mist)]">No crypto wallets recorded.</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
+
 

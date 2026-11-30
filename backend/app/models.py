@@ -3353,6 +3353,99 @@ class VoiceClusterNodeResponse(BaseModel):
 
 
 # ============================================================================
+# Autonomous Conversational Honeypot Agent Models
+# ============================================================================
+
+class HoneypotPersona(BaseModel):
+    persona_id: str
+    name: str
+    age: int
+    archetype: str
+    tone: str
+    city: str
+    backstory: str
+    initial_greeting: str
+
+
+class HoneypotHarvestedMule(BaseModel):
+    account_number: Optional[str] = None
+    ifsc: Optional[str] = None
+    bank_name: Optional[str] = None
+    vpa: Optional[str] = None
+    discovered_at_iso: str
+    is_frozen: bool = False
+    freeze_record_id: Optional[str] = None
+
+
+class HoneypotHarvestedEntities(BaseModel):
+    mule_accounts: List[HoneypotHarvestedMule] = Field(default_factory=list)
+    crypto_wallets: List[Dict[str, str]] = Field(default_factory=list)
+    apk_urls: List[str] = Field(default_factory=list)
+    whatsapp_contacts: List[str] = Field(default_factory=list)
+    telegram_handles: List[str] = Field(default_factory=list)
+    telegram_links: List[str] = Field(default_factory=list)
+    syndicate_keywords: List[str] = Field(default_factory=list)
+
+
+class HoneypotMessage(BaseModel):
+    message_id: str
+    sender: Literal["SCAMMER", "HONEYPOT_AGENT", "SYSTEM"]
+    text: str
+    timestamp_iso: str
+    extracted_indicators: Optional[Dict[str, Any]] = None
+    intent_detected: Optional[str] = None
+    persona_state: Optional[str] = None
+
+
+class HoneypotSessionStartRequest(BaseModel):
+    persona_id: Optional[str] = Field("EAGER_RETIREE_CITIZEN", description="Persona ID: EAGER_RETIREE_CITIZEN, COLLEGE_JOB_SEEKER, or CRYPTO_NOVICE_TRADER")
+    platform: Optional[str] = Field("telegram", description="Target platform: telegram, whatsapp, sms, or web_dm")
+    scammer_initial_message: Optional[str] = Field(None, description="Optional inbound message from scammer that triggered the honeypot")
+    target_phone_or_handle: Optional[str] = Field(None, description="Scammer's phone number or Telegram handle")
+    officer_badge: Optional[str] = Field("OFFICER-SYS", description="Deploying officer badge ID")
+
+
+class HoneypotMessageRequest(BaseModel):
+    session_id: str = Field(..., description="Active honeypot session identifier")
+    scammer_message: str = Field(..., description="Message received from the scammer")
+
+
+class HoneypotSessionResponse(BaseModel):
+    session_id: str
+    persona: HoneypotPersona
+    status: Literal["ACTIVE", "TARGETED_EXTRACTION", "HARVEST_COMPLETED", "TERMINATED"]
+    current_state: str
+    target_extraction_goal: str
+    platform: str
+    scammer_identifier: Optional[str] = None
+    messages: List[HoneypotMessage] = Field(default_factory=list)
+    harvested_entities: HoneypotHarvestedEntities
+    total_indicators_harvested: int = 0
+    incident_id: Optional[str] = None
+    cluster_id: Optional[str] = None
+    fraud_graph_nodes_injected: int = 0
+    mule_freeze_candidates: List[HoneypotHarvestedMule] = Field(default_factory=list)
+    officer_alert_summary: str
+
+
+class HoneypotSessionSummary(BaseModel):
+    session_id: str
+    persona_name: str
+    platform: str
+    scammer_identifier: Optional[str]
+    status: str
+    current_state: str
+    total_messages: int
+    total_indicators_harvested: int
+    incident_id: Optional[str]
+    created_at_iso: str
+    last_active_iso: str
+
+
+class HoneypotFreezeMulesRequest(BaseModel):
+    officer_badge_id: Optional[str] = "CYBER-INV-7749"
+    officer_name: Optional[str] = "Inspector R. K. Sharma"
+    police_station: Optional[str] = "Special Cyber Crime Police Station, Central District"
 # TRAI TCCCPR SMS Header & DLT Template Spoofing Verifier Models
 # ============================================================================
 
