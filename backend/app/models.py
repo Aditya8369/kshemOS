@@ -3508,6 +3508,76 @@ class UniformInspectionResult(BaseModel):
     official_regulation_summary: str
 
 
+# ---------- AI Digital Arrest Video Call Interceptor & Watermark Analyzer ----------
+
+class AnomalyBoundingBox(BaseModel):
+    x: float
+    y: float
+    width: float
+    height: float
+    label: str
+    intensity: float = Field(default=0.0, ge=0.0, le=1.0)
+    color: str = "red"
+
+
+class VideoFrameAnomaly(BaseModel):
+    frame_index: int
+    timestamp_sec: float
+    gaze_divergence_angle_deg: float
+    head_pose_yaw: float
+    head_pose_pitch: float
+    head_pose_roll: float
+    collar_boundary_discontinuity: float = Field(..., ge=0.0, le=1.0)
+    badge_mismatch_score: float = Field(..., ge=0.0, le=1.0)
+    synthetic_confidence: float = Field(..., ge=0.0, le=1.0)
+    anomaly_heatmaps: List[AnomalyBoundingBox] = Field(default_factory=list)
+    anomaly_flags: List[str] = Field(default_factory=list)
+    preview_thumbnail: Optional[str] = None
+
+
+class EmblemTemplateMatchResult(BaseModel):
+    emblem_detected: bool = False
+    matched_agency_id: Optional[str] = None
+    agency_name: Optional[str] = None
+    official_registry_crest: Optional[str] = None
+    is_authorized: bool = False
+    resolution_ratio: float = 1.0
+    is_low_res_pasted: bool = False
+    perspective_divergence_deg: float = 0.0
+    epaulet_star_count: int = 0
+    collar_star_detected: bool = False
+    verdict_notes: List[str] = Field(default_factory=list)
+
+
+class VideoForensicAnalysisRequest(BaseModel):
+    video_data: Optional[str] = Field(default=None, description="Base64 encoded video stream or sample")
+    frames: Optional[List[str]] = Field(default=None, description="Pre-sampled video frames as base64 images")
+    sampling_fps: float = Field(default=5.0, description="Sampling rate in frames per second (default 5 FPS)")
+    claimed_agency: str = Field(default="CBI", description="Claimed enforcement agency e.g. CBI, Mumbai Police, Delhi Police")
+    claimed_officer_name: Optional[str] = Field(default=None, description="Name claimed by caller")
+    case_id: Optional[str] = Field(default=None, description="Associated KshemOS Case ID")
+    save_to_evidence_vault: bool = Field(default=True, description="Whether to preserve in Evidence Vault under BNSS Section 35")
+    notes: Optional[str] = None
+
+
+class VideoForensicAnalysisResponse(BaseModel):
+    analysis_id: str
+    video_sha256: str
+    duration_seconds: float
+    total_frames_analyzed: int
+    sampling_fps: float
+    overall_synthetic_probability: float = Field(..., ge=0.0, le=1.0)
+    risk_verdict: str = Field(..., description="CRITICAL_DIGITAL_ARREST_DEEPFAKE, SUSPICIOUS_SYNTHETIC_AVATAR, AUTHENTIC_CALL")
+    gaze_pose_divergence_avg_deg: float
+    collar_discontinuity_avg: float
+    emblem_matching: EmblemTemplateMatchResult
+    frames: List[VideoFrameAnomaly]
+    statutory_bnss_notice: str
+    vaulted_evidence_id: Optional[str] = None
+    forensic_report_markdown: str
+    created_at_iso: str
+
+
 class VoiceHotlineStatsResponse(BaseModel):
     total_calls: int
     active_calls: int
