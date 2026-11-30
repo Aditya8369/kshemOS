@@ -1667,10 +1667,6 @@ export default function StageUniformInspectorView() {
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
       {/* TAB 1: INSPECTOR */}
       {activeTab === 'inspector' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
