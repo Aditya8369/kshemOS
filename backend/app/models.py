@@ -2499,6 +2499,12 @@ class FieldSeizureRecord(BaseModel):
     tamper_flag: bool = False
     tamper_reason: Optional[str] = None
     chain_of_custody_events: List[Dict[str, Any]] = Field(default_factory=list)
+    # NFC Hardware Token Sealer & Cryptographic Presence Fields
+    nfc_token_uid: Optional[str] = None
+    nfc_sealed_at_iso: Optional[str] = None
+    nfc_sealed_by_badge: Optional[str] = None
+    nfc_cmac_digest: Optional[str] = None
+    nfc_tamper_evident_status: str = "UNSEALED"  # UNSEALED, SEALED_INTACT, TAMPER_DETECTED
 
 
 class FieldSeizureCreateRequest(BaseModel):
@@ -2555,6 +2561,103 @@ class FieldSeizureStatsResponse(BaseModel):
     synced_clean: int
     tamper_flagged: int
     faraday_sealed_percent: float
+
+
+# Cryptographic Evidence Chain-of-Custody NFC Hardware Token Models
+class NfcTokenChallengeRequest(BaseModel):
+    seizure_id: str
+    nfc_token_uid: str
+    officer_badge: str
+
+
+class NfcTokenChallengeResponse(BaseModel):
+    seizure_id: str
+    nfc_token_uid: str
+    challenge_nonce: str
+    challenge_issued_at_iso: str
+    expected_algorithm: str = "AES-128-CMAC"
+
+
+class NfcSealTokenRequest(BaseModel):
+    seizure_id: str
+    nfc_token_uid: str
+    challenge_nonce: str
+    cmac_signature: Optional[str] = None
+    officer_badge: str
+    officer_name: str
+    sealing_location: Optional[str] = "Crime Scene / On-Site Raid"
+
+
+class NfcSealTokenResponse(BaseModel):
+    seizure_id: str
+    nfc_token_uid: str
+    cmac_verified: bool
+    nfc_tamper_evident_status: str
+    genesis_hash_bound: str
+    sealed_at_iso: str
+    message: str
+
+
+class NfcVerifyTokenRequest(BaseModel):
+    seizure_id: str
+    nfc_token_uid: str
+    challenge_nonce: str
+    cmac_signature: Optional[str] = None
+    verified_by_badge: str
+
+
+class NfcTokenVerificationResponse(BaseModel):
+    seizure_id: str
+    nfc_token_uid: str
+    verified: bool
+    tamper_flag: bool
+    tamper_reason: Optional[str] = None
+    verification_timestamp_iso: str
+    bound_genesis_hash: str
+
+
+class CustodyHandoverRequest(BaseModel):
+    seizure_id: str
+    releasing_badge: str
+    releasing_name: str
+    receiving_badge: str
+    receiving_name: str
+    handover_type: str  # SEIZING_OFFICER_TO_MALKHANA, MALKHANA_TO_FSL, FSL_TO_MALKHANA, MALKHANA_TO_COURT
+    receiving_entity: str  # e.g., "District Malkhana Evidence Locker", "Central Forensic Science Laboratory (CFSL)", "Special Cyber Court"
+    nfc_token_uid: Optional[str] = None
+    nfc_verified: bool = True
+    bag_seal_status: str = "INTACT"  # INTACT, BROKEN, RESEALED
+    handover_notes: Optional[str] = None
+
+
+class CustodyLedgerEvent(BaseModel):
+    event_id: str
+    seizure_id: str
+    sequence: int
+    handover_type: str
+    releasing_badge: str
+    releasing_name: str
+    receiving_badge: str
+    receiving_name: str
+    receiving_entity: str
+    timestamp_iso: str
+    bag_seal_status: str
+    nfc_token_uid: Optional[str] = None
+    nfc_verified: bool = True
+    prev_event_hash: str
+    event_hash: str
+    digital_signature: str
+
+
+class CustodyLedgerResponse(BaseModel):
+    seizure_id: str
+    total_events: int
+    chain_intact: bool
+    current_custodian: str
+    current_entity: str
+    nfc_token_uid: Optional[str] = None
+    nfc_status: str
+    events: List[CustodyLedgerEvent]
 
 
 # ============================================================

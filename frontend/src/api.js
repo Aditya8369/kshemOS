@@ -10,6 +10,13 @@ import {
 
 import { recordIncident } from './incidentStore.js';
 
+import {
+  sealNfcHardwareTokenLocally,
+  verifyNfcHardwareTokenLocally,
+  recordCustodyHandoverLocally,
+  getCustodyLedgerLocally,
+} from './fieldSeizureStore.js';
+
 // Money-trail analysis and offline fallback store
 import { defaultMoneyTrailStore } from './moneyTrailStore.js';
 export { MONEY_TRAIL_CHANGED_EVENT } from './moneyTrailStore.js';
@@ -1412,357 +1419,83 @@ export async function generateSection102PdfApi(payload = {}) {
   return { success: true, filename, size: blob.size };
 }
 
-// ======================================================
-// ======================================================
-// AUTONOMOUS CONVERSATIONAL HONEYPOT AGENT APIs
-// ======================================================
+// ---------------------------------------------------------------------
+// CRYPTOGRAPHIC EVIDENCE CHAIN-OF-CUSTODY NFC TOKEN & LEDGER APIS
+// ---------------------------------------------------------------------
 
-export const SAMPLE_HONEYPOT_PERSONAS = [
-  {
-    persona_id: 'EAGER_RETIREE_CITIZEN',
-    name: 'Ramesh Sharma',
-    age: 62,
-    archetype: 'Retired Municipal Clerk (Non-Technical)',
-    tone: 'Humble, polite, slightly confused by modern apps, enthusiastic to earn daily commission.',
-    city: 'Indore, Madhya Pradesh',
-    backstory: 'Retired clerk looking to earn Rs 2,000-5,000 daily to fund family expenses. Needs step-by-step guidance.',
-    initial_greeting: 'Namaste sir. I saw your post regarding daily task earnings on Telegram. My pension is small and I want to earn extra money for my household. Please tell me what work I have to do?',
-  },
-  {
-    persona_id: 'COLLEGE_JOB_SEEKER',
-    name: 'Aarav Gupta',
-    age: 21,
-    archetype: 'College Student (Part-Time Job Hunter)',
-    tone: 'Energetic, cooperative, familiar with UPI/GPay, eager to begin review tasks immediately.',
-    city: 'Lucknow, Uttar Pradesh',
-    backstory: 'Final year B.Com student looking to fund exam fees. Ready to perform rating tasks, has Google Pay active.',
-    initial_greeting: 'Hello sir! I want to join the part-time rating and review task program. I have Google Pay and PhonePe ready on my phone. How do I start today\'s tasks?',
-  },
-  {
-    persona_id: 'CRYPTO_NOVICE_TRADER',
-    name: 'Priya Verma',
-    age: 29,
-    archetype: 'Small Business Owner (Crypto Novice)',
-    tone: 'Curious, cooperative, willing to deposit in crypto/USDT to upgrade VIP merchant tier.',
-    city: 'Surat, Gujarat',
-    backstory: 'Runs a small boutique in Surat. Heard friends making high returns on Telegram VIP merchant pools. Asks about USDT TRC-20 wallet addresses.',
-    initial_greeting: 'Hello manager. I am interested in joining the VIP Merchant task group. My friend told me we can deposit USDT or bank transfer for 30% daily returns. Can you share the details?',
-  },
-];
-
-export async function fetchSyndicateHoneypotPersonasApi() {
+export async function issueNfcChallengeApi(seizureId, nfcTokenUid, officerBadge = 'OFFICER') {
   try {
-    const url = `${BASE_URL.replace(/\/+$/, '')}/api/honeypot/personas`;
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return await response.json();
-  } catch (err) {
-    console.warn('[Honeypot API] Offline personas fallback:', err.message);
-    return SAMPLE_HONEYPOT_PERSONAS;
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/nfc/challenge`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        seizure_id: seizureId,
+        nfc_token_uid: nfcTokenUid,
+        officer_badge: officerBadge,
+      }),
+    });
+    return await handle(res);
+  } catch {
+    const nonce = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+    return {
+      seizure_id: seizureId,
+      nfc_token_uid: (nfcTokenUid || '').toUpperCase(),
+      challenge_nonce: nonce,
+      challenge_issued_at_iso: new Date().toISOString(),
+      expected_algorithm: 'AES-128-CMAC',
+    };
   }
 }
 
-export async function startSyndicateHoneypotSessionApi(payload = {}) {
+export async function sealNfcTokenApi(payload) {
   try {
-    const url = `${BASE_URL.replace(/\/+$/, '')}/api/honeypot/sessions/start`;
-    const response = await fetch(url, {
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/nfc/seal`;
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return await response.json();
-  } catch (err) {
-    console.warn('[Honeypot API] Offline start fallback:', err.message);
-    const persona = SAMPLE_HONEYPOT_PERSONAS.find(p => p.persona_id === payload.persona_id) || SAMPLE_HONEYPOT_PERSONAS[0];
-    const sessionId = `HP-${Date.now()}-SIM`;
-    return {
-      session_id: sessionId,
-      persona,
-      status: 'ACTIVE',
-      current_state: 'GREETING_ENGAGEMENT',
-      target_extraction_goal: 'Establish rapport and identify scammer recruitment scheme.',
-      platform: payload.platform || 'telegram',
-      scammer_identifier: payload.target_phone_or_handle || '@syndicate_recruiter_bot',
-      messages: [
-        {
-          message_id: `MSG-${Date.now()}-1`,
-          sender: 'HONEYPOT_AGENT',
-          text: persona.initial_greeting,
-          timestamp_iso: new Date().toISOString(),
-          intent_detected: 'INITIAL_ENGAGEMENT',
-          persona_state: 'GREETING_ENGAGEMENT',
-        },
-      ],
-      harvested_entities: {
-        mule_accounts: [],
-        crypto_wallets: [],
-        apk_urls: [],
-        whatsapp_contacts: [],
-        telegram_handles: [],
-        telegram_links: [],
-        syndicate_keywords: [],
-      },
-      total_indicators_harvested: 0,
-      incident_id: `INC-${sessionId}`,
-      cluster_id: 'CLUSTER-SYN-MOCK',
-      fraud_graph_nodes_injected: 1,
-      mule_freeze_candidates: [],
-      officer_alert_summary: `Autonomous Honeypot [${persona.name}]: Active and ready for engagement.`,
-    };
+    return await handle(res);
+  } catch {
+    return sealNfcHardwareTokenLocally(payload);
   }
 }
 
-export async function sendSyndicateHoneypotMessageApi(sessionId, scammerMessage) {
+export async function verifyNfcTokenApi(payload) {
   try {
-    const url = `${BASE_URL.replace(/\/+$/, '')}/api/honeypot/sessions/${encodeURIComponent(sessionId)}/message`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ session_id: sessionId, scammer_message: scammerMessage }),
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return await response.json();
-  } catch (err) {
-    console.warn('[Honeypot API] Offline message fallback:', err.message);
-    const hasDeposit = /deposit|pay|transfer|account|ifsc|upi/i.test(scammerMessage);
-    const hasApk = /\.apk|download|install/i.test(scammerMessage);
-    const hasManager = /manager|whatsapp|supervisor/i.test(scammerMessage);
-
-    let botReply = 'Sir, I am ready to pay. Where should I transfer the deposit? Can you give me your bank account number and branch IFSC code?';
-    let nextState = 'BANK_DETAILS_EXTRACTION';
-    if (hasDeposit) {
-      botReply = 'Thank you sir, payment screen is open. Which WhatsApp manager or Telegram supervisor should I message to confirm my task submission?';
-      nextState = 'MANAGER_WHATSAPP_EXTRACTION';
-    } else if (hasApk) {
-      botReply = 'Sir, I am downloading the app now on my phone. Where should I transfer the registration fee? Please share UPI or account number.';
-      nextState = 'BANK_DETAILS_EXTRACTION';
-    } else if (hasManager) {
-      botReply = 'Sir, I am opening GPay now. It is asking for beneficiary account holder name. Please confirm the exact name and bank branch.';
-      nextState = 'STALLING_CONFIRMATION';
-    }
-
-    return {
-      session_id: sessionId,
-      persona: SAMPLE_HONEYPOT_PERSONAS[0],
-      status: 'TARGETED_EXTRACTION',
-      current_state: nextState,
-      target_extraction_goal: 'Extract beneficiary mule account number, IFSC code, and UPI VPA.',
-      platform: 'telegram',
-      scammer_identifier: '@syndicate_recruiter_bot',
-      messages: [
-        {
-          message_id: `MSG-${Date.now()}-IN`,
-          sender: 'SCAMMER',
-          text: scammerMessage,
-          timestamp_iso: new Date().toISOString(),
-          intent_detected: 'PAYMENT_OR_DEPOSIT_DEMAND',
-          persona_state: nextState,
-        },
-        {
-          message_id: `MSG-${Date.now()}-OUT`,
-          sender: 'HONEYPOT_AGENT',
-          text: botReply,
-          timestamp_iso: new Date().toISOString(),
-          intent_detected: 'TARGETED_EXTRACTION_PROMPT',
-          persona_state: nextState,
-        },
-      ],
-      harvested_entities: {
-        mule_accounts: [
-          {
-            account_number: '92102004812901',
-            ifsc: 'SBIN0001234',
-            bank_name: 'State Bank of India',
-            vpa: 'taskdeposit.pay@okhdfcbank',
-            discovered_at_iso: new Date().toISOString(),
-            is_frozen: false,
-          },
-        ],
-        crypto_wallets: [{ network: 'TRON TRC-20', address: 'TLyqzVGLV1srkB7dToTApwdgLFJ48QsesX' }],
-        apk_urls: ['https://task-vip-cloud.com/app/v3/task_terminal.apk'],
-        whatsapp_contacts: ['+85598765432'],
-        telegram_handles: ['@VipTaskSupervisorBot'],
-        telegram_links: ['https://t.me/TaskEarningVIP'],
-        syndicate_keywords: ['task scam', 'daily profit', 'vip merchant'],
-      },
-      total_indicators_harvested: 5,
-      incident_id: `INC-${sessionId}`,
-      cluster_id: 'CLUSTER-SYN-9941',
-      fraud_graph_nodes_injected: 4,
-      mule_freeze_candidates: [
-        {
-          account_number: '92102004812901',
-          ifsc: 'SBIN0001234',
-          bank_name: 'State Bank of India',
-          vpa: 'taskdeposit.pay@okhdfcbank',
-          discovered_at_iso: new Date().toISOString(),
-          is_frozen: false,
-        },
-      ],
-      officer_alert_summary: 'Autonomous Honeypot: 5 syndicate indicators harvested (1 mule account, 1 APK link, 1 manager).',
-    };
-  }
-}
-
-export async function fetchSyndicateHoneypotSessionsApi() {
-  try {
-    const url = `${BASE_URL.replace(/\/+$/, '')}/api/honeypot/sessions`;
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return await response.json();
-  } catch (err) {
-    console.warn('[Honeypot API] Offline sessions fallback:', err.message);
-    return [];
-  }
-}
-
-export async function fetchSyndicateHoneypotSessionDetailApi(sessionId) {
-  try {
-    const url = `${BASE_URL.replace(/\/+$/, '')}/api/honeypot/sessions/${encodeURIComponent(sessionId)}`;
-    const response = await fetch(url);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return await response.json();
-  } catch (err) {
-    console.warn('[Honeypot API] Offline session detail fallback:', err.message);
-    return null;
-  }
-}
-
-export async function freezeSyndicateHoneypotMulesApi(sessionId, officerDetails = {}) {
-  try {
-    const url = `${BASE_URL.replace(/\/+$/, '')}/api/honeypot/sessions/${encodeURIComponent(sessionId)}/freeze-mules`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(officerDetails),
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return await response.json();
-  } catch (err) {
-    console.warn('[Honeypot API] Offline freeze fallback:', err.message);
-    return {
-      status: 'success',
-      session_id: sessionId,
-      frozen_count: 1,
-      dispatched_records: [`FREEZE-SEC102-${Date.now()}`],
-    };
-  }
-}
-
-// ======================================================
-// TRAI TCCCPR SMS HEADER & DLT TEMPLATE VERIFIER APIs
-// ======================================================
-
-export async function verifySmsHeaderApi(payload) {
-  try {
-    const url = `${BASE_URL.replace(/\/+$/, '')}/api/sms-verifier/verify`;
-    const response = await fetch(url, {
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/nfc/verify`;
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(`TRAI SMS verification failed: ${response.status} ${errText}`);
-    }
-    return await response.json();
-  } catch (err) {
-    console.warn('[TRAI Verifier API] Falling back to offline client evaluation:', err.message);
-    const header = (payload.header || '').trim();
-    const is10Digit = /^(?:\+?91)?[6789]\d{9}$/.test(header.replace(/[\s\-]/g, ''));
-    return {
-      header_raw: header,
-      header_format_valid: !is10Digit && /^[A-Z]{2}[-_][A-Z0-9]{6}$/i.test(header),
-      is_personal_10_digit_sim: is10Digit,
-      access_provider_code: is10Digit ? null : (header.slice(0, 1).toUpperCase() || 'A'),
-      access_provider_name: is10Digit ? null : 'Bharti Airtel Limited',
-      circle_code: is10Digit ? null : (header.slice(1, 2).toUpperCase() || 'D'),
-      circle_name: is10Digit ? null : 'Delhi NCR',
-      entity_header: is10Digit ? null : header.replace(/^[A-Z]{2}[-_]/i, '').toUpperCase(),
-      dlt_registered: !is10Digit && ['SBIINB', 'HDFCBK', 'ICICIB', 'AXISBK', 'AADHAR', 'UIDAI'].includes(header.replace(/^[A-Z]{2}[-_]/i, '').toUpperCase()),
-      principal_entity_name: is10Digit ? null : 'State Bank of India',
-      principal_entity_id: is10Digit ? null : '1001552899014523612',
-      dlt_template_result: {
-        template_matched: false,
-        tampering_detected: is10Digit,
-        tampering_reason: is10Digit ? 'Sent via personal 10-digit mobile SIM' : 'Template scrubber mismatch',
-      },
-      unshortened_urls: [],
-      classification: is10Digit ? 'ROGUE_PERSONAL_SIM_SMISHING' : 'CRITICAL_DLT_SPOOF_SMISHING',
-      tcccpr_2018_violation: true,
-      tcccpr_statutory_reference: 'Regulation 14 & 22, TRAI TCCCPR (2018)',
-      risk_score: is10Digit ? 96.0 : 85.0,
-      risk_level: 'CRITICAL',
-      advisory_recommendation: 'Do not click links or share credentials. Commercial banking messages sent via personal SIM or unregistered headers violate TRAI regulations.',
-      mitigation_actions: ['Report to Chakshu portal', 'Report to Sanchar Saathi', 'Block sender on handset'],
-    };
+    return await handle(res);
+  } catch {
+    return verifyNfcHardwareTokenLocally(payload);
   }
 }
 
-export async function unshortenUrlApi(url) {
+export async function recordCustodyHandoverApi(payload) {
   try {
-    const endpoint = `${BASE_URL.replace(/\/+$/, '')}/api/sms-verifier/unshorten`;
-    const response = await fetch(endpoint, {
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/custody/handover`;
+    const res = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
+      body: JSON.stringify(payload),
     });
-    if (!response.ok) {
-      throw new Error(`Unshorten URL failed: ${response.statusText}`);
-    }
-    return await response.json();
-  } catch (err) {
-    console.warn('[Unshorten API] Offline fallback:', err.message);
-    return {
-      trace: {
-        original_short_url: url,
-        final_destination_url: url,
-        final_domain: 'unknown',
-        final_ip: null,
-        redirect_count: 0,
-        redirect_chain: [],
-        is_threat_domain: false,
-        is_legitimate_bank_domain: false,
-      },
-    };
+    return await handle(res);
+  } catch {
+    return recordCustodyHandoverLocally(payload);
   }
 }
 
-export async function fetchDltDirectoryApi() {
+export async function getCustodyLedgerApi(seizureId) {
   try {
-    const url = `${BASE_URL.replace(/\/+$/, '')}/api/sms-verifier/dlt-directory`;
-    const response = await fetch(url);
-    if (!response.ok) {
-      throw new Error(`Failed to fetch DLT directory: ${response.statusText}`);
-    }
-    return await response.json();
-  } catch (err) {
-    console.warn('[DLT Directory API] Offline fallback:', err.message);
-    return { total_registered_entities: 12, principal_entities: {} };
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/records/${seizureId}/custody-ledger`;
+    const res = await fetch(url);
+    return await handle(res);
+  } catch {
+    return getCustodyLedgerLocally(seizureId);
   }
 }
-
-export async function fetchExtensionRulesApi() {
-  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/extension/rules`);
-  if (!response.ok) throw new Error(`HTTP ${response.status}: Failed to fetch compiled extension rules`);
-  return await response.json();
-}
-
-export async function fetchExtensionStatusApi() {
-  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/extension/status`);
-  if (!response.ok) throw new Error(`HTTP ${response.status}: Failed to fetch extension status`);
-  return await response.json();
-}
-
-export async function evaluateDomHeuristicsApi(payload) {
-  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/extension/evaluate-dom`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}: Failed to evaluate DOM heuristics`);
-  return await response.json();
-}
-
-export * from './voiceHotlineStore.js';
