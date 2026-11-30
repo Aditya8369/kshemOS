@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from app.services.cfcfrms_gateway import cfcfrms_router
 
 from app.routers import (
     scam,
@@ -54,9 +55,13 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Register National Cyber Crime Reporting Portal (1930) Bi-directional Gateway
+app.include_router(cfcfrms_router)
 
 app.include_router(scam.router)
 app.include_router(currency.router)
