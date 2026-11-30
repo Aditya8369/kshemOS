@@ -35,6 +35,8 @@ from app.routers import (
     advisory_subscriptions,
     voice_fingerprint,
     syndicate_honeypot,
+    sms_header_verifier,
+    extension_guardian,
 )
 
 app = FastAPI(
@@ -90,6 +92,8 @@ app.include_router(voice_deepfake.router)
 app.include_router(advisory_subscriptions.router)
 app.include_router(voice_fingerprint.router)
 app.include_router(syndicate_honeypot.router)
+app.include_router(sms_header_verifier.router)
+app.include_router(extension_guardian.router)
 
 
 @app.get("/", tags=["Health"])
