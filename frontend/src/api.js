@@ -1499,3 +1499,163 @@ export async function getCustodyLedgerApi(seizureId) {
     return getCustodyLedgerLocally(seizureId);
   }
 }
+
+
+// ======================================================
+// SMS HEADER VERIFICATION & URL UNSHORTENING
+// ======================================================
+
+export async function verifySmsHeaderApi(payload = {}) {
+  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/sms/verify-header`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handle(response);
+}
+
+export async function unshortenUrlApi(inputUrl) {
+  const value = String(inputUrl || '').trim();
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error('Enter a valid absolute URL.');
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new Error('Only HTTP and HTTPS URLs can be inspected.');
+  }
+
+  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/url/unshorten`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: value }),
+  });
+  return handle(response);
+}
+
+// ======================================================
+// SYNDICATE CONVERSATIONAL HONEYPOT DEMO APIs
+// ======================================================
+
+export const SAMPLE_HONEYPOT_PERSONAS = [
+  {
+    id: 'EAGER_RETIREE_CITIZEN',
+    name: 'Eager Retiree Citizen',
+    profile: 'A cautious retiree who asks the operator to repeat payment and account details.',
+    target_extraction_goal: 'Collect payment handles and suspicious links for review.',
+  },
+  {
+    id: 'SMALL_BUSINESS_OWNER',
+    name: 'Small Business Owner',
+    profile: 'A business owner who asks for written details before taking action.',
+    target_extraction_goal: 'Capture the claimed organization, payment route, and contact handles.',
+  },
+  {
+    id: 'JOB_SEEKER',
+    name: 'Job Seeker',
+    profile: 'A job seeker who requests the advertised role and onboarding terms.',
+    target_extraction_goal: 'Record recruitment claims, deposit requests, and delivered links.',
+  },
+];
+
+const syndicateHoneypotSessions = new Map();
+
+export async function fetchSyndicateHoneypotPersonasApi() {
+  return SAMPLE_HONEYPOT_PERSONAS;
+}
+
+export async function fetchSyndicateHoneypotSessionsApi() {
+  return Array.from(syndicateHoneypotSessions.values());
+}
+
+export async function fetchSyndicateHoneypotSessionDetailApi(sessionId) {
+  return syndicateHoneypotSessions.get(sessionId) || null;
+}
+
+export async function startSyndicateHoneypotSessionApi(payload = {}) {
+  const persona = SAMPLE_HONEYPOT_PERSONAS.find((item) => item.id === payload.persona_id)
+    || SAMPLE_HONEYPOT_PERSONAS[0];
+  const now = new Date().toISOString();
+  const sessionId = `SYN-HONEY-${Date.now().toString(36).toUpperCase()}`;
+  const session = {
+    session_id: sessionId,
+    status: 'active',
+    current_state: 'LISTENING',
+    target_extraction_goal: persona.target_extraction_goal,
+    persona,
+    platform: payload.platform || 'telegram',
+    target_phone_or_handle: payload.target_phone_or_handle || '',
+    officer_badge: payload.officer_badge || 'OFFICER-SYS',
+    started_at: now,
+    messages: [{
+      message_id: `${sessionId}-welcome`,
+      sender: 'HONEYPOT_AGENT',
+      text: `Demo session started as ${persona.name}. Use the sample scammer responses or enter a message to test local extraction.`,
+      timestamp_iso: now,
+      intent_detected: 'SESSION_STARTED',
+    }],
+    total_indicators_harvested: 0,
+    harvested_entities: {
+      mule_accounts: [],
+      apk_urls: [],
+      whatsapp_contacts: [],
+      telegram_handles: [],
+      crypto_wallets: [],
+    },
+    incident_id: null,
+    fraud_graph_nodes_injected: 0,
+    cluster_id: null,
+  };
+  syndicateHoneypotSessions.set(sessionId, session);
+  return session;
+}
+
+export async function sendSyndicateHoneypotMessageApi(sessionId, message) {
+  const session = syndicateHoneypotSessions.get(sessionId);
+  if (!session) throw new Error('Honeypot session not found. Start a new demo session.');
+  const text = String(message || '').trim();
+  if (!text) throw new Error('Enter a message to analyze.');
+
+  const now = new Date().toISOString();
+  const entities = session.harvested_entities;
+  const accountMatches = [...text.matchAll(/(?:a\\/c|account|acct)\\s*[:#-]?\\s*(\\d{9,18})/gi)].map((m) => m[1]);
+  const apkUrls = text.match(/https?:\\/\\/[^\\s]+\\.apk(?:\\?[^\\s]*)?/gi) || [];
+  const whatsapp = text.match(/(?:https?:\\/\\/)?(?:wa\\.me\\/\\d+|chat\\.whatsapp\\.com\\/[^\\s]+)/gi) || [];
+  const telegram = text.match(/@[a-zA-Z0-9_]{4,32}/g) || [];
+  const crypto = text.match(/\\b(?:0x[a-fA-F0-9]{40}|T[1-9A-HJ-NP-Za-km-z]{33})\\b/g) || [];
+  const upi = text.match(/[a-zA-Z0-9._-]+@[a-zA-Z0-9]+/g) || [];
+
+  for (const account of accountMatches) {
+    if (!entities.mule_accounts.some((item) => item.account_number === account)) {
+      entities.mule_accounts.push({ account_number: account, bank_name: 'Unverified', ifsc: '', is_frozen: false });
+    }
+  }
+  for (const item of apkUrls) if (!entities.apk_urls.includes(item)) entities.apk_urls.push(item);
+  for (const item of whatsapp) if (!entities.whatsapp_contacts.includes(item)) entities.whatsapp_contacts.push(item);
+  for (const item of telegram) if (!entities.telegram_handles.includes(item)) entities.telegram_handles.push(item);
+  for (const item of crypto) if (!entities.crypto_wallets.some((entry) => (entry.address || entry) === item)) entities.crypto_wallets.push({ address: item, network: item.startsWith('0x') ? 'EVM' : 'TRON' });
+
+  const indicators = accountMatches.length + apkUrls.length + whatsapp.length + telegram.length + crypto.length + upi.length;
+  session.messages = [...session.messages,
+    { message_id: `${sessionId}-${session.messages.length + 1}`, sender: 'SCAMMER', text, timestamp_iso: now, intent_detected: indicators ? 'INDICATORS_FOUND' : 'MESSAGE_RECORDED' },
+    { message_id: `${sessionId}-${session.messages.length + 2}`, sender: 'HONEYPOT_AGENT', text: indicators ? 'Please repeat the details slowly so I can write them down accurately.' : 'Could you provide the exact payment or contact details in writing?', timestamp_iso: now, intent_detected: 'DETAILS_REQUESTED' },
+  ];
+  session.total_indicators_harvested = entities.mule_accounts.length + entities.apk_urls.length + entities.whatsapp_contacts.length + entities.telegram_handles.length + entities.crypto_wallets.length;
+  session.current_state = indicators ? 'INDICATORS_CAPTURED' : 'CONVERSATION_ACTIVE';
+  session.updated_at = now;
+  syndicateHoneypotSessions.set(sessionId, session);
+  return session;
+}
+
+export async function freezeSyndicateHoneypotMulesApi(sessionId, officer = {}) {
+  const session = syndicateHoneypotSessions.get(sessionId);
+  if (!session) throw new Error('Honeypot session not found.');
+  return {
+    status: 'demo_only',
+    message: 'Local demo only. No bank, account, or payment network was contacted or frozen.',
+    session_id: sessionId,
+    officer,
+    mule_accounts_reviewed: session.harvested_entities.mule_accounts.length,
+  };
+}
