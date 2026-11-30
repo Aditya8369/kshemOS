@@ -999,61 +999,51 @@ export default function FieldSeizureCompanionView() {
                           </div>
                         </div>
 
-                        <div className="pt-3 border-t border-[var(--paper-line)] mt-3 flex items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setSelectedReceipt(r.genesis_receipt)}
-                            className="px-3 py-1.5 rounded-lg bg-[var(--paper)] hover:bg-gray-200 text-[var(--ink)] text-xs font-semibold cursor-pointer"
-                          >
-                            📜 Genesis Receipt
-                          </button>
-                          <div className="pt-3 border-t border-[var(--paper-line)] mt-3 flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedReceipt(r.genesis_receipt)}
-                                className="px-2.5 py-1.5 rounded-lg bg-[var(--paper)] hover:bg-gray-200 text-[var(--ink)] text-xs font-semibold cursor-pointer"
-                              >
-                                📜 Receipt
-                              </button>
-
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setSelectedNfcSeizure(r);
-                                  setScannedTagUid(r.nfc_token_uid || '04:A2:3B:89:FE:12:80');
-                                  loadCustodyLedger(r.seizure_id);
-                                  setActiveTab('nfc-custody');
-                                }}
-                                className="px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-900 text-xs font-semibold cursor-pointer border border-teal-200 flex items-center gap-1"
-                              >
-                                🏷️ NFC & Ledger
-                              </button>
-                            </div>
+                        <div className="pt-3 border-t border-[var(--paper-line)] mt-3 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedReceipt(r.genesis_receipt)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[var(--paper)] hover:bg-gray-200 text-[var(--ink)] text-xs font-semibold cursor-pointer"
+                            >
+                              📜 Genesis Receipt
+                            </button>
 
                             <button
                               type="button"
                               onClick={() => {
-                                setIntakeTargetId(r.seizure_id);
-                                setIntakeForm({
-                                  verified_by_badge: 'LAB-TECH-SOOD-09',
-                                  received_bag_barcode: r.seizure_bag_barcode,
-                                  verified_serial: r.serial_number || '',
-                                  verified_imei1: r.imei1 || '',
-                                  bag_seal_intact: true,
-                                  intake_notes: 'Physical intake inspection.',
-                                });
-                                setActiveTab('intake-verification');
+                                setSelectedNfcSeizure(r);
+                                setScannedTagUid(r.nfc_token_uid || '04:A2:3B:89:FE:12:80');
+                                loadCustodyLedger(r.seizure_id);
+                                setActiveTab('nfc-custody');
                               }}
-                              className="px-3 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 text-xs font-semibold cursor-pointer border border-purple-200"
-                              className="px-2.5 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 text-xs font-semibold cursor-pointer border border-purple-200"
+                              className="px-2.5 py-1.5 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-900 text-xs font-semibold cursor-pointer border border-teal-200 flex items-center gap-1"
                             >
-                              🔬 Inspect at Intake
-                              🔬 Lab Intake
+                              🏷️ NFC & Ledger
                             </button>
                           </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIntakeTargetId(r.seizure_id);
+                              setIntakeForm({
+                                verified_by_badge: 'LAB-TECH-SOOD-09',
+                                received_bag_barcode: r.seizure_bag_barcode,
+                                verified_serial: r.serial_number || '',
+                                verified_imei1: r.imei1 || '',
+                                bag_seal_intact: true,
+                                intake_notes: 'Physical intake inspection.',
+                              });
+                              setActiveTab('intake-verification');
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-purple-50 hover:bg-purple-100 text-purple-800 text-xs font-semibold cursor-pointer border border-purple-200"
+                          >
+                            🔬 Lab Intake
+                          </button>
                         </div>
-                        );
+                      </div>
+                    );
             })}
                       </div>
                     )
