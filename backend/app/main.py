@@ -39,6 +39,7 @@ from app.routers import (
     sms_header_verifier,
     extension_guardian,
     stage_uniform_inspector,
+    ncrp_drafter,
     domain_intel,
 )
 
@@ -102,6 +103,7 @@ app.include_router(syndicate_honeypot.router)
 app.include_router(sms_header_verifier.router)
 app.include_router(extension_guardian.router)
 app.include_router(stage_uniform_inspector.router)
+app.include_router(ncrp_drafter.router)
 app.include_router(domain_intel.router)
 
 
