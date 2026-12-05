@@ -43,6 +43,7 @@ from app.routers import (
     ncrp_drafter,
     domain_intel,
     telecom_correlator,
+    audit_ledger,
 )
 
 app = FastAPI(
@@ -107,6 +108,7 @@ app.include_router(extension_guardian.router)
 app.include_router(stage_uniform_inspector.router)
 app.include_router(evidence_vault.router)
 app.include_router(telecom_correlator.router)
+app.include_router(audit_ledger.router)
 app.include_router(ncrp_drafter.router)
 app.include_router(domain_intel.router)
 
