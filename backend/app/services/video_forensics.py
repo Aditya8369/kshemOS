@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import logging
 import math
 import time
 import uuid
@@ -41,7 +42,9 @@ from app.models import (
     VideoForensicAnalysisResponse,
     VideoFrameAnomaly,
 )
-from app.services.evidence import ingest_evidence
+from app.services.evidence import EvidenceHashValidationError, ingest_evidence
+
+logger = logging.getLogger(__name__)
 
 # -----------------------------------------------------------------------------
 # Statutory BNSS Legal Protection Fact
@@ -432,38 +435,40 @@ class VideoForensicsService:
         # 5. Ingest into Evidence Vault under BNSS § 35
         vaulted_id = None
         if request.save_to_evidence_vault:
+            vault_payload = EvidenceIngestRequest(
+                case_id=request.case_id or f"CASE-DIGITAL-ARREST-{analysis_id[-6:]}",
+                title=f"Digital Arrest Video Call Forensics Exhibit ({request.claimed_agency})",
+                description=(
+                    f"Automated Section 63 BSA video forensics report confirming synthetic deepfake avatar "
+                    f"and uniform regulation violations for video call impersonating {request.claimed_agency}."
+                ),
+                evidence_type="video_call_forensic_analysis",
+                category="digital_arrest",
+                source="video_call_interceptor",
+                file_name=f"digital_arrest_analysis_{analysis_id}.json",
+                raw_content=report_md,
+                officer_badge_id="OFF-VIDEO-FORENSICS-AI",
+                legal_hold=True,
+                legal_hold_reason="Active Digital Arrest Extortion Exhibit (BNSS Section 35 / Section 105)",
+                tags=["video_forensics", "digital_arrest", "synthetic_uniform", "gaze_divergence", "bnss_section_35"],
+                metadata={
+                    "analysis_id": analysis_id,
+                    "video_sha256": video_hash,
+                    "synthetic_probability": overall_synthetic_prob,
+                    "sampling_fps": request.sampling_fps,
+                    "total_frames": total_frames,
+                    "claimed_agency": request.claimed_agency,
+                    "statutory_notice": STATUTORY_BNSS_NOTICE,
+                },
+            )
             try:
-                vault_item = ingest_evidence(
-                    EvidenceIngestRequest(
-                        case_id=request.case_id or f"CASE-DIGITAL-ARREST-{analysis_id[-6:]}",
-                        title=f"Digital Arrest Video Call Forensics Exhibit ({request.claimed_agency})",
-                        description=(
-                            f"Automated Section 63 BSA video forensics report confirming synthetic deepfake avatar "
-                            f"and uniform regulation violations for video call impersonating {request.claimed_agency}."
-                        ),
-                        evidence_type="video_call_forensic_analysis",
-                        category="digital_arrest",
-                        source="video_call_interceptor",
-                        file_name=f"digital_arrest_analysis_{analysis_id}.json",
-                        raw_content=report_md,
-                        officer_badge_id="OFF-VIDEO-FORENSICS-AI",
-                        legal_hold=True,
-                        legal_hold_reason="Active Digital Arrest Extortion Exhibit (BNSS Section 35 / Section 105)",
-                        tags=["video_forensics", "digital_arrest", "synthetic_uniform", "gaze_divergence", "bnss_section_35"],
-                        metadata={
-                            "analysis_id": analysis_id,
-                            "video_sha256": video_hash,
-                            "synthetic_probability": overall_synthetic_prob,
-                            "sampling_fps": request.sampling_fps,
-                            "total_frames": total_frames,
-                            "claimed_agency": request.claimed_agency,
-                            "statutory_notice": STATUTORY_BNSS_NOTICE,
-                        },
-                    )
-                )
-                vaulted_id = vault_item.id
+                vault_item = ingest_evidence(vault_payload.model_dump())
+                vaulted_id = vault_item.get("id")
+            except EvidenceHashValidationError:
+                raise
             except Exception:
-                vaulted_id = f"EVID-VAULT-{analysis_id[-6:]}"
+                logger.exception("Non-hash evidence vault failure during video forensics analysis %s", analysis_id)
+                vaulted_id = None
 
         response = VideoForensicAnalysisResponse(
             analysis_id=analysis_id,
