@@ -1,0 +1,23 @@
+frontend:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "frontend/**"
+
+backend:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "backend/**"
+
+tests:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "backend/tests/**"
+          - "**/*.test.js"
+          - "**/*.test.jsx"
+          - "**/test_*.py"
+
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - "**/*.md"
+          - "docs/**"
