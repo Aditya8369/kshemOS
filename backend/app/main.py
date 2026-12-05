@@ -42,6 +42,7 @@ from app.routers import (
     evidence_vault,
     ncrp_drafter,
     domain_intel,
+    remote_guard,
     coercion_scorer,
     telecom_correlator,
 )
@@ -107,6 +108,7 @@ app.include_router(sms_header_verifier.router)
 app.include_router(extension_guardian.router)
 app.include_router(stage_uniform_inspector.router)
 app.include_router(evidence_vault.router)
+app.include_router(remote_guard.router)
 app.include_router(coercion_scorer.router)
 app.include_router(telecom_correlator.router)
 app.include_router(ncrp_drafter.router)
