@@ -48,6 +48,7 @@ from app.routers import (
     graph_occ,
     cfcfrms_outbox,
     audit_ledger,
+    crdt_sync,
     auth_security,
 )
 
@@ -119,6 +120,7 @@ app.include_router(graph_occ.router)
 app.include_router(cfcfrms_outbox.router)
 app.include_router(audit_ledger.router)
 app.include_router(ncrp_drafter.router)
+app.include_router(crdt_sync.router)
 app.include_router(auth_security.router)
 app.include_router(domain_intel.router)
 
