@@ -14,21 +14,51 @@ import copy
 import hashlib
 import hmac
 import itertools
+import logging
 import os
+import random
 import re
 import threading
 import time
 import urllib.request
 from datetime import datetime, timezone
-from typing import Any, Optional
+from mimetypes import guess_type
+from typing import Any, Callable, Optional
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
+from sqlalchemy import delete, select
+from sqlalchemy.exc import IntegrityError, OperationalError
+
+from app.services.evidence_storage import (
+    BlobStore,
+    EvidenceBlobAccessError,
+    EvidenceBlobCorruptedError,
+    EvidenceBlobMissingError,
+    EvidenceStorageError,
+    LocalContentAddressedBlobStore,
+    default_storage_root,
+)
+from app.services.persistence import (
+    EvidenceBlobRecord,
+    EvidenceCustodyEventRecord,
+    EvidenceRecord,
+    IDCounter,
+    ensure_blob_row,
+    get_session,
+    is_database_backend,
+    next_sequence,
+)
+
+logger = logging.getLogger(__name__)
 
 _lock = threading.RLock()
 _evidence_counter = itertools.count(1001)
 _log_counter = itertools.count(5001)
 _bundle_counter = itertools.count(1)
+_custom_blob_store: BlobStore | None = None
+_blob_stores_by_root: dict[str, LocalContentAddressedBlobStore] = {}
+_in_flight_sha256s: dict[str, int] = {}
 
 # Officer Station Ed25519 Keypair for Local Cryptographic Fallback in Field Mode
 _STATION_PRIVATE_KEY = ed25519.Ed25519PrivateKey.generate()
@@ -398,7 +428,7 @@ def verify_tsa_certificate_chain(
     thumbprint, and clock drift tolerance (< 1.0 second).
     """
     if isinstance(evidence_id_or_token, str):
-        item = _evidence_store.get(evidence_id_or_token)
+        item = get_evidence(evidence_id_or_token)
         if not item:
             raise ValueError(f"Evidence item '{evidence_id_or_token}' not found.")
         token = item.get("rfc3161_token", {})
@@ -466,6 +496,50 @@ def bind_pending_tsa_timestamp(evidence_id: str) -> dict[str, Any]:
     upgrading an offline Ed25519-stamped evidence item.
     """
     with _lock:
+        if _is_db_backend():
+            now = _now_ms()
+
+            def _bind() -> dict[str, Any]:
+                with get_session() as session:
+                    record = session.execute(
+                        select(EvidenceRecord)
+                        .where(EvidenceRecord.id == evidence_id)
+                        .with_for_update()
+                    ).scalar_one_or_none()
+                    if record is None:
+                        raise ValueError(f"Evidence item '{evidence_id}' not found.")
+
+                    current_token = copy.deepcopy(record.rfc3161_token or {})
+                    genesis_hash = record.sha256_hash or GENESIS_HASH
+                    upgraded_token = generate_rfc3161_token(
+                        sha256_digest=genesis_hash,
+                        timestamp_ms=now,
+                        force_offline=False,
+                        officer_badge_id=record.ingested_by or "OFFICER",
+                    )
+                    upgraded_token["original_offline_token"] = current_token
+
+                    record.rfc3161_token = upgraded_token
+                    record.updated_at = now
+
+                    _append_custody_event_db(
+                        session=session,
+                        evidence_id=evidence_id,
+                        action="TSA_TIMESTAMP_BOUND",
+                        officer_badge_id=record.ingested_by or "OFFICER",
+                        officer_name="KshemOS Hardware Notary Daemon",
+                        client_ip="10.0.4.12",
+                        details=(
+                            f"Uplink restored: Replaced offline Ed25519 token with Hardware TSA {upgraded_token['serial_number']} "
+                            f"from {upgraded_token['tsa_authority']}."
+                        ),
+                        timestamp=now,
+                    )
+                    session.commit()
+                    return _record_to_dict(record)
+
+            return _run_db_with_retry(_bind, retry_integrity=True)
+
         item = _evidence_store.get(evidence_id)
         if not item:
             raise ValueError(f"Evidence item '{evidence_id}' not found.")
@@ -610,8 +684,125 @@ DEFAULT_SAMPLE_EVIDENCE = [
 ]
 
 
+def _is_db_backend() -> bool:
+    return is_database_backend()
+
+
+def set_blob_store(store: BlobStore | None) -> None:
+    """Override the content-addressed blob store (primarily for failure/recovery tests)."""
+    global _custom_blob_store
+    with _lock:
+        _custom_blob_store = store
+
+
+def get_blob_store() -> BlobStore:
+    """Return the active content-addressed blob store."""
+    with _lock:
+        if _custom_blob_store is not None:
+            return _custom_blob_store
+        root = str(default_storage_root())
+        store = _blob_stores_by_root.get(root)
+        if store is None:
+            store = LocalContentAddressedBlobStore(root)
+            _blob_stores_by_root[root] = store
+        return store
+
+
+def _acquire_in_flight(sha256: str) -> None:
+    with _lock:
+        _in_flight_sha256s[sha256] = _in_flight_sha256s.get(sha256, 0) + 1
+
+
+def _release_in_flight(sha256: str) -> None:
+    with _lock:
+        remaining = _in_flight_sha256s.get(sha256, 0) - 1
+        if remaining <= 0:
+            _in_flight_sha256s.pop(sha256, None)
+        else:
+            _in_flight_sha256s[sha256] = remaining
+
+
+def _is_transient_lock_error(exc: OperationalError) -> bool:
+    msg = str(exc).lower()
+    return "locked" in msg or "busy" in msg or "deadlock" in msg
+
+
+def _run_db_with_retry(
+    fn: Callable[[], Any],
+    *,
+    retry_integrity: bool = False,
+    max_attempts: int = 8,
+) -> Any:
+    """Execute a DB operation with bounded jittered retries on transient lock/contention errors."""
+    for attempt in range(max_attempts):
+        try:
+            return fn()
+        except IntegrityError:
+            if not retry_integrity or attempt >= max_attempts - 1:
+                raise
+        except OperationalError as exc:
+            if not _is_transient_lock_error(exc) or attempt >= max_attempts - 1:
+                raise
+        time.sleep(0.01 * (attempt + 1) + random.uniform(0.0, 0.015))
+
+
+def _record_to_dict(record: EvidenceRecord) -> dict[str, Any]:
+    return {
+        "id": record.id,
+        "case_id": record.case_id,
+        "incident_id": record.incident_id,
+        "title": record.title,
+        "description": record.description,
+        "evidence_type": record.evidence_type,
+        "category": record.category,
+        "source": record.source,
+        "file_name": record.file_name,
+        "mime_type": record.mime_type,
+        "file_size_bytes": int(record.file_size_bytes),
+        "sha256_hash": record.sha256_hash,
+        "rfc3161_token": copy.deepcopy(record.rfc3161_token),
+        "ingested_by": record.ingested_by,
+        "officer_name": record.officer_name,
+        "ingested_at": int(record.ingested_at),
+        "retention_days": int(record.retention_days),
+        "retention_until": int(record.retention_until),
+        "legal_hold": bool(record.legal_hold),
+        "legal_hold_reason": record.legal_hold_reason,
+        "custodial_status": record.custodial_status,
+        "tags": copy.deepcopy(record.tags or []),
+        "metadata": copy.deepcopy(record.metadata_json or {}),
+    }
+
+
+def _custody_event_to_dict(event: EvidenceCustodyEventRecord) -> dict[str, Any]:
+    return {
+        "log_id": event.log_id,
+        "evidence_id": event.evidence_id,
+        "action": event.action,
+        "officer_badge_id": event.officer_badge_id,
+        "officer_name": event.officer_name,
+        "timestamp": int(event.timestamp),
+        "client_ip": event.client_ip,
+        "user_agent": event.user_agent,
+        "details": event.details,
+        "integrity_hash": event.integrity_hash,
+        "previous_hash": event.previous_hash,
+    }
+
+
 def init_defaults():
     with _lock:
+        if _is_db_backend():
+            with get_session() as session:
+                has_any = session.execute(
+                    select(EvidenceRecord.id).limit(1)
+                ).first()
+            if has_any is not None:
+                return
+            for item in DEFAULT_SAMPLE_EVIDENCE:
+                _ingest_internal(dict(item))
+            return
+
         if not _evidence_store:
             for item in DEFAULT_SAMPLE_EVIDENCE:
                 _ingest_internal(dict(item))
@@ -627,8 +818,100 @@ def _normalize_explicit_content(value: Any) -> str | bytes:
     return value
 
 
+def _build_evidence_payload(
+    *,
+    e_id: str,
+    title: str,
+    sha256: str,
+    rfc3161: dict[str, Any],
+    now: int,
+    file_size: int,
+    data: dict[str, Any],
+) -> dict[str, Any]:
+    category = data.get("category") or data.get("crime_category") or "other"
+    policy = STATUTORY_RETENTION_POLICIES.get(
+        category, STATUTORY_RETENTION_POLICIES["other"]
+    )
+    retention_days = policy["retention_days"]
+    retention_until = now + (retention_days * 24 * 3600 * 1000)
+    file_name = data.get("file_name") or f"{e_id}.dat"
+    mime_type = (
+        data.get("mime_type")
+        or guess_type(file_name)[0]
+        or "application/octet-stream"
+    )
+
+    return {
+        "id": e_id,
+        "case_id": data.get("case_id") or data.get("case_number") or "CASE-GENERAL-01",
+        "incident_id": data.get("incident_id"),
+        "title": title,
+        "description": data.get("description") or "",
+        "evidence_type": data.get("evidence_type") or "document",
+        "category": category,
+        "source": data.get("source") or "citizen_report",
+        "file_name": file_name,
+        "mime_type": mime_type,
+        "file_size_bytes": file_size,
+        "sha256_hash": sha256,
+        "rfc3161_token": rfc3161,
+        "ingested_by": data.get("ingested_by") or data.get("officer_badge_id") or "OFFICER",
+        "officer_name": data.get("officer_name", "Officer Ingest"),
+        "ingested_at": data.get("ingested_at", now),
+        "retention_days": retention_days,
+        "retention_until": retention_until,
+        "legal_hold": bool(data.get("legal_hold", False)),
+        "legal_hold_reason": data.get("legal_hold_reason"),
+        "custodial_status": data.get("custodial_status", "vaulted"),
+        "tags": data.get("tags", []),
+        "metadata": data.get("metadata", {}),
+    }
+
+
+def _cleanup_unreferenced_blob_after_failure(
+    sha256: str,
+    *,
+    created_new: bool,
+    blob_store: BlobStore,
+) -> None:
+    """Safely remove a newly written blob only when no DB record or sibling thread uses it."""
+    if not created_new:
+        return
+
+    with _lock:
+        if _in_flight_sha256s.get(sha256, 0) > 1:
+            return
+
+    def _attempt_cleanup() -> None:
+        with get_session() as cleanup_session:
+            blob_row = cleanup_session.execute(
+                select(EvidenceBlobRecord)
+                .where(EvidenceBlobRecord.sha256 == sha256)
+                .with_for_update()
+            ).scalar_one_or_none()
+            still_referenced = cleanup_session.execute(
+                select(EvidenceRecord.id)
+                .where(EvidenceRecord.blob_sha256 == sha256)
+                .limit(1)
+            ).first()
+            if still_referenced is not None:
+                return
+            if blob_row is not None:
+                cleanup_session.delete(blob_row)
+                cleanup_session.commit()
+            blob_store.delete_blob(sha256)
+
+    try:
+        _run_db_with_retry(_attempt_cleanup, max_attempts=4)
+    except Exception:
+        logger.warning(
+            "Orphan blob cleanup deferred for %s after transaction rollback.",
+            sha256,
+        )
+
+
 def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
-    # Validate required fields, expected digests, and content inputs before mutating counters or stores.
+    # Validate required fields, expected digests, and content inputs before mutating counters, blobs, or stores.
     if "title" not in data or data["title"] is None:
         raise ValueError("Evidence title is required.")
     title = data["title"]
@@ -673,6 +956,7 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
             "Expected SHA-256 digest cannot be verified without explicit evidence content."
         )
 
+    sha256: Optional[str] = None
     if has_explicit_content:
         assert raw_content is not None
         sha256 = compute_sha256(raw_content)
@@ -680,52 +964,196 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
             _verify_expected_sha256(expected_value, sha256, field_name)
 
     now = _now_ms()
-    e_id = data.get("id") or f"EVID-{time.strftime('%Y%m%d', time.gmtime(now / 1000))}-{next(_evidence_counter)}"
+    date_tag = time.strftime("%Y%m%d", time.gmtime(now / 1000))
+
+    if _is_db_backend():
+        pre_allocated_id = data.get("id")
+        if not has_explicit_content:
+            if not pre_allocated_id:
+                pre_allocated_id = f"EVID-{date_tag}-{_run_db_with_retry(lambda: next_sequence('evidence', start=1001))}"
+            raw_content = f"EVIDENCE-RAW-STREAM-{pre_allocated_id}"
+            sha256 = compute_sha256(raw_content)
+
+        assert raw_content is not None
+        assert sha256 is not None
+
+        if isinstance(raw_content, str):
+            content_bytes = raw_content.encode("utf-8")
+            content_encoding = "utf-8"
+        else:
+            content_bytes = bytes(raw_content)
+            content_encoding = "bytes"
+
+        file_size = data.get("file_size_bytes")
+        if file_size is None:
+            file_size = len(content_bytes)
+
+        rfc3161 = data.get("rfc3161_token") or generate_rfc3161_token(sha256, now)
+        blob_store = get_blob_store()
+
+        _acquire_in_flight(sha256)
+        blob_result = None
+        try:
+            blob_result = blob_store.put_bytes(sha256, content_bytes)
+
+            def _commit_ingest() -> dict[str, Any]:
+                with get_session() as session:
+                    ensure_blob_row(
+                        session,
+                        sha256=sha256,
+                        size_bytes=blob_result.size_bytes,
+                        storage_key=blob_result.storage_key,
+                        created_at=now,
+                    )
+                    # Self-heal while holding the blob row lock if a concurrent rollback removed an unreferenced file.
+                    if not blob_store.exists(sha256):
+                        blob_store.put_bytes(sha256, content_bytes)
+
+                    e_id = pre_allocated_id or f"EVID-{date_tag}-{next_sequence('evidence', start=1001, session=session)}"
+                    evidence_item = _build_evidence_payload(
+                        e_id=e_id,
+                        title=title,
+                        sha256=sha256,
+                        rfc3161=rfc3161,
+                        now=now,
+                        file_size=int(file_size),
+                        data=data,
+                    )
+
+                    record = EvidenceRecord(
+                        id=e_id,
+                        case_id=evidence_item["case_id"],
+                        incident_id=evidence_item["incident_id"],
+                        blob_sha256=sha256,
+                        title=evidence_item["title"],
+                        description=evidence_item["description"],
+                        evidence_type=evidence_item["evidence_type"],
+                        category=evidence_item["category"],
+                        source=evidence_item["source"],
+                        file_name=evidence_item["file_name"],
+                        mime_type=evidence_item["mime_type"],
+                        file_size_bytes=evidence_item["file_size_bytes"],
+                        sha256_hash=sha256,
+                        content_encoding=content_encoding,
+                        ingested_by=evidence_item["ingested_by"],
+                        officer_name=evidence_item["officer_name"],
+                        ingested_at=evidence_item["ingested_at"],
+                        retention_days=evidence_item["retention_days"],
+                        retention_until=evidence_item["retention_until"],
+                        legal_hold=evidence_item["legal_hold"],
+                        legal_hold_reason=evidence_item["legal_hold_reason"],
+                        custodial_status=evidence_item["custodial_status"],
+                        rfc3161_token=evidence_item["rfc3161_token"],
+                        tags=list(evidence_item["tags"]),
+                        metadata_json=dict(evidence_item["metadata"]),
+                        updated_at=now,
+                    )
+                    session.add(record)
+
+                    genesis_details = (
+                        f"Evidence ingested. SHA-256: {sha256}. TSA: {rfc3161['serial_number']}"
+                    )
+                    genesis_hash = compute_log_hash(
+                        previous_hash=GENESIS_HASH,
+                        evidence_id=e_id,
+                        action="INGESTION",
+                        officer_badge_id=evidence_item["ingested_by"],
+                        timestamp=now,
+                        details=genesis_details,
+                    )
+                    genesis_log_id = (
+                        f"CLOG-{next_sequence('evidence_custody_log', start=5001, session=session)}"
+                    )
+                    session.add(
+                        EvidenceCustodyEventRecord(
+                            log_id=genesis_log_id,
+                            evidence_id=e_id,
+                            sequence_number=0,
+                            action="INGESTION",
+                            officer_badge_id=evidence_item["ingested_by"],
+                            officer_name=evidence_item["officer_name"],
+                            timestamp=now,
+                            client_ip="10.0.4.12",
+                            user_agent="KshemOS-Vault-Daemon/1.0",
+                            details=genesis_details,
+                            integrity_hash=genesis_hash,
+                            previous_hash=GENESIS_HASH,
+                            created_at=now,
+                        )
+                    )
+
+                    if evidence_item["legal_hold"]:
+                        hold_details = f"Litigation hold imposed: {evidence_item['legal_hold_reason']}"
+                        hold_officer = data.get("officer_name", "Authorizing Officer")
+                        hold_hash = compute_log_hash(
+                            previous_hash=genesis_hash,
+                            evidence_id=e_id,
+                            action="LEGAL_HOLD_APPLIED",
+                            officer_badge_id=evidence_item["ingested_by"],
+                            timestamp=now,
+                            details=hold_details,
+                        )
+                        hold_log_id = (
+                            f"CLOG-{next_sequence('evidence_custody_log', start=5001, session=session)}"
+                        )
+                        session.add(
+                            EvidenceCustodyEventRecord(
+                                log_id=hold_log_id,
+                                evidence_id=e_id,
+                                sequence_number=1,
+                                action="LEGAL_HOLD_APPLIED",
+                                officer_badge_id=evidence_item["ingested_by"],
+                                officer_name=hold_officer,
+                                timestamp=now,
+                                client_ip="10.0.4.12",
+                                user_agent="KshemOS-Client/2.0",
+                                details=hold_details,
+                                integrity_hash=hold_hash,
+                                previous_hash=genesis_hash,
+                                created_at=now,
+                            )
+                        )
+
+                    session.commit()
+                    return _record_to_dict(record)
+
+            return _run_db_with_retry(_commit_ingest, retry_integrity=False)
+        except Exception:
+            if blob_result is not None:
+                _cleanup_unreferenced_blob_after_failure(
+                    sha256,
+                    created_new=blob_result.created_new,
+                    blob_store=blob_store,
+                )
+            raise
+        finally:
+            _release_in_flight(sha256)
+
+    # In-memory development mode
+    e_id = data.get("id") or f"EVID-{date_tag}-{next(_evidence_counter)}"
 
     if not has_explicit_content:
         raw_content = f"EVIDENCE-RAW-STREAM-{e_id}"
         sha256 = compute_sha256(raw_content)
 
     assert raw_content is not None
+    assert sha256 is not None
 
-    # 1. Cryptographic Fingerprinting (always server-calculated)
     rfc3161 = data.get("rfc3161_token") or generate_rfc3161_token(sha256, now)
-
-    # 2. Automated Statutory Retention
-    category = data.get("category") or data.get("crime_category") or "other"
-    policy = STATUTORY_RETENTION_POLICIES.get(category, STATUTORY_RETENTION_POLICIES["other"])
-    retention_days = policy["retention_days"]
-    retention_until = now + (retention_days * 24 * 3600 * 1000)
-
     file_size = data.get("file_size_bytes")
     if file_size is None:
         file_size = _content_byte_length(raw_content)
 
-    evidence_item = {
-        "id": e_id,
-        "case_id": data.get("case_id") or data.get("case_number") or "CASE-GENERAL-01",
-        "incident_id": data.get("incident_id"),
-        "title": title,
-        "description": data.get("description") or "",
-        "evidence_type": data.get("evidence_type") or "document",
-        "category": category,
-        "source": data.get("source") or "citizen_report",
-        "file_name": data.get("file_name") or f"{e_id}.dat",
-        "file_size_bytes": file_size,
-        "sha256_hash": sha256,
-        "rfc3161_token": rfc3161,
-        "ingested_by": data.get("ingested_by") or data.get("officer_badge_id") or "OFFICER",
-        "ingested_at": data.get("ingested_at", now),
-        "retention_days": retention_days,
-        "retention_until": retention_until,
-        "legal_hold": bool(data.get("legal_hold", False)),
-        "legal_hold_reason": data.get("legal_hold_reason"),
-        "custodial_status": data.get("custodial_status", "vaulted"),
-        "tags": data.get("tags", []),
-        "metadata": data.get("metadata", {}),
-    }
+    evidence_item = _build_evidence_payload(
+        e_id=e_id,
+        title=title,
+        sha256=sha256,
+        rfc3161=rfc3161,
+        now=now,
+        file_size=int(file_size),
+        data=data,
+    )
 
-    # 3. Create Genesis Log Entry in Hash-Chained Ledger
     log_id = f"CLOG-{next(_log_counter)}"
     genesis_details = f"Evidence ingested. SHA-256: {sha256}. TSA: {rfc3161['serial_number']}"
     entry_hash = compute_log_hash(
@@ -742,7 +1170,7 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
         "evidence_id": e_id,
         "action": "INGESTION",
         "officer_badge_id": evidence_item["ingested_by"],
-        "officer_name": data.get("officer_name", "Officer Ingest"),
+        "officer_name": evidence_item["officer_name"],
         "timestamp": now,
         "client_ip": "10.0.4.12",
         "user_agent": "KshemOS-Vault-Daemon/1.0",
@@ -755,7 +1183,6 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
     _evidence_store[e_id] = evidence_item
     _custodial_ledgers[e_id] = [genesis_entry]
 
-    # If legal hold is set on creation, add legal hold log
     if evidence_item["legal_hold"]:
         _log_custodial_action_internal(
             evidence_id=e_id,
@@ -767,6 +1194,59 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
         )
 
     return copy.deepcopy(evidence_item)
+
+
+def _append_custody_event_db(
+    *,
+    session,
+    evidence_id: str,
+    action: str,
+    officer_badge_id: str,
+    officer_name: str,
+    client_ip: str,
+    details: str,
+    user_agent: Optional[str] = None,
+    timestamp: Optional[int] = None,
+) -> dict[str, Any]:
+    now = timestamp if timestamp is not None else _now_ms()
+    last_event = session.execute(
+        select(EvidenceCustodyEventRecord)
+        .where(EvidenceCustodyEventRecord.evidence_id == evidence_id)
+        .order_by(EvidenceCustodyEventRecord.sequence_number.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+
+    next_seq = (last_event.sequence_number + 1) if last_event is not None else 0
+    prev_hash = last_event.integrity_hash if last_event is not None else GENESIS_HASH
+    log_id = f"CLOG-{next_sequence('evidence_custody_log', start=5001, session=session)}"
+    ua = user_agent or "KshemOS-Client/2.0"
+
+    entry_hash = compute_log_hash(
+        previous_hash=prev_hash,
+        evidence_id=evidence_id,
+        action=action,
+        officer_badge_id=officer_badge_id,
+        timestamp=now,
+        details=details,
+    )
+
+    event = EvidenceCustodyEventRecord(
+        log_id=log_id,
+        evidence_id=evidence_id,
+        sequence_number=next_seq,
+        action=action,
+        officer_badge_id=officer_badge_id,
+        officer_name=officer_name,
+        timestamp=now,
+        client_ip=client_ip,
+        user_agent=ua,
+        details=details,
+        integrity_hash=entry_hash,
+        previous_hash=prev_hash,
+        created_at=now,
+    )
+    session.add(event)
+    return _custody_event_to_dict(event)
 
 
 def _log_custodial_action_internal(
@@ -809,6 +1289,30 @@ def _log_custodial_action_internal(
     return copy.deepcopy(entry)
 
 
+def _verify_custody_chain(
+    evidence_id: str, ledger: list[dict[str, Any]]
+) -> tuple[bool, Optional[str]]:
+    expected_prev = GENESIS_HASH
+    for idx, entry in enumerate(ledger):
+        if entry["previous_hash"] != expected_prev:
+            return False, f"Chain break at entry #{idx} ({entry['log_id']})"
+
+        recomputed = compute_log_hash(
+            previous_hash=expected_prev,
+            evidence_id=evidence_id,
+            action=entry["action"],
+            officer_badge_id=entry["officer_badge_id"],
+            timestamp=entry["timestamp"],
+            details=entry["details"],
+        )
+        if recomputed != entry["integrity_hash"]:
+            return False, f"Tampered hash signature in entry #{idx} ({entry['log_id']})"
+
+        expected_prev = entry["integrity_hash"]
+
+    return True, None
+
+
 # ---------- Public Service API ----------
 
 def list_evidence(
@@ -817,6 +1321,19 @@ def list_evidence(
     legal_hold: Optional[bool] = None,
 ) -> list[dict[str, Any]]:
     with _lock:
+        if _is_db_backend():
+            stmt = select(EvidenceRecord)
+            if case_id:
+                stmt = stmt.where(EvidenceRecord.case_id == case_id)
+            if category:
+                stmt = stmt.where(EvidenceRecord.category == category)
+            if legal_hold is not None:
+                stmt = stmt.where(EvidenceRecord.legal_hold == legal_hold)
+            stmt = stmt.order_by(EvidenceRecord.ingested_at.desc())
+            with get_session() as session:
+                records = session.execute(stmt).scalars().all()
+                return [_record_to_dict(r) for r in records]
+
         items = list(_evidence_store.values())
         if case_id:
             items = [i for i in items if i["case_id"] == case_id]
@@ -830,6 +1347,30 @@ def list_evidence(
 
 def get_evidence(evidence_id: str, log_view: bool = False, officer_badge_id: str = "OFF-INSPECT") -> dict[str, Any] | None:
     with _lock:
+        if _is_db_backend():
+            def _fetch() -> dict[str, Any] | None:
+                with get_session() as session:
+                    stmt = select(EvidenceRecord).where(EvidenceRecord.id == evidence_id)
+                    if log_view:
+                        stmt = stmt.with_for_update()
+                    record = session.execute(stmt).scalar_one_or_none()
+                    if record is None:
+                        return None
+                    if log_view:
+                        _append_custody_event_db(
+                            session=session,
+                            evidence_id=evidence_id,
+                            action="VIEW",
+                            officer_badge_id=officer_badge_id,
+                            officer_name="Inspecting Officer",
+                            client_ip="127.0.0.1",
+                            details="Secure digital viewing session initiated.",
+                        )
+                        session.commit()
+                    return _record_to_dict(record)
+
+            return _run_db_with_retry(_fetch, retry_integrity=log_view)
+
         item = _evidence_store.get(evidence_id)
         if not item:
             return None
@@ -843,6 +1384,77 @@ def get_evidence(evidence_id: str, log_view: bool = False, officer_badge_id: str
                 details="Secure digital viewing session initiated.",
             )
         return copy.deepcopy(item)
+
+
+def get_evidence_bytes(
+    evidence_id: str, verify_digest: bool = True
+) -> bytes | None:
+    """Retrieve the raw persisted bytes for an evidence item, verifying digest by default."""
+    with _lock:
+        if _is_db_backend():
+            with get_session() as session:
+                record = session.get(EvidenceRecord, evidence_id)
+                if record is None:
+                    return None
+                blob_sha = record.blob_sha256
+                expected = record.sha256_hash if verify_digest else None
+            return get_blob_store().read_bytes(blob_sha, expected_sha256=expected)
+
+        item = _evidence_store.get(evidence_id)
+        if not item:
+            return None
+        if evidence_id not in _raw_payloads:
+            raise EvidenceBlobMissingError(
+                f"Evidence payload for '{evidence_id}' is missing from store."
+            )
+        raw = _raw_payloads[evidence_id]
+        raw_bytes = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
+        if verify_digest:
+            actual = compute_sha256(raw_bytes)
+            if not hmac.compare_digest(actual, item["sha256_hash"]):
+                raise EvidenceBlobCorruptedError(
+                    f"Evidence payload mismatch for '{evidence_id}'.",
+                    expected_sha256=item["sha256_hash"],
+                    actual_sha256=actual,
+                )
+        return raw_bytes
+
+
+def get_evidence_content(
+    evidence_id: str, verify_digest: bool = True
+) -> str | bytes | None:
+    """Retrieve original evidence content preserving UTF-8 text vs raw binary distinction."""
+    with _lock:
+        if _is_db_backend():
+            with get_session() as session:
+                record = session.get(EvidenceRecord, evidence_id)
+                if record is None:
+                    return None
+                blob_sha = record.blob_sha256
+                expected = record.sha256_hash if verify_digest else None
+                encoding = record.content_encoding
+            raw_bytes = get_blob_store().read_bytes(blob_sha, expected_sha256=expected)
+            if encoding == "utf-8":
+                return raw_bytes.decode("utf-8")
+            return raw_bytes
+
+        item = _evidence_store.get(evidence_id)
+        if not item:
+            return None
+        if evidence_id not in _raw_payloads:
+            raise EvidenceBlobMissingError(
+                f"Evidence payload for '{evidence_id}' is missing from store."
+            )
+        raw = _raw_payloads[evidence_id]
+        if verify_digest:
+            actual = compute_sha256(raw)
+            if not hmac.compare_digest(actual, item["sha256_hash"]):
+                raise EvidenceBlobCorruptedError(
+                    f"Evidence payload mismatch for '{evidence_id}'.",
+                    expected_sha256=item["sha256_hash"],
+                    actual_sha256=actual,
+                )
+        return raw
 
 
 def ingest_evidence(data: dict[str, Any]) -> dict[str, Any]:
@@ -860,6 +1472,31 @@ def log_custodial_action(
     user_agent: Optional[str] = None,
 ) -> dict[str, Any] | None:
     with _lock:
+        if _is_db_backend():
+            def _append() -> dict[str, Any] | None:
+                with get_session() as session:
+                    record = session.execute(
+                        select(EvidenceRecord)
+                        .where(EvidenceRecord.id == evidence_id)
+                        .with_for_update()
+                    ).scalar_one_or_none()
+                    if record is None:
+                        return None
+                    entry = _append_custody_event_db(
+                        session=session,
+                        evidence_id=evidence_id,
+                        action=action,
+                        officer_badge_id=officer_badge_id,
+                        officer_name=officer_name,
+                        client_ip=client_ip,
+                        details=details,
+                        user_agent=user_agent,
+                    )
+                    session.commit()
+                    return entry
+
+            return _run_db_with_retry(_append, retry_integrity=True)
+
         if evidence_id not in _evidence_store:
             return None
         entry = _log_custodial_action_internal(
@@ -876,6 +1513,15 @@ def log_custodial_action(
 
 def get_custodial_ledger(evidence_id: str) -> list[dict[str, Any]]:
     with _lock:
+        if _is_db_backend():
+            with get_session() as session:
+                events = session.execute(
+                    select(EvidenceCustodyEventRecord)
+                    .where(EvidenceCustodyEventRecord.evidence_id == evidence_id)
+                    .order_by(EvidenceCustodyEventRecord.sequence_number.asc())
+                ).scalars().all()
+                return [_custody_event_to_dict(e) for e in events]
+
         ledger = _custodial_ledgers.get(evidence_id, [])
         return [copy.deepcopy(e) for e in ledger]
 
@@ -888,6 +1534,39 @@ def toggle_legal_hold(
     officer_name: str = "OFFICER",
 ) -> dict[str, Any] | None:
     with _lock:
+        if _is_db_backend():
+            now = _now_ms()
+
+            def _toggle() -> dict[str, Any] | None:
+                with get_session() as session:
+                    record = session.execute(
+                        select(EvidenceRecord)
+                        .where(EvidenceRecord.id == evidence_id)
+                        .with_for_update()
+                    ).scalar_one_or_none()
+                    if record is None:
+                        return None
+
+                    record.legal_hold = legal_hold
+                    record.legal_hold_reason = reason if legal_hold else None
+                    record.updated_at = now
+
+                    action = "LEGAL_HOLD_APPLIED" if legal_hold else "LEGAL_HOLD_RELEASED"
+                    _append_custody_event_db(
+                        session=session,
+                        evidence_id=evidence_id,
+                        action=action,
+                        officer_badge_id=officer_badge_id,
+                        officer_name=officer_name,
+                        client_ip="127.0.0.1",
+                        details=f"Legal hold status set to {legal_hold}. Reason: {reason}",
+                        timestamp=now,
+                    )
+                    session.commit()
+                    return _record_to_dict(record)
+
+            return _run_db_with_retry(_toggle, retry_integrity=True)
+
         item = _evidence_store.get(evidence_id)
         if not item:
             return None
@@ -914,43 +1593,53 @@ def verify_evidence_integrity(evidence_id: str) -> dict[str, Any]:
     2. Traverses hash-chained custodial ledger from genesis, verifying unbroken link chain.
     """
     with _lock:
-        item = _evidence_store.get(evidence_id)
-        if not item:
-            return {"verified": False, "error": "Evidence item not found"}
+        blob_failure_reason: Optional[str] = None
+        if _is_db_backend():
+            with get_session() as session:
+                record = session.get(EvidenceRecord, evidence_id)
+                if record is None:
+                    return {"verified": False, "error": "Evidence item not found"}
+                item = _record_to_dict(record)
+                blob_sha = record.blob_sha256
+                events = session.execute(
+                    select(EvidenceCustodyEventRecord)
+                    .where(EvidenceCustodyEventRecord.evidence_id == evidence_id)
+                    .order_by(EvidenceCustodyEventRecord.sequence_number.asc())
+                ).scalars().all()
+                ledger = [_custody_event_to_dict(e) for e in events]
 
-        if evidence_id not in _raw_payloads:
-            calculated_sha = ""
-            sha_valid = False
+            try:
+                get_blob_store().read_bytes(blob_sha, expected_sha256=item["sha256_hash"])
+                calculated_sha = item["sha256_hash"]
+                sha_valid = True
+            except EvidenceBlobMissingError:
+                calculated_sha = ""
+                sha_valid = False
+                blob_failure_reason = "Evidence blob missing from storage"
+            except EvidenceBlobCorruptedError as exc:
+                calculated_sha = exc.actual_sha256
+                sha_valid = False
+                blob_failure_reason = "Stored evidence blob hash mismatch"
+            except EvidenceStorageError as exc:
+                calculated_sha = ""
+                sha_valid = False
+                blob_failure_reason = f"Storage error: {exc}"
         else:
-            calculated_sha = compute_sha256(_raw_payloads[evidence_id])
-            sha_valid = hmac.compare_digest(calculated_sha, item["sha256_hash"])
+            item = _evidence_store.get(evidence_id)
+            if not item:
+                return {"verified": False, "error": "Evidence item not found"}
 
-        ledger = _custodial_ledgers.get(evidence_id, [])
-        ledger_valid = True
-        broken_step = None
+            if evidence_id not in _raw_payloads:
+                calculated_sha = ""
+                sha_valid = False
+                blob_failure_reason = "Evidence payload missing"
+            else:
+                calculated_sha = compute_sha256(_raw_payloads[evidence_id])
+                sha_valid = hmac.compare_digest(calculated_sha, item["sha256_hash"])
 
-        expected_prev = GENESIS_HASH
-        for idx, entry in enumerate(ledger):
-            if entry["previous_hash"] != expected_prev:
-                ledger_valid = False
-                broken_step = f"Chain break at entry #{idx} ({entry['log_id']})"
-                break
+            ledger = _custodial_ledgers.get(evidence_id, [])
 
-            recomputed = compute_log_hash(
-                previous_hash=expected_prev,
-                evidence_id=evidence_id,
-                action=entry["action"],
-                officer_badge_id=entry["officer_badge_id"],
-                timestamp=entry["timestamp"],
-                details=entry["details"],
-            )
-            if recomputed != entry["integrity_hash"]:
-                ledger_valid = False
-                broken_step = f"Tampered hash signature in entry #{idx} ({entry['log_id']})"
-                break
-
-            expected_prev = entry["integrity_hash"]
-
+        ledger_valid, broken_step = _verify_custody_chain(evidence_id, ledger)
         overall = sha_valid and ledger_valid
 
         return {
@@ -963,7 +1652,11 @@ def verify_evidence_integrity(evidence_id: str) -> dict[str, Any]:
             "ledger_entries_verified": len(ledger),
             "rfc3161_serial": item["rfc3161_token"]["serial_number"],
             "rfc3161_timestamp": item["rfc3161_token"]["timestamp_iso"],
-            "tamper_status": "AUTHENTIC / UNALTERED" if overall else f"FAILED: {broken_step or 'Hash mismatch'}",
+            "tamper_status": (
+                "AUTHENTIC / UNALTERED"
+                if overall
+                else f"FAILED: {broken_step or blob_failure_reason or 'Hash mismatch'}"
+            ),
         }
 
 
@@ -979,30 +1672,75 @@ def generate_forensic_export_bundle(
     - Produces a master cryptographic manifest signature.
     """
     with _lock:
-        evidence_list = [i for i in _evidence_store.values() if i["case_id"] == case_id]
-        if not evidence_list:
-            return None
+        if _is_db_backend():
+            now = _now_ms()
+            with get_session() as read_session:
+                records = read_session.execute(
+                    select(EvidenceRecord)
+                    .where(EvidenceRecord.case_id == case_id)
+                    .order_by(EvidenceRecord.ingested_at.asc())
+                ).scalars().all()
+                if not records:
+                    return None
+                evidence_list = [_record_to_dict(r) for r in records]
 
-        bundle_id = f"BUNDLE-CRIM-{time.strftime('%Y%m%d', time.gmtime())}-{next(_bundle_counter):03d}"
-        now = _now_ms()
+            full_custody_chain: list[dict[str, Any]] = []
+            all_tamper_passed = True
+            for ev in evidence_list:
+                verification = verify_evidence_integrity(ev["id"])
+                if not verification["verified"]:
+                    all_tamper_passed = False
+                full_custody_chain.extend(get_custodial_ledger(ev["id"]))
 
-        full_custody_chain: list[dict[str, Any]] = []
-        all_tamper_passed = True
+            def _record_export_events() -> str:
+                with get_session() as write_session:
+                    allocated_id = (
+                        f"BUNDLE-CRIM-{time.strftime('%Y%m%d', time.gmtime())}-"
+                        f"{next_sequence('evidence_bundle', start=1, session=write_session):03d}"
+                    )
+                    for ev in evidence_list:
+                        _append_custody_event_db(
+                            session=write_session,
+                            evidence_id=ev["id"],
+                            action="EXPORT_BUNDLE",
+                            officer_badge_id=generated_by,
+                            officer_name=officer_name,
+                            client_ip="127.0.0.1",
+                            details=f"Included in Court Forensic Export Bundle {allocated_id}",
+                            timestamp=now,
+                        )
+                    write_session.commit()
+                    return allocated_id
 
-        for ev in evidence_list:
-            verification = verify_evidence_integrity(ev["id"])
-            if not verification["verified"]:
-                all_tamper_passed = False
-            full_custody_chain.extend(get_custodial_ledger(ev["id"]))
-            # Log export action on each item
-            _log_custodial_action_internal(
-                evidence_id=ev["id"],
-                action="EXPORT_BUNDLE",
-                officer_badge_id=generated_by,
-                officer_name=officer_name,
-                client_ip="127.0.0.1",
-                details=f"Included in Court Forensic Export Bundle {bundle_id}",
-            )
+            bundle_id = _run_db_with_retry(_record_export_events, retry_integrity=True)
+        else:
+            evidence_list = [
+                copy.deepcopy(i)
+                for i in _evidence_store.values()
+                if i["case_id"] == case_id
+            ]
+            if not evidence_list:
+                return None
+
+            bundle_id = f"BUNDLE-CRIM-{time.strftime('%Y%m%d', time.gmtime())}-{next(_bundle_counter):03d}"
+            now = _now_ms()
+
+            full_custody_chain = []
+            all_tamper_passed = True
+
+            for ev in evidence_list:
+                verification = verify_evidence_integrity(ev["id"])
+                if not verification["verified"]:
+                    all_tamper_passed = False
+                full_custody_chain.extend(get_custodial_ledger(ev["id"]))
+                _log_custodial_action_internal(
+                    evidence_id=ev["id"],
+                    action="EXPORT_BUNDLE",
+                    officer_badge_id=generated_by,
+                    officer_name=officer_name,
+                    client_ip="127.0.0.1",
+                    details=f"Included in Court Forensic Export Bundle {bundle_id}",
+                )
 
         # Manifest hash over all item hashes
         item_hashes = ":".join(ev["sha256_hash"] for ev in evidence_list)
@@ -1015,7 +1753,7 @@ def generate_forensic_export_bundle(
             f"satisfies the requirements of Section 65B of the Indian Evidence Act / BSA § 63."
         )
 
-        bundle = {
+        return {
             "bundle_id": bundle_id,
             "generated_at": now,
             "generated_by": generated_by,
@@ -1027,21 +1765,221 @@ def generate_forensic_export_bundle(
             "attestation_statement": attestation,
             "export_format": "court_package_v1",
         }
-        return bundle
+
+
+def reconcile_evidence_storage(
+    *,
+    delete_orphaned_blobs: bool = True,
+    min_age_seconds: float = 60.0,
+    stale_tmp_age_seconds: Optional[float] = None,
+) -> dict[str, Any]:
+    """Inspect and optionally recover orphaned blobs and staging files against DB references."""
+    if not _is_db_backend():
+        return {
+            "backend": "memory",
+            "referenced_blob_count": len(_raw_payloads),
+            "disk_blob_count": 0,
+            "removed_temp_files": 0,
+            "orphaned_blob_files": [],
+            "skipped_grace_period_blobs": [],
+            "deleted_blob_files": [],
+            "orphaned_blob_rows": [],
+            "deleted_blob_rows": [],
+            "missing_blobs": [],
+            "corrupted_blobs": [],
+        }
+
+    tmp_age = min_age_seconds if stale_tmp_age_seconds is None else stale_tmp_age_seconds
+    blob_store = get_blob_store()
+    removed_tmp = blob_store.cleanup_stale_staging(min_age_seconds=tmp_age)
+
+    with get_session() as session:
+        record_rows = session.execute(
+            select(EvidenceRecord.id, EvidenceRecord.blob_sha256)
+        ).all()
+        blob_row_hashes = set(
+            session.execute(select(EvidenceBlobRecord.sha256)).scalars().all()
+        )
+
+    referenced_hashes = {sha for _, sha in record_rows}
+    if hasattr(blob_store, "list_blobs_with_mtime"):
+        blobs_with_mtime = blob_store.list_blobs_with_mtime()
+    else:
+        blobs_with_mtime = {h: 0.0 for h in blob_store.list_blob_hashes()}
+    disk_hashes = set(blobs_with_mtime.keys())
+
+    with _lock:
+        active_hashes = {sha for sha, cnt in _in_flight_sha256s.items() if cnt > 0}
+
+    cutoff = time.time() - max(0.0, float(min_age_seconds))
+    all_unreferenced_files = sorted(
+        h for h in disk_hashes if h not in referenced_hashes and h not in active_hashes
+    )
+    skipped_grace_period_blobs = [
+        h
+        for h in all_unreferenced_files
+        if min_age_seconds > 0.0 and blobs_with_mtime.get(h, 0.0) > cutoff
+    ]
+    eligible_orphan_files = [
+        h for h in all_unreferenced_files if h not in skipped_grace_period_blobs
+    ]
+    orphaned_blob_rows = sorted(
+        h for h in blob_row_hashes if h not in referenced_hashes and h not in active_hashes
+    )
+
+    missing_blobs: list[str] = []
+    corrupted_blobs: list[str] = []
+    for ev_id, expected_sha in record_rows:
+        try:
+            blob_store.read_bytes(expected_sha, expected_sha256=expected_sha)
+        except EvidenceBlobMissingError:
+            missing_blobs.append(ev_id)
+        except EvidenceBlobCorruptedError:
+            corrupted_blobs.append(ev_id)
+        except EvidenceStorageError:
+            missing_blobs.append(ev_id)
+
+    deleted_blob_files: list[str] = []
+    deleted_blob_rows: list[str] = []
+
+    if delete_orphaned_blobs:
+        def _purge_unreferenced_blob(sha: str, *, delete_file: bool) -> tuple[bool, bool]:
+            """Delete unreferenced blob row and disk file atomically under the blob row lock."""
+            with get_session() as session:
+                if delete_file:
+                    # Acquire/create and lock the blob row so concurrent ingests serialize on it.
+                    disk_mtime = blobs_with_mtime.get(sha, 0.0)
+                    blob_row = ensure_blob_row(
+                        session,
+                        sha256=sha,
+                        size_bytes=0,
+                        storage_key=blob_store.storage_key(sha),
+                        created_at=int(disk_mtime * 1000) if disk_mtime > 0 else 0,
+                    )
+                else:
+                    blob_row = session.execute(
+                        select(EvidenceBlobRecord)
+                        .where(EvidenceBlobRecord.sha256 == sha)
+                        .with_for_update()
+                    ).scalar_one_or_none()
+                    if blob_row is None:
+                        return False, False
+
+                still_ref = session.execute(
+                    select(EvidenceRecord.id)
+                    .where(EvidenceRecord.blob_sha256 == sha)
+                    .limit(1)
+                ).first()
+                if still_ref is not None:
+                    return False, False
+
+                if min_age_seconds > 0.0 and (blob_row.created_at / 1000.0) > cutoff:
+                    return False, False
+
+                if delete_file and min_age_seconds > 0.0:
+                    current_mtimes = (
+                        blob_store.list_blobs_with_mtime()
+                        if hasattr(blob_store, "list_blobs_with_mtime")
+                        else {}
+                    )
+                    if sha in current_mtimes and current_mtimes[sha] > cutoff:
+                        return False, False
+
+                with _lock:
+                    if _in_flight_sha256s.get(sha, 0) > 0:
+                        return False, False
+
+                session.delete(blob_row)
+                session.flush()
+                file_deleted = blob_store.delete_blob(sha) if delete_file else False
+                session.commit()
+                return True, file_deleted
+
+        for candidate in eligible_orphan_files:
+            with _lock:
+                if _in_flight_sha256s.get(candidate, 0) > 0:
+                    continue
+            had_existing_row = candidate in blob_row_hashes
+            purged, file_deleted = _run_db_with_retry(
+                lambda sha=candidate: _purge_unreferenced_blob(sha, delete_file=True),
+                max_attempts=4,
+            )
+            if purged and had_existing_row:
+                deleted_blob_rows.append(candidate)
+            if file_deleted:
+                deleted_blob_files.append(candidate)
+
+        for candidate in orphaned_blob_rows:
+            if (
+                candidate in eligible_orphan_files
+                or candidate in deleted_blob_rows
+                or candidate in skipped_grace_period_blobs
+            ):
+                continue
+            with _lock:
+                if _in_flight_sha256s.get(candidate, 0) > 0:
+                    continue
+            purged, _ = _run_db_with_retry(
+                lambda sha=candidate: _purge_unreferenced_blob(sha, delete_file=False),
+                max_attempts=4,
+            )
+            if purged:
+                deleted_blob_rows.append(candidate)
+
+    return {
+        "backend": "database",
+        "referenced_blob_count": len(referenced_hashes),
+        "disk_blob_count": len(disk_hashes),
+        "removed_temp_files": removed_tmp,
+        "orphaned_blob_files": all_unreferenced_files,
+        "skipped_grace_period_blobs": skipped_grace_period_blobs,
+        "deleted_blob_files": deleted_blob_files,
+        "orphaned_blob_rows": orphaned_blob_rows,
+        "deleted_blob_rows": deleted_blob_rows,
+        "missing_blobs": missing_blobs,
+        "corrupted_blobs": corrupted_blobs,
+    }
 
 
 def list_retention_policies() -> list[dict[str, Any]]:
     return list(STATUTORY_RETENTION_POLICIES.values())
 
 
-def reset():
+def reset(seed_defaults: bool | None = None):
     """Reset store state for clean test runs."""
     with _lock:
         _evidence_store.clear()
         _custodial_ledgers.clear()
         _raw_payloads.clear()
-        init_defaults()
+        _in_flight_sha256s.clear()
+
+        if _is_db_backend():
+            blob_store = get_blob_store()
+            blob_store.cleanup_stale_staging(min_age_seconds=0.0)
+            for h in list(blob_store.list_blob_hashes()):
+                blob_store.delete_blob(h)
+
+            with get_session() as session:
+                session.execute(delete(EvidenceCustodyEventRecord))
+                session.execute(delete(EvidenceRecord))
+                session.execute(delete(EvidenceBlobRecord))
+                session.execute(
+                    delete(IDCounter).where(
+                        IDCounter.name.in_(
+                            ["evidence", "evidence_custody_log", "evidence_bundle"]
+                        )
+                    )
+                )
+                session.commit()
+
+            if seed_defaults is True:
+                init_defaults()
+            return
+
+        if seed_defaults is not False:
+            init_defaults()
 
 
-# Initialize on import
-init_defaults()
+# Initialize in-memory defaults on import; DB backends seed explicitly or via migrations/app init.
+if not _is_db_backend():
+    init_defaults()
