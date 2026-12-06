@@ -132,7 +132,10 @@ def ingest_evidence(
     require_region_access(incident.get("region", ""), principal)
     data["ingested_by"] = principal.officer_id
     data["officer_badge_id"] = principal.officer_id
-    return evidence_service.ingest_evidence(data)
+    try:
+        return evidence_service.ingest_evidence(data)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/items/{evidence_id}/custody-ledger")

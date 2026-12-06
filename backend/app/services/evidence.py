@@ -12,8 +12,10 @@ from __future__ import annotations
 import base64
 import copy
 import hashlib
+import hmac
 import itertools
 import os
+import re
 import threading
 import time
 import urllib.request
@@ -39,9 +41,15 @@ _STATION_PUB_HEX = _STATION_PUBLIC_KEY.public_bytes(
 # In-memory stores
 _evidence_store: dict[str, dict[str, Any]] = {}
 _custodial_ledgers: dict[str, list[dict[str, Any]]] = {}
-_raw_payloads: dict[str, str] = {}
+_raw_payloads: dict[str, str | bytes] = {}
 
 GENESIS_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
+_SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+_HASH_CHUNK_CHARS = 65536
+
+
+class EvidenceHashValidationError(ValueError):
+    """Raised when a caller-supplied expected SHA-256 digest is malformed or mismatches."""
 
 STATUTORY_RETENTION_POLICIES = {
     "digital_arrest": {
@@ -93,11 +101,43 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def compute_sha256(content: str | bytes) -> str:
-    """Compute standard SHA-256 hex digest for evidence content."""
+def compute_sha256(content: str | bytes | bytearray | memoryview) -> str:
+    """Compute standard SHA-256 hex digest for evidence content without extra full-size copies."""
+    if isinstance(content, (bytes, bytearray, memoryview)):
+        return hashlib.sha256(content).hexdigest()
     if isinstance(content, str):
-        content = content.encode("utf-8")
-    return hashlib.sha256(content).hexdigest()
+        hasher = hashlib.sha256()
+        for start in range(0, len(content), _HASH_CHUNK_CHARS):
+            hasher.update(content[start : start + _HASH_CHUNK_CHARS].encode("utf-8"))
+        return hasher.hexdigest()
+    raise TypeError(f"Unsupported evidence content type for hashing: {type(content).__name__}")
+
+
+def _content_byte_length(content: str | bytes | bytearray | memoryview) -> int:
+    if isinstance(content, (bytes, bytearray, memoryview)):
+        return len(content)
+    if isinstance(content, str):
+        return sum(
+            len(content[start : start + _HASH_CHUNK_CHARS].encode("utf-8"))
+            for start in range(0, len(content), _HASH_CHUNK_CHARS)
+        )
+    raise TypeError(f"Unsupported evidence content type: {type(content).__name__}")
+
+
+def _validate_expected_sha256_format(expected: Any, field_name: str) -> str:
+    if not isinstance(expected, str) or not _SHA256_HEX_RE.fullmatch(expected):
+        raise EvidenceHashValidationError(
+            f"Invalid {field_name}: expected a 64-character hexadecimal SHA-256 digest."
+        )
+    return expected.lower()
+
+
+def _verify_expected_sha256(expected: Any, actual: str, field_name: str) -> None:
+    normalized = _validate_expected_sha256_format(expected, field_name)
+    if not hmac.compare_digest(normalized, actual):
+        raise EvidenceHashValidationError(
+            f"SHA-256 digest mismatch for {field_name}: expected {normalized}, calculated {actual}."
+        )
 
 
 def _der_encode_len(length: int) -> bytes:
@@ -577,37 +617,104 @@ def init_defaults():
                 _ingest_internal(dict(item))
 
 
+def _normalize_explicit_content(value: Any) -> str | bytes:
+    if not isinstance(value, (str, bytes, bytearray, memoryview)):
+        raise ValueError(
+            f"Invalid evidence content type: expected str or bytes, got {type(value).__name__}."
+        )
+    if isinstance(value, (bytearray, memoryview)):
+        return bytes(value)
+    return value
+
+
 def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
+    # Validate required fields, expected digests, and content inputs before mutating counters or stores.
+    if "title" not in data or data["title"] is None:
+        raise ValueError("Evidence title is required.")
+    title = data["title"]
+    if not isinstance(title, str):
+        raise ValueError("Evidence title must be a string.")
+
+    expected_digests: list[tuple[str, str]] = []
+    if "sha256_hash" in data and data["sha256_hash"] is not None:
+        norm_hash = _validate_expected_sha256_format(data["sha256_hash"], "sha256_hash")
+        expected_digests.append(("sha256_hash", norm_hash))
+    if "sha256_fingerprint" in data and data["sha256_fingerprint"] is not None:
+        norm_fp = _validate_expected_sha256_format(data["sha256_fingerprint"], "sha256_fingerprint")
+        expected_digests.append(("sha256_fingerprint", norm_fp))
+    if len(expected_digests) == 2 and not hmac.compare_digest(expected_digests[0][1], expected_digests[1][1]):
+        raise EvidenceHashValidationError(
+            "Conflicting expected SHA-256 digests: sha256_hash and sha256_fingerprint do not match."
+        )
+
+    has_raw_content = "raw_content" in data and data["raw_content"] is not None
+    has_raw_payload_content = "raw_payload_content" in data and data["raw_payload_content"] is not None
+
+    has_explicit_content = False
+    raw_content: Optional[str | bytes] = None
+    if has_raw_content and has_raw_payload_content:
+        norm_raw = _normalize_explicit_content(data["raw_content"])
+        norm_payload = _normalize_explicit_content(data["raw_payload_content"])
+        if type(norm_raw) is not type(norm_payload) or norm_raw != norm_payload:
+            raise ValueError(
+                "Conflicting evidence content: raw_content and raw_payload_content do not match."
+            )
+        raw_content = norm_raw
+        has_explicit_content = True
+    elif has_raw_content:
+        raw_content = _normalize_explicit_content(data["raw_content"])
+        has_explicit_content = True
+    elif has_raw_payload_content:
+        raw_content = _normalize_explicit_content(data["raw_payload_content"])
+        has_explicit_content = True
+
+    if not has_explicit_content and expected_digests:
+        raise EvidenceHashValidationError(
+            "Expected SHA-256 digest cannot be verified without explicit evidence content."
+        )
+
+    if has_explicit_content:
+        assert raw_content is not None
+        sha256 = compute_sha256(raw_content)
+        for field_name, expected_value in expected_digests:
+            _verify_expected_sha256(expected_value, sha256, field_name)
+
     now = _now_ms()
     e_id = data.get("id") or f"EVID-{time.strftime('%Y%m%d', time.gmtime(now / 1000))}-{next(_evidence_counter)}"
 
-    raw_content = data.get("raw_content") or f"EVIDENCE-RAW-STREAM-{e_id}"
-    _raw_payloads[e_id] = raw_content
+    if not has_explicit_content:
+        raw_content = f"EVIDENCE-RAW-STREAM-{e_id}"
+        sha256 = compute_sha256(raw_content)
 
-    # 1. Cryptographic Fingerprinting
-    sha256 = data.get("sha256_hash") or compute_sha256(raw_content)
+    assert raw_content is not None
+
+    # 1. Cryptographic Fingerprinting (always server-calculated)
     rfc3161 = data.get("rfc3161_token") or generate_rfc3161_token(sha256, now)
 
     # 2. Automated Statutory Retention
-    category = data.get("category", "other")
+    category = data.get("category") or data.get("crime_category") or "other"
     policy = STATUTORY_RETENTION_POLICIES.get(category, STATUTORY_RETENTION_POLICIES["other"])
     retention_days = policy["retention_days"]
     retention_until = now + (retention_days * 24 * 3600 * 1000)
+
+    file_size = data.get("file_size_bytes")
+    if file_size is None:
+        file_size = _content_byte_length(raw_content)
 
     evidence_item = {
         "id": e_id,
         "case_id": data.get("case_id") or data.get("case_number") or "CASE-GENERAL-01",
         "incident_id": data.get("incident_id"),
-        "title": data["title"],
-        "description": data.get("description", ""),
-        "evidence_type": data.get("evidence_type", "document"),
+        "title": title,
+        "description": data.get("description") or "",
+        "evidence_type": data.get("evidence_type") or "document",
         "category": category,
-        "source": data.get("source", "citizen_report"),
-        "file_name": data.get("file_name", f"{e_id}.dat"),
-        "file_size_bytes": data.get("file_size_bytes", len(raw_content.encode("utf-8"))),
+        "source": data.get("source") or "citizen_report",
+        "file_name": data.get("file_name") or f"{e_id}.dat",
+        "file_size_bytes": file_size,
         "sha256_hash": sha256,
         "rfc3161_token": rfc3161,
-        "ingested_by": data.get("ingested_by", "OFFICER"),
+        "ingested_by": data.get("ingested_by") or data.get("officer_badge_id") or "OFFICER",
         "ingested_at": data.get("ingested_at", now),
         "retention_days": retention_days,
         "retention_until": retention_until,
@@ -617,8 +724,6 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
         "tags": data.get("tags", []),
         "metadata": data.get("metadata", {}),
     }
-
-    _evidence_store[e_id] = evidence_item
 
     # 3. Create Genesis Log Entry in Hash-Chained Ledger
     log_id = f"CLOG-{next(_log_counter)}"
@@ -646,6 +751,8 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
         "previous_hash": GENESIS_HASH,
     }
 
+    _raw_payloads[e_id] = raw_content
+    _evidence_store[e_id] = evidence_item
     _custodial_ledgers[e_id] = [genesis_entry]
 
     # If legal hold is set on creation, add legal hold log
@@ -811,9 +918,12 @@ def verify_evidence_integrity(evidence_id: str) -> dict[str, Any]:
         if not item:
             return {"verified": False, "error": "Evidence item not found"}
 
-        raw = _raw_payloads.get(evidence_id, "")
-        calculated_sha = compute_sha256(raw)
-        sha_valid = (calculated_sha == item["sha256_hash"])
+        if evidence_id not in _raw_payloads:
+            calculated_sha = ""
+            sha_valid = False
+        else:
+            calculated_sha = compute_sha256(_raw_payloads[evidence_id])
+            sha_valid = hmac.compare_digest(calculated_sha, item["sha256_hash"])
 
         ledger = _custodial_ledgers.get(evidence_id, [])
         ledger_valid = True
