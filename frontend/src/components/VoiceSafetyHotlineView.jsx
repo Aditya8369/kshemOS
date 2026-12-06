@@ -409,8 +409,6 @@ export default function VoiceSafetyHotlineView() {
                     <option value="Punjab">Punjab / Chandigarh</option>
                   </select>
                 </div>
-                  </select>
-                </div>
                 <button
                   type="button"
                   onClick={handleStartCall}
