@@ -50,6 +50,7 @@ from app.routers import (
     audit_ledger,
     crdt_sync,
     auth_security,
+    chunked_evidence,
 )
 
 app = FastAPI(
@@ -123,6 +124,7 @@ app.include_router(ncrp_drafter.router)
 app.include_router(crdt_sync.router)
 app.include_router(auth_security.router)
 app.include_router(domain_intel.router)
+app.include_router(chunked_evidence.router)
 
 
 @app.get("/", tags=["Health"])
