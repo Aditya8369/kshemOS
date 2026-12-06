@@ -45,6 +45,7 @@ from app.routers import (
     remote_guard,
     coercion_scorer,
     telecom_correlator,
+    graph_occ,
     cfcfrms_outbox,
     audit_ledger,
 )
@@ -113,6 +114,7 @@ app.include_router(evidence_vault.router)
 app.include_router(remote_guard.router)
 app.include_router(coercion_scorer.router)
 app.include_router(telecom_correlator.router)
+app.include_router(graph_occ.router)
 app.include_router(cfcfrms_outbox.router)
 app.include_router(audit_ledger.router)
 app.include_router(ncrp_drafter.router)
