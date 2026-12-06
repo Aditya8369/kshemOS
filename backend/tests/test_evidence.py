@@ -78,6 +78,38 @@ def test_default_evidence_items(principal):
     assert ledger[0]["previous_hash"] == service.GENESIS_HASH
 
 
+def test_ingest_validates_caller_expected_sha256_hash(principal, incident_id):
+    import hashlib
+
+    raw_payload = "VERIFIED-EVIDENCE-PAYLOAD"
+    expected = hashlib.sha256(raw_payload.encode("utf-8")).hexdigest()
+
+    # Mismatched expected digest must be rejected with HTTP 422
+    bad_req = EvidenceIngestRequest(
+        incident_id=incident_id,
+        case_id="CASE-HASH-CHECK",
+        title="Mismatched Hash",
+        raw_content=raw_payload,
+        file_name="bad.txt",
+        sha256_hash="0" * 64,
+    )
+    with pytest.raises(HTTPException) as exc:
+        router.ingest_evidence(bad_req, principal=principal)
+    assert exc.value.status_code == 422
+
+    # Matching uppercase expected digest succeeds and stores lowercase server hash
+    good_req = EvidenceIngestRequest(
+        incident_id=incident_id,
+        case_id="CASE-HASH-CHECK",
+        title="Matched Hash",
+        raw_content=raw_payload,
+        file_name="good.txt",
+        sha256_hash=expected.upper(),
+    )
+    created = router.ingest_evidence(good_req, principal=principal)
+    assert created["sha256_hash"] == expected
+
+
 def test_ingest_evidence_and_fingerprinting(principal, incident_id):
     raw_payload = "WHATSAPP-CHAT-EXTRACT-VICTIM-98710: Suspect threatened arrest in 30 mins."
     expected_sha = service.compute_sha256(raw_payload)

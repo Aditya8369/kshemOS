@@ -215,7 +215,7 @@ def upload_evidence_via_link(token: str, upload_data: dict[str, Any]) -> dict[st
         uploader_notes = upload_data.get("uploader_notes", "")
 
         # 1. Ingest into Evidence Vault
-        ev_item = evidence_service.ingest_evidence({
+        ingest_payload = {
             "case_id": link["report_id"],
             "incident_id": link.get("incident_id"),
             "title": f"{link['title']} (Citizen Upload via Link)",
@@ -235,7 +235,12 @@ def upload_evidence_via_link(token: str, upload_data: dict[str, Any]) -> dict[st
                 "uploader_user_agent": user_agent,
                 "uploader_notes": uploader_notes,
             },
-        })
+        }
+        if "sha256_hash" in upload_data and upload_data["sha256_hash"] is not None:
+            ingest_payload["sha256_hash"] = upload_data["sha256_hash"]
+        if "sha256_fingerprint" in upload_data and upload_data["sha256_fingerprint"] is not None:
+            ingest_payload["sha256_fingerprint"] = upload_data["sha256_fingerprint"]
+        ev_item = evidence_service.ingest_evidence(ingest_payload)
 
         # 2. Append Explicit Chain-of-Custody Entry
         custody_details = (

@@ -852,6 +852,8 @@ class EvidenceIngestRequest(BaseModel):
     mime_type: str = "application/octet-stream"
     raw_payload_content: Optional[str] = None
     raw_content: Optional[str] = None
+    sha256_hash: Optional[str] = None
+    sha256_fingerprint: Optional[str] = None
     officer_badge_id: str = "OFFICER"
     officer_name: str = "Officer"
     client_ip: str = "127.0.0.1"
@@ -974,6 +976,8 @@ class UploadEvidenceViaLinkRequest(BaseModel):
     file_name: str
     mime_type: str
     raw_payload_content: str = Field(..., description="File content or base64 stream")
+    sha256_hash: Optional[str] = None
+    sha256_fingerprint: Optional[str] = None
     file_size_bytes: Optional[int] = None
     uploader_name: Optional[str] = "Citizen Complainant"
     uploader_notes: Optional[str] = None

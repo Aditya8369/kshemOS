@@ -655,6 +655,8 @@ def generate_takedown_notice(request: TakedownNoticeRequest) -> TakedownNoticeRe
             }
             ingested = evidence.ingest_evidence(data=vault_payload)
             vaulted_id = ingested.get("id")
+        except evidence.EvidenceHashValidationError:
+            raise
         except Exception:
             vaulted_id = None
 
