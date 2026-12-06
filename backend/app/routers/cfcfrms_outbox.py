@@ -1,0 +1,48 @@
+"""API router for CFCFRMS (1930) durable outbox, circuit breaker, and DLQ replay."""
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from app.services.cfcfrms_outbox import CFCFRMSOutboxService
+
+router = APIRouter(prefix="/api/cfcfrms", tags=["cfcfrms-outbox"])
+_outbox = CFCFRMSOutboxService()
+
+
+class OutboxSubmitRequest(BaseModel):
+    incident_id: str = Field(..., min_length=3)
+    utr_number: str = Field(..., min_length=8)
+    beneficiary_ifsc: str = Field(..., min_length=11, max_length=11)
+    payload: dict = Field(default_factory=dict)
+
+
+@router.post("/outbox/submit")
+def submit_to_cfcfrms_outbox(req: OutboxSubmitRequest) -> dict:
+    """Idempotently enqueue and dispatch a 1930 CFCFRMS submission."""
+    return _outbox.submit_or_deduplicate(
+        incident_id=req.incident_id,
+        utr_number=req.utr_number,
+        beneficiary_ifsc=req.beneficiary_ifsc,
+        payload=req.payload,
+    )
+
+
+@router.get("/dlq")
+def list_cfcfrms_dlq() -> dict:
+    """List dead-lettered 1930 submissions awaiting replay."""
+    return {"items": _outbox.list_dlq()}
+
+
+@router.post("/dlq/{outbox_id}/replay")
+def replay_cfcfrms_dlq(outbox_id: str) -> dict:
+    """Replay a dead-lettered 1930 submission."""
+    try:
+        return _outbox.replay_dlq_item(outbox_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/circuit-status")
+def get_circuit_status() -> dict:
+    """Return current upstream circuit breaker state."""
+    return _outbox.cb.status()
