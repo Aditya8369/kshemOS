@@ -2,14 +2,30 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import os
+import threading
 from datetime import datetime, timezone
-from functools import lru_cache
+from typing import Any, Optional
 
-from typing import Optional
-
-from sqlalchemy import BigInteger, DateTime, Integer, JSON, String, create_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    String,
+    Text,
+    UniqueConstraint,
+    create_engine,
+    event,
+    select,
+)
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 
 class Base(DeclarativeBase):
@@ -67,13 +83,142 @@ class SyncOperationRecord(Base):
     applied_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
+class EvidenceBlobRecord(Base):
+    """Content-addressed evidence blob metadata keyed by SHA-256 hex digest."""
+
+    __tablename__ = "evidence_blobs"
+    __table_args__ = (
+        UniqueConstraint("storage_key", name="uq_evidence_blobs_storage_key"),
+    )
+
+    sha256: Mapped[str] = mapped_column(String(64), primary_key=True)
+    size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    storage_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    evidence_records: Mapped[list["EvidenceRecord"]] = relationship(
+        back_populates="blob",
+    )
+
+
+class EvidenceRecord(Base):
+    """Durable evidence record backed by SQLAlchemy and content-addressed blob storage."""
+
+    __tablename__ = "evidence_records"
+    __table_args__ = (
+        CheckConstraint("sha256_hash = blob_sha256", name="ck_evidence_records_sha256_match"),
+        Index("ix_evidence_records_case_id", "case_id"),
+        Index("ix_evidence_records_incident_id", "incident_id"),
+        Index("ix_evidence_records_blob_sha256", "blob_sha256"),
+        Index("ix_evidence_records_category", "category"),
+        Index("ix_evidence_records_ingested_at", "ingested_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    incident_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    blob_sha256: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("evidence_blobs.sha256", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    title: Mapped[str] = mapped_column(String(512), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    evidence_type: Mapped[str] = mapped_column(String(64), nullable=False, default="document")
+    category: Mapped[str] = mapped_column(String(64), nullable=False, default="other")
+    source: Mapped[str] = mapped_column(String(64), nullable=False, default="citizen_report")
+    file_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime_type: Mapped[str] = mapped_column(
+        String(128), nullable=False, default="application/octet-stream"
+    )
+    file_size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    sha256_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    content_encoding: Mapped[str] = mapped_column(String(16), nullable=False, default="bytes")
+    ingested_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    officer_name: Mapped[str] = mapped_column(
+        String(256), nullable=False, default="Officer Ingest"
+    )
+    ingested_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    retention_days: Mapped[int] = mapped_column(Integer, nullable=False)
+    retention_until: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    legal_hold: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    legal_hold_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    custodial_status: Mapped[str] = mapped_column(String(64), nullable=False, default="vaulted")
+    rfc3161_token: Mapped[dict] = mapped_column(JSON, nullable=False)
+    tags: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    metadata_json: Mapped[dict] = mapped_column("metadata", JSON, nullable=False, default=dict)
+    updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    blob: Mapped["EvidenceBlobRecord"] = relationship(
+        back_populates="evidence_records",
+    )
+    custody_events: Mapped[list["EvidenceCustodyEventRecord"]] = relationship(
+        back_populates="evidence",
+        order_by="EvidenceCustodyEventRecord.sequence_number",
+        cascade="all, delete-orphan",
+    )
+
+
+class EvidenceCustodyEventRecord(Base):
+    """Durable chain-of-custody event record ordered per evidence item."""
+
+    __tablename__ = "evidence_custody_events"
+    __table_args__ = (
+        UniqueConstraint("log_id", name="uq_evidence_custody_log_id"),
+        UniqueConstraint(
+            "evidence_id",
+            "sequence_number",
+            name="uq_evidence_custody_evidence_seq",
+        ),
+        Index("ix_evidence_custody_evidence_seq", "evidence_id", "sequence_number"),
+        Index("ix_evidence_custody_timestamp", "timestamp"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer().with_variant(BigInteger(), "postgresql"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    log_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("evidence_records.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    sequence_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    officer_badge_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    officer_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    timestamp: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    client_ip: Mapped[str] = mapped_column(String(64), nullable=False)
+    user_agent: Mapped[str] = mapped_column(String(256), nullable=False)
+    details: Mapped[str] = mapped_column(Text, nullable=False)
+    integrity_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    previous_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+    evidence: Mapped["EvidenceRecord"] = relationship(
+        back_populates="custody_events",
+    )
+
+
+_DATABASE_BACKENDS = {"postgres", "postgresql", "sqlite", "db", "database"}
+
+
 def persistence_backend() -> str:
     return os.getenv("PERSISTENCE_BACKEND", "memory").strip().lower()
+
+
+def is_database_backend() -> bool:
+    return persistence_backend() in _DATABASE_BACKENDS
 
 
 def database_url() -> str | None:
     url = os.getenv("DATABASE_URL")
     if not url:
+        if persistence_backend() == "sqlite":
+            db_path = os.getenv("EVIDENCE_DB_PATH", "kshemos.db").strip()
+            return f"sqlite:///{db_path}"
         return None
 
     if url.startswith("postgres://"):
@@ -84,24 +229,94 @@ def database_url() -> str | None:
     return url
 
 
-@lru_cache(maxsize=1)
+def _configure_sqlite_engine(engine) -> None:
+    @event.listens_for(engine, "connect")
+    def _set_sqlite_pragmas(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=10000")
+        cursor.close()
+
+
+_ENGINE_CACHE_MAXSIZE = 4
+_engine_cache_lock = threading.RLock()
+_engines_by_url: OrderedDict[str, Any] = OrderedDict()
+_session_factories_by_url: dict[str, Any] = {}
+
+
+def _create_engine_for_url(url: str):
+    if url.startswith("sqlite"):
+        engine = create_engine(
+            url,
+            connect_args={"check_same_thread": False, "timeout": 30.0},
+            pool_pre_ping=True,
+        )
+        _configure_sqlite_engine(engine)
+        return engine
+    return create_engine(url, pool_pre_ping=True)
+
+
+def _cached_engine_for_url(url: str):
+    with _engine_cache_lock:
+        engine = _engines_by_url.get(url)
+        if engine is not None:
+            _engines_by_url.move_to_end(url)
+            return engine
+
+        engine = _create_engine_for_url(url)
+        _engines_by_url[url] = engine
+        _session_factories_by_url[url] = sessionmaker(
+            bind=engine,
+            autoflush=False,
+            expire_on_commit=False,
+        )
+
+        while len(_engines_by_url) > _ENGINE_CACHE_MAXSIZE:
+            evicted_url, evicted_engine = _engines_by_url.popitem(last=False)
+            _session_factories_by_url.pop(evicted_url, None)
+            try:
+                evicted_engine.dispose()
+            except Exception:
+                pass
+
+        return engine
+
+
 def get_engine():
     url = database_url()
     if not url:
         raise RuntimeError(
             "DATABASE_URL is required when PERSISTENCE_BACKEND=postgres"
         )
+    return _cached_engine_for_url(url)
 
-    return create_engine(url, pool_pre_ping=True)
+
+def _cached_session_factory_for_url(url: str):
+    with _engine_cache_lock:
+        _cached_engine_for_url(url)
+        return _session_factories_by_url[url]
 
 
-@lru_cache(maxsize=1)
 def get_session_factory():
-    return sessionmaker(
-        bind=get_engine(),
-        autoflush=False,
-        expire_on_commit=False,
-    )
+    url = database_url()
+    if not url:
+        raise RuntimeError(
+            "DATABASE_URL is required when PERSISTENCE_BACKEND=postgres"
+        )
+    return _cached_session_factory_for_url(url)
+
+
+def reset_engine_cache() -> None:
+    """Dispose all cached SQLAlchemy engines/sessionmakers (used on config changes or test restarts)."""
+    with _engine_cache_lock:
+        engines = list(_engines_by_url.values())
+        _session_factories_by_url.clear()
+        _engines_by_url.clear()
+    for engine in engines:
+        try:
+            engine.dispose()
+        except Exception:
+            pass
 
 
 def get_session():
@@ -113,22 +328,123 @@ def init_db() -> None:
     Base.metadata.create_all(bind=get_engine())
 
 
-def next_id(name: str, prefix: str) -> str:
-    """Allocate sequential IDs atomically in PostgreSQL."""
-    from sqlalchemy.dialects.postgresql import insert
+def ensure_blob_row(
+    session,
+    *,
+    sha256: str,
+    size_bytes: int,
+    storage_key: str,
+    created_at: int,
+) -> EvidenceBlobRecord:
+    """Ensure the content-addressed blob row exists and lock it for the active transaction."""
+    dialect_name = session.bind.dialect.name if session.bind is not None else ""
+    if dialect_name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    statement = (
-        insert(IDCounter)
-        .values(name=name, value=1)
-        .on_conflict_do_update(
-            index_elements=[IDCounter.name],
-            set_={"value": IDCounter.value + 1},
+        statement = (
+            pg_insert(EvidenceBlobRecord)
+            .values(
+                sha256=sha256,
+                size_bytes=size_bytes,
+                storage_key=storage_key,
+                created_at=created_at,
+            )
+            .on_conflict_do_nothing(index_elements=[EvidenceBlobRecord.sha256])
         )
-        .returning(IDCounter.value)
-    )
+        session.execute(statement)
+    elif dialect_name == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-    with get_session() as session:
-        value = session.execute(statement).scalar_one()
-        session.commit()
+        statement = (
+            sqlite_insert(EvidenceBlobRecord)
+            .values(
+                sha256=sha256,
+                size_bytes=size_bytes,
+                storage_key=storage_key,
+                created_at=created_at,
+            )
+            .on_conflict_do_nothing(index_elements=[EvidenceBlobRecord.sha256])
+        )
+        session.execute(statement)
+    else:
+        existing = session.get(EvidenceBlobRecord, sha256)
+        if existing is None:
+            try:
+                with session.begin_nested():
+                    session.add(
+                        EvidenceBlobRecord(
+                            sha256=sha256,
+                            size_bytes=size_bytes,
+                            storage_key=storage_key,
+                            created_at=created_at,
+                        )
+                    )
+                    session.flush()
+            except IntegrityError:
+                pass
 
+    return session.execute(
+        select(EvidenceBlobRecord)
+        .where(EvidenceBlobRecord.sha256 == sha256)
+        .with_for_update()
+    ).scalar_one()
+
+
+def _allocate_sequence_in_session(session, name: str, start: int = 1) -> int:
+    dialect_name = session.bind.dialect.name if session.bind is not None else ""
+    if dialect_name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        statement = (
+            pg_insert(IDCounter)
+            .values(name=name, value=start)
+            .on_conflict_do_update(
+                index_elements=[IDCounter.name],
+                set_={"value": IDCounter.value + 1},
+            )
+            .returning(IDCounter.value)
+        )
+        return int(session.execute(statement).scalar_one())
+
+    if dialect_name == "sqlite":
+        from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+        statement = (
+            sqlite_insert(IDCounter)
+            .values(name=name, value=start)
+            .on_conflict_do_update(
+                index_elements=[IDCounter.name],
+                set_={"value": IDCounter.value + 1},
+            )
+            .returning(IDCounter.value)
+        )
+        return int(session.execute(statement).scalar_one())
+
+    record = session.execute(
+        select(IDCounter).where(IDCounter.name == name).with_for_update()
+    ).scalar_one_or_none()
+    if record is None:
+        record = IDCounter(name=name, value=start)
+        session.add(record)
+        session.flush()
+        return int(record.value)
+    record.value += 1
+    session.flush()
+    return int(record.value)
+
+
+def next_sequence(name: str, start: int = 1, session=None) -> int:
+    """Allocate the next integer value for a named counter."""
+    if session is not None:
+        return _allocate_sequence_in_session(session, name=name, start=start)
+
+    with get_session() as own_session:
+        value = _allocate_sequence_in_session(own_session, name=name, start=start)
+        own_session.commit()
+        return value
+
+
+def next_id(name: str, prefix: str) -> str:
+    """Allocate sequential IDs atomically in the configured database."""
+    value = next_sequence(name, start=1)
     return f"{prefix}-{value:04d}"
