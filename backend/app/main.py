@@ -50,6 +50,7 @@ from app.routers import (
     audit_ledger,
     crdt_sync,
     auth_security,
+    webhook_security,
     rule_versioning,
     dpdp_retention,
     ws_pubsub,
@@ -126,6 +127,7 @@ app.include_router(ncrp_drafter.router)
 app.include_router(crdt_sync.router)
 app.include_router(auth_security.router)
 app.include_router(domain_intel.router)
+app.include_router(webhook_security.router)
 app.include_router(rule_versioning.router)
 app.include_router(dpdp_retention.router)
 app.include_router(ws_pubsub.router)
