@@ -51,6 +51,10 @@ from app.routers import (
     crdt_sync,
     auth_security,
     chunked_evidence,
+    webhook_security,
+    rule_versioning,
+    dpdp_retention,
+    ws_pubsub,
 )
 
 app = FastAPI(
@@ -125,6 +129,10 @@ app.include_router(crdt_sync.router)
 app.include_router(auth_security.router)
 app.include_router(domain_intel.router)
 app.include_router(chunked_evidence.router)
+app.include_router(webhook_security.router)
+app.include_router(rule_versioning.router)
+app.include_router(dpdp_retention.router)
+app.include_router(ws_pubsub.router)
 
 
 @app.get("/", tags=["Health"])
