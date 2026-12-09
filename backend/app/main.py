@@ -135,6 +135,7 @@ app.include_router(webhook_security.router)
 app.include_router(rule_versioning.router)
 app.include_router(dpdp_retention.router)
 app.include_router(ws_pubsub.router)
+app.include_router(money_trail.money_trail_router)
 
 
 @app.get("/", tags=["Health"])

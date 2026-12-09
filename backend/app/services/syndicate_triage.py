@@ -71,7 +71,7 @@ TELEGRAM_HANDLE_RE = re.compile(
 
 # WhatsApp Direct Contact Links: wa.me/<phone> or api.whatsapp.com/send?phone=<phone>
 WHATSAPP_CONTACT_RE = re.compile(
-    r"https?://(?:wa\.me|api\.whatsapp\.com/send\?phone=)(\+?[0-9]{10,15})",
+    r"https?://(?:wa\.me/|api\.whatsapp\.com/send\?phone=)(\+?[0-9]{10,15})",
     re.IGNORECASE,
 )
 

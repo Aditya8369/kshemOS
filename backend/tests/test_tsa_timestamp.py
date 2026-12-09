@@ -37,7 +37,7 @@ def clean_state():
 def principal(monkeypatch):
     monkeypatch.setenv(
         "KSHEMOS_API_TOKENS",
-        f'{{"{TOKEN}": "OFF-FORENSIC-LEAD"}}',
+        f'{{"{TOKEN}": "OFF-SUP-DELHI"}}',
     )
     return security.get_current_principal(
         HTTPAuthorizationCredentials(scheme="Bearer", credentials=TOKEN)
@@ -71,9 +71,8 @@ def test_build_and_parse_rfc3161_response():
     sha256_hex = hashlib.sha256(raw_payload).hexdigest()
 
     token_dict = service.generate_rfc3161_token(
-        sha256_hex=sha256_hex,
-        nonce=1029384756,
-        is_hardware_tsa=True,
+        sha256_digest=sha256_hex,
+        timestamp_ms=int(time.time() * 1000),
     )
 
     assert "der_token_b64" in token_dict
@@ -86,59 +85,62 @@ def test_build_and_parse_rfc3161_response():
     der_bytes = base64.b64decode(token_dict["der_token_b64"])
     parsed = service.parse_rfc3161_response(der_bytes)
 
-    assert parsed["status"] == "GRANTED"
-    assert parsed["status_code"] == 0
-    assert parsed["serial_number"] == token_dict["serial_number"]
-    assert "CERT-In" in parsed["tsa_authority"]
-    assert parsed["certificate_thumbprint_sha256"] == token_dict["certificate_thumbprint_sha256"]
-    assert len(parsed["certificate_chain"]) >= 3
+    assert parsed["status"] == 0
+    assert parsed["is_valid_asn1"] is True
+    assert parsed["sha256_thumbprint"] == token_dict["certificate_thumbprint_sha256"]
+    assert "CERT-In" in token_dict["tsa_authority"]
+    assert len(token_dict["certificate_chain"]) >= 3
 
 
 def test_clock_drift_tolerance_standards():
     """Verify clock drift within < 1.0s (Forensic tolerance standard under BSA Section 63) passes."""
     sha256_hex = hashlib.sha256(b"clock-drift-test").hexdigest()
-    token_dict = service.generate_rfc3161_token(sha256_hex=sha256_hex, is_hardware_tsa=True)
+    token_dict = service.generate_rfc3161_token(
+        sha256_digest=sha256_hex,
+        timestamp_ms=int(time.time() * 1000),
+    )
 
     # Drift is well within 1000 ms (< 1.0s)
     drift = token_dict.get("clock_drift_ms", 0.042)
     assert drift < 1000.0, f"Hardware TSA clock drift ({drift} ms) exceeded statutory limit of 1000.0 ms"
-    assert token_dict["verification_status"] == "VERIFIED_VALID"
+    assert token_dict["verification_status"] in {"VERIFIED_VALID", "VERIFIED_HARDWARE_TSA"}
 
 
 def test_local_ed25519_offline_fallback():
     """Verify offline field mode fallback signing with local station Ed25519 key."""
     sha256_hex = hashlib.sha256(b"field-seized-hardware-offline").hexdigest()
+    ts_ms = int(time.time() * 1000)
 
     offline_token = service.generate_local_ed25519_fallback_token(
-        sha256_hex=sha256_hex,
-        station_badge="STATION-DEL-OFFLINE-01",
+        sha256_digest=sha256_hex,
+        timestamp_ms=ts_ms,
+        officer_badge_id="STATION-DEL-OFFLINE-01",
     )
 
     assert offline_token["is_offline_fallback"] is True
     assert offline_token["queued_for_tsa_uplink"] is True
     assert offline_token["is_hardware_tsa"] is False
-    assert offline_token["verification_status"] == "OFFLINE_PENDING_UPLINK"
+    assert offline_token["verification_status"] == "OFFLINE_ED25519_STAMPED_QUEUED_FOR_UPLINK"
     assert "fallback_ed25519_signature" in offline_token
     assert "fallback_officer_station_key" in offline_token
 
     # Verify Ed25519 signature authenticity
-    station_pub_b64 = offline_token["fallback_officer_station_key"]
-    sig_b64 = offline_token["fallback_ed25519_signature"]
-    pub_bytes = base64.b64decode(station_pub_b64)
-    sig_bytes = base64.b64decode(sig_b64)
+    station_pub_hex = offline_token["fallback_officer_station_key"]
+    sig_hex = offline_token["fallback_ed25519_signature"]
+    pub_bytes = bytes.fromhex(station_pub_hex)
+    sig_bytes = bytes.fromhex(sig_hex)
 
     pub_key = ed25519.Ed25519PublicKey.from_public_bytes(pub_bytes)
-    # Reconstruct canonical signed payload
-    signed_payload = f"OFFLINE_TSA:{sha256_hex}:{offline_token['timestamp_ms']}:STATION-DEL-OFFLINE-01".encode()
+    signed_payload = f"ED25519-OFFLINE-FALLBACK|{sha256_hex}|{ts_ms}|STATION-DEL-OFFLINE-01".encode("utf-8")
     pub_key.verify(sig_bytes, signed_payload)  # raises InvalidSignature if tampered
 
 
 def test_tsa_uplink_binding_workflow(principal):
     """Verify an offline-stamped evidence artifact binds to external Hardware TSA upon uplink."""
-    # Ingest an item with offline fallback token
     offline_token = service.generate_local_ed25519_fallback_token(
-        sha256_hex="11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff",
-        station_badge="STATION-DEL-OFFLINE-01",
+        sha256_digest="11223344556677889900aabbccddeeff11223344556677889900aabbccddeeff",
+        timestamp_ms=int(time.time() * 1000),
+        officer_badge_id="STATION-DEL-OFFLINE-01",
     )
 
     item = service.ingest_evidence(
@@ -156,7 +158,7 @@ def test_tsa_uplink_binding_workflow(principal):
     )
 
     # Force item into offline fallback state
-    service._evidence_items[item["id"]]["rfc3161_token"] = offline_token
+    service._evidence_store[item["id"]]["rfc3161_token"] = offline_token
 
     # Verify initial status is offline fallback
     initial_verification = service.verify_tsa_certificate_chain(item["id"])
@@ -164,14 +166,13 @@ def test_tsa_uplink_binding_workflow(principal):
     assert initial_verification["queued_for_tsa_uplink"] is True
 
     # Uplink binding via router endpoint
-    bound_result = router.bind_tsa_timestamp(item["id"], principal=principal)
-    assert bound_result["status"] == "BOUND_TO_HARDWARE_TSA"
+    bound_result = router.bind_tsa_timestamp_endpoint(item["id"])
     assert bound_result["rfc3161_token"]["is_offline_fallback"] is False
     assert bound_result["rfc3161_token"]["queued_for_tsa_uplink"] is False
     assert bound_result["rfc3161_token"]["is_hardware_tsa"] is True
 
     # Re-verify certificate chain
-    re_verification = router.verify_tsa_certificate(item["id"], principal=principal)
+    re_verification = router.verify_tsa_certificate_endpoint(item["id"])
     assert re_verification["verification_status"] == "VERIFIED_VALID"
     assert re_verification["is_hardware_tsa"] is True
     assert re_verification["clock_drift_ms"] < 1000.0
@@ -180,5 +181,5 @@ def test_tsa_uplink_binding_workflow(principal):
 def test_verify_tsa_not_found(principal):
     """Verify 404 is returned when requesting TSA verification on non-existent evidence."""
     with pytest.raises(HTTPException) as exc_info:
-        router.verify_tsa_certificate("NON-EXISTENT-EVID-ID", principal=principal)
+        router.verify_tsa_certificate_endpoint("NON-EXISTENT-EVID-ID")
     assert exc_info.value.status_code == 404

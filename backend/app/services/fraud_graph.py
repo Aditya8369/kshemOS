@@ -68,6 +68,13 @@ def get_graph() -> nx.Graph:
     return _graph
 
 
+def seed_default_graph() -> nx.Graph:
+    """Reset and re-seed the default fraud graph."""
+    global _graph
+    _graph = None
+    return get_graph()
+
+
 def _get_edge_explanation(
     graph: nx.Graph,
     source: str,

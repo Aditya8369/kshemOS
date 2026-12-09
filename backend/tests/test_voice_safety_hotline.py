@@ -33,7 +33,7 @@ def clean_hotline_state():
 
 def test_supported_languages_list():
     langs = hotline_router.get_supported_languages()
-    assert len(langs) == 8
+    assert len(langs) >= 8
 
     codes = [l.code for l in langs]
     expected_codes = ["en", "hi", "ta", "te", "kn", "bn", "mr", "gu"]

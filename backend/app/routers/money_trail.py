@@ -1,7 +1,9 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
+from pydantic import BaseModel
 
 from app.services.trail_tracer import ACCOUNT_PROFILES, trace_money_trail
 from app.models import MoneyTrailIngestionRequest
+from app.services import legal_notice_service
 from app.services.money_trail_service import (
     DEFAULT_CASE_ID,
     parse_csv_transactions,
@@ -9,6 +11,7 @@ from app.services.money_trail_service import (
 )
 
 router = APIRouter(prefix="/api/trail", tags=["Multi-Hop Money Trail"])
+money_trail_router = APIRouter(prefix="/api/money-trail", tags=["Money Trail Analysis"])
 
 
 @router.get("/accounts")
@@ -78,6 +81,79 @@ def get_section_102_schedule(case_id: str = DEFAULT_CASE_ID):
     return analysis.section_102_schedule
 
 
+@money_trail_router.get("/sample-csv")
 def get_sample_csv():
     """Return a small, valid CSV sample for the money-trail ingestion workflow."""
     return {"format": "CSV", "csv_data": SAMPLE_MONEY_TRAIL_CSV}
+
+
+class NoticePreviewRequest(BaseModel):
+    case_id: str = DEFAULT_CASE_ID
+    officer_name: str = "Inspector R. K. Sharma"
+    officer_badge_id: str = "CYBER-INV-7749"
+    account_ids: list[str] | None = None
+    resting_balance_threshold_inr: float = 0.0
+
+
+def _select_accounts_for_notice(req: NoticePreviewRequest) -> list[dict]:
+    analysis = reconstruct_money_trail(req.case_id, [])
+    selected = []
+    for node in analysis.nodes:
+        if node.node_type == "victim":
+            continue
+        if req.account_ids and node.account_id not in req.account_ids:
+            continue
+        if node.resting_balance < req.resting_balance_threshold_inr:
+            continue
+        selected.append(node.model_dump())
+    return selected
+
+
+@money_trail_router.get("/analysis")
+def api_get_money_trail_analysis(case_id: str = Query(default=DEFAULT_CASE_ID)):
+    return get_money_trail_analysis(case_id=case_id)
+
+
+@money_trail_router.post("/ingest")
+def api_ingest_transactions(payload: MoneyTrailIngestionRequest):
+    return ingest_transactions(payload=payload)
+
+
+@money_trail_router.get("/section-102-schedule")
+def api_get_section_102_schedule(case_id: str = Query(default=DEFAULT_CASE_ID)):
+    return get_section_102_schedule(case_id=case_id)
+
+
+@money_trail_router.get("/nodal-directory")
+def get_nodal_directory():
+    return legal_notice_service.load_bank_nodal_directory()
+
+
+@money_trail_router.post("/preview-notice")
+def preview_section_102_notice(req: NoticePreviewRequest):
+    accounts = _select_accounts_for_notice(req)
+    return legal_notice_service.generate_section_102_notice_data(
+        case_id=req.case_id,
+        accounts=accounts,
+        officer_name=req.officer_name,
+        officer_badge_id=req.officer_badge_id,
+    )
+
+
+@money_trail_router.post("/generate-notice-pdf")
+def generate_section_102_notice_pdf(req: NoticePreviewRequest):
+    accounts = _select_accounts_for_notice(req)
+    notice_data = legal_notice_service.generate_section_102_notice_data(
+        case_id=req.case_id,
+        accounts=accounts,
+        officer_name=req.officer_name,
+        officer_badge_id=req.officer_badge_id,
+    )
+    pdf_bytes = legal_notice_service.generate_section_102_pdf(notice_data)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="Section_102_CrPC_Freeze_Order_{req.case_id}.pdf"'
+        },
+    )

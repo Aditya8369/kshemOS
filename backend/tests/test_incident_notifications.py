@@ -20,7 +20,9 @@ class TestIncidentNotifications(unittest.TestCase):
             description="Suspected digital arrest impersonation call",
             region="Central Zone",
         )
-        outcomes = incident_notifications.dispatch_incident_notifications(inc, "assignment")
+        outcomes = incident_notifications.dispatch_incident_notifications(
+            inc, "assignment", override_quiet_hours_now_str="14:00"
+        )
         # No one assigned yet -> candidates empty or only supervisor
         self.assertLessEqual(len(outcomes), 1)
 
@@ -50,7 +52,9 @@ class TestIncidentNotifications(unittest.TestCase):
             "assigned_to": "OFF-NCR-201",  # Strictly JUR-NCR-SOUTH
             "updated_at": 1730000000000,
         }
-        outcomes = incident_notifications.dispatch_incident_notifications(inc, "assignment")
+        outcomes = incident_notifications.dispatch_incident_notifications(
+            inc, "assignment", override_quiet_hours_now_str="14:00"
+        )
         ncr_outcomes = [o for o in outcomes if o["recipient_id"] == "OFF-NCR-201"]
         self.assertEqual(len(ncr_outcomes), 1)
         self.assertEqual(ncr_outcomes[0]["delivery_status"], "unauthorized_jurisdiction")
@@ -194,7 +198,9 @@ class TestIncidentNotifications(unittest.TestCase):
             "assigned_to": officer_id,
             "updated_at": 1730000000000,
         }
-        outcomes = incident_notifications.dispatch_incident_notifications(inc, "assignment")
+        outcomes = incident_notifications.dispatch_incident_notifications(
+            inc, "assignment", override_quiet_hours_now_str="14:00"
+        )
         officer_outcome = next(o for o in outcomes if o["recipient_id"] == officer_id)
         self.assertEqual(officer_outcome["delivery_status"], "retrying")
         self.assertEqual(officer_outcome["attempts"], 1)
