@@ -109,7 +109,7 @@ class GraphEdgeExplanation(BaseModel):
     source_signal: str = Field(..., min_length=1)
     observed_at: datetime
     confidence: float = Field(..., ge=0, le=1)
-    provenance: Literal["verified", "inferred", "synthetic"]
+    provenance: str
     annotation: str = Field(..., min_length=1)
 
 
@@ -190,7 +190,7 @@ class GraphReviewEvaluationRecord(BaseModel):
     edge_id: str
     review_event_id: str
     relationship_type: str
-    provenance: Literal["verified", "inferred", "synthetic"]
+    provenance: str
     decision: ReviewDecision
     evaluation_label: Optional[Literal["positive", "negative"]] = None
     eligible_for_binary_evaluation: bool
@@ -3668,6 +3668,8 @@ class VoiceHotlineStatsResponse(BaseModel):
 
 class VoiceprintFeatureExtractRequest(BaseModel):
     audio_base64: Optional[str] = Field(None, description="Base64 encoded raw audio bytes (WAV/PCM)")
+    # Legacy field retained for callers that used the earlier audio_data name.
+    audio_data: Optional[str] = Field(None, description="Legacy alias for audio_base64")
     sample_rate: int = Field(16000, description="Audio sampling rate in Hz")
     caller_phone: Optional[str] = Field(None, description="Reported incoming caller phone number")
     incident_id: Optional[str] = Field(None, description="Associated KshemOS incident ID")
@@ -3683,6 +3685,11 @@ class VoiceprintFeatureExtractResponse(BaseModel):
     pitch_f0_median_hz: float
     jitter_local: float
     shimmer_local: float
+
+    @property
+    def embedding(self) -> List[float]:
+        """Backward-compatible accessor for integrations using the earlier field name."""
+        return self.acoustic_embedding
 
 
 class VoiceprintMatchCase(BaseModel):
@@ -3736,7 +3743,7 @@ class VoiceClusterNodeResponse(BaseModel):
 # Autonomous Conversational Honeypot Agent Models
 # ============================================================================
 
-class HoneypotPersona(BaseModel):
+class SyndicateHoneypotPersona(BaseModel):
     persona_id: str
     name: str
     age: int
@@ -3792,7 +3799,7 @@ class HoneypotMessageRequest(BaseModel):
 
 class HoneypotSessionResponse(BaseModel):
     session_id: str
-    persona: HoneypotPersona
+    persona: SyndicateHoneypotPersona
     status: Literal["ACTIVE", "TARGETED_EXTRACTION", "HARVEST_COMPLETED", "TERMINATED"]
     current_state: str
     target_extraction_goal: str
