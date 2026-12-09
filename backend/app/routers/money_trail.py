@@ -1,6 +1,12 @@
 from fastapi import APIRouter, HTTPException, Query
 
 from app.services.trail_tracer import ACCOUNT_PROFILES, trace_money_trail
+from app.models import MoneyTrailIngestionRequest
+from app.services.money_trail_service import (
+    DEFAULT_CASE_ID,
+    parse_csv_transactions,
+    reconstruct_money_trail,
+)
 
 router = APIRouter(prefix="/api/trail", tags=["Multi-Hop Money Trail"])
 
@@ -29,14 +35,6 @@ def get_money_trail(
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-# Money-trail reconstruction, ingestion, and statutory schedule endpoints.
-from app.models import MoneyTrailIngestionRequest
-from app.services.money_trail_service import (
-    DEFAULT_CASE_ID,
-    parse_csv_transactions,
-    reconstruct_money_trail,
-)
 
 SAMPLE_MONEY_TRAIL_CSV = """utr_number,timestamp_iso,sender_account,sender_bank,sender_ifsc,receiver_account,receiver_bank,receiver_ifsc,amount,txn_type
 UTR202611100001,2026-11-10T10:15:00Z,VICTIM-DR-SEN,HDFC Bank,HDFC0001234,ACC-MULE-L1-01,State Bank of India,SBIN0000691,2500000,RTGS
