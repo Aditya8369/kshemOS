@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException, Path
 from app.models import (
     HoneypotFreezeMulesRequest,
     HoneypotMessageRequest,
-    HoneypotPersona,
+    SyndicateHoneypotPersona,
     HoneypotSessionResponse,
     HoneypotSessionStartRequest,
     HoneypotSessionSummary,
@@ -22,7 +22,7 @@ from app.services import syndicate_honeypot
 router = APIRouter(prefix="/api/honeypot", tags=["Autonomous Conversational Honeypot"])
 
 
-@router.get("/personas", response_model=List[HoneypotPersona])
+@router.get("/personas", response_model=List[SyndicateHoneypotPersona])
 def get_available_personas_endpoint():
     """Retrieve pre-configured citizen honeypot personas available for deployment."""
     return list(syndicate_honeypot.PRECONFIGURED_PERSONAS.values())
