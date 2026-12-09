@@ -1457,7 +1457,16 @@ def get_evidence_content(
         return raw
 
 
-def ingest_evidence(data: dict[str, Any]) -> dict[str, Any]:
+def ingest_evidence(data: dict[str, Any] | Any) -> dict[str, Any]:
+    """Ingest an evidence payload supplied as a mapping or a Pydantic request model.
+
+    Routers generally pass dictionaries, while service-level callers may pass
+    validated request objects directly. Normalize both forms before validation.
+    """
+    if hasattr(data, "model_dump") and callable(data.model_dump):
+        data = data.model_dump(mode="python")
+    if not isinstance(data, dict):
+        raise TypeError("Evidence payload must be a dictionary or Pydantic model.")
     with _lock:
         return _ingest_internal(data)
 
