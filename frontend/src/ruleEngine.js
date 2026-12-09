@@ -44,11 +44,11 @@ const CARD_PATTERNS = [
 ];
 
 const AMOUNT_PATTERNS = [
-  /(?:rs\.?|inr\.?|₹)\s*\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})?/gi,
-  /\bamount\b\s*[:=]?\s*(?:rs\.?|inr\.?|₹)?\s*\d+/gi,
-  /\bfine\b\s*(?:rs\.?|inr\.?|₹)?\s*\d+/gi,
-  /\bpenalty\b\s*(?:rs\.?|inr\.?|₹)?\s*\d+/gi,
-  /\bsettlement\b\s*(?:rs\.?|inr\.?|₹)?\s*\d+/gi,
+  /(?:rs\.?|inr\.?|â‚¹)\s*\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})?/gi,
+  /\bamount\b\s*[:=]?\s*(?:rs\.?|inr\.?|â‚¹)?\s*\d+/gi,
+  /\bfine\b\s*(?:rs\.?|inr\.?|â‚¹)?\s*\d+/gi,
+  /\bpenalty\b\s*(?:rs\.?|inr\.?|â‚¹)?\s*\d+/gi,
+  /\bsettlement\b\s*(?:rs\.?|inr\.?|â‚¹)?\s*\d+/gi,
 ];
 
 const ORG_PATTERNS = [
@@ -381,6 +381,39 @@ function detectScamTypes(text) {
 // Rule-based plugins (no backend/ML)
 import { runPlugins } from './scamRulePlugins.js';
 
+export function getRuleCoverageDefinitions() {
+  const groups = {
+    threat: THREAT_TERMS,
+    urgency: URGENCY_TERMS,
+    secrecy: SECRECY_TERMS,
+    payment: PAYMENT_TERMS,
+  };
+
+  const definitions = Object.entries(groups).flatMap(([category, terms]) =>
+    terms.map((term) => ({
+      id: `${category}:${term}`,
+      name: term,
+      category,
+    }))
+  );
+
+  const plugins = runPlugins('');
+
+  Object.entries(plugins).forEach(([group, signals]) => {
+    if (!signals || typeof signals !== 'object' || Array.isArray(signals)) return;
+
+    Object.keys(signals).forEach((name) => {
+      definitions.push({
+        id: `${group}:${name}`,
+        name: name.replaceAll('_', ' '),
+        category: group,
+      });
+    });
+  });
+
+  return definitions;
+}
+
 
 
 function detectScamMotive(text) {
@@ -419,6 +452,18 @@ export function analyzeScamTranscript(transcript, callerClaimsToBe) {
   const timeline = buildTimelineEvents(text);
   const evidenceSpans = buildEvidenceSpans(text);
   const plugins = runPlugins(text);
+  const matchedRuleIds = [];
+  threatHits.forEach((term) => matchedRuleIds.push(`threat:${term}`));
+  urgencyHits.forEach((term) => matchedRuleIds.push(`urgency:${term}`));
+  secrecyHits.forEach((term) => matchedRuleIds.push(`secrecy:${term}`));
+  paymentHits.forEach((term) => matchedRuleIds.push(`payment:${term}`));
+
+  Object.entries(plugins || {}).forEach(([group, signals]) => {
+    if (!signals || typeof signals !== 'object' || Array.isArray(signals)) return;
+    Object.entries(signals).forEach(([name, matched]) => {
+      if (matched === true) matchedRuleIds.push(`${group}:${name}`);
+    });
+  });
 
 
   const bucketScores = {
@@ -504,6 +549,7 @@ export function analyzeScamTranscript(transcript, callerClaimsToBe) {
     scam_types: scamTypes,
     motive,
     matched_patterns: matchedPatterns,
+    rule_coverage: { matched_rule_ids: [...new Set(matchedRuleIds)] },
     matched_known_scam_similarity: 0,
     recommendation,
     explanation: `Frontend rule-based analysis detected ${threatHits.length} authority terms, ${urgencyHits.length} urgency terms, ${secrecyHits.length} secrecy terms, ${paymentHits.length} payment/OTP terms, and ${languageSignals.length} known scam phrases.`,
@@ -644,7 +690,7 @@ export function scanCurrencyImageLocally(file) {
           confidence = Math.max(confidence, 0.82);
         }
 
-        reasons.push(`Resolution estimate: ${Math.round(width)}×${Math.round(height)} px.`);
+        reasons.push(`Resolution estimate: ${Math.round(width)}Ã—${Math.round(height)} px.`);
         reasons.push(`Brightness and sharpness look ${mean > 0.55 ? 'bright' : 'moderate'} enough for a quick check.`);
 
         resolve({ verdict, confidence, reasons, suspicious_file_name: suspiciousFileName, screenshot_shape: screenshotShape, text_like_pattern: textLikePattern });
@@ -685,7 +731,7 @@ export function askCitizenAssistantLocally(question, language) {
     },
     {
       matcher: (value) => /hindi|bengali|tamil|telugu|marathi|kannada/i.test(value),
-      response: 'सावधानी से जांच करें, किसी भी OTP या पैसे की जानकारी को साझा नहीं करें, और केवल आधिकारिक चैनल से पुष्टि करें।',
+      response: 'à¤¸à¤¾à¤µà¤§à¤¾à¤¨à¥€ à¤¸à¥‡ à¤œà¤¾à¤‚à¤š à¤•à¤°à¥‡à¤‚, à¤•à¤¿à¤¸à¥€ à¤­à¥€ OTP à¤¯à¤¾ à¤ªà¥ˆà¤¸à¥‡ à¤•à¥€ à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€ à¤•à¥‹ à¤¸à¤¾à¤à¤¾ à¤¨à¤¹à¥€à¤‚ à¤•à¤°à¥‡à¤‚, à¤”à¤° à¤•à¥‡à¤µà¤² à¤†à¤§à¤¿à¤•à¤¾à¤°à¤¿à¤• à¤šà¥ˆà¤¨à¤² à¤¸à¥‡ à¤ªà¥à¤·à¥à¤Ÿà¤¿ à¤•à¤°à¥‡à¤‚à¥¤',
     },
   ];
 
@@ -693,7 +739,7 @@ export function askCitizenAssistantLocally(question, language) {
   if (matched) return matched.response;
 
   if (locale.includes('hindi') || locale.includes('bengali') || locale.includes('tamil') || locale.includes('telugu') || locale.includes('marathi') || locale.includes('kannada')) {
-    return 'सावधानी से जांच करें, किसी भी OTP या पैसे की जानकारी को साझा नहीं करें, और केवल आधिकारिक चैनल से पुष्टि करें.';
+    return 'à¤¸à¤¾à¤µà¤§à¤¾à¤¨à¥€ à¤¸à¥‡ à¤œà¤¾à¤‚à¤š à¤•à¤°à¥‡à¤‚, à¤•à¤¿à¤¸à¥€ à¤­à¥€ OTP à¤¯à¤¾ à¤ªà¥ˆà¤¸à¥‡ à¤•à¥€ à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€ à¤•à¥‹ à¤¸à¤¾à¤à¤¾ à¤¨à¤¹à¥€à¤‚ à¤•à¤°à¥‡à¤‚, à¤”à¤° à¤•à¥‡à¤µà¤² à¤†à¤§à¤¿à¤•à¤¾à¤°à¤¿à¤• à¤šà¥ˆà¤¨à¤² à¤¸à¥‡ à¤ªà¥à¤·à¥à¤Ÿà¤¿ à¤•à¤°à¥‡à¤‚.';
   }
 
   return 'A safe first step is to pause and verify through an official channel before sharing money, OTPs, or personal details.';
