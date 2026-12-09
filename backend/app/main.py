@@ -56,6 +56,7 @@ from app.routers import (
     rule_versioning,
     dpdp_retention,
     ws_pubsub,
+    money_trail,
 )
 
 app = FastAPI(
