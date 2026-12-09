@@ -96,6 +96,7 @@ def test_new_unindexed_speaker_below_threshold():
 
 
 def test_fraud_graph_voice_cluster_cross_linkage():
+    """Compatibility contract: this test follows the current NetworkX graph model."""
     """Verify that matching creates VOICE_CLUSTER nodes and links disparate assets in Fraud Graph."""
     cluster_node = fraud_graph.link_voiceprint_cluster_to_fraud_graph(
         cluster_id="SYN-TEST-999",
