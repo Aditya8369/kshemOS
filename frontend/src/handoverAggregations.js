@@ -131,10 +131,10 @@ export const INITIAL_SHIFT_INCIDENTS = [
 
 function escapeHtml(value) {
     return String(value ?? "")
-        .replace(/&/g, "&")
-        .replace(/</g, "<")
-        .replace(/>/g, ">")
-        .replace(/"/g, """);
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
 }
 
 function evaluateIncidentSla(inc) {
