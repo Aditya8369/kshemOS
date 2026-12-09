@@ -99,6 +99,7 @@ import EmergencyKillSwitchView from './components/EmergencyKillSwitchView';
 import VoiceDeepfakeDetectorView from './components/VoiceDeepfakeDetectorView';
 import AdvisorySubscriptionView from './components/AdvisorySubscriptionView';
 import StageUniformInspectorView from './components/StageUniformInspectorView';
+import ScamBaitHoneypotView from './components/ScamBaitHoneypotView';
 
 export default function App() {
   const [portal, setPortal] = useState('citizen');
@@ -211,6 +212,7 @@ export default function App() {
     if (activeView === 'jurisdiction') return <JurisdictionConfigView />;
     if (activeView === 'dpdp-redaction') return <DpdpRedactionView />;
     if (activeView === 'stage-inspector') return <StageUniformInspectorView />;
+    if (activeView === 'honeypot-simulator') return <ScamBaitHoneypotView />;
     if (activeView === 'officer') return <OfficerCommandCenter />;
     if (activeView === 'portal') {
       return portal === 'citizen' ? <CitizenPortal setActiveView={setActiveView} /> : <OfficerCommandCenter />;

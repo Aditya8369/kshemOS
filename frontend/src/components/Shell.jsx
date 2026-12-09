@@ -321,6 +321,7 @@ export default function Shell({
         { key: 'multilingual-speech', label: 'Indic Speech ASR', dotColor: 'bg-purple-600', portal: 'citizen' },
         { key: 'incident-notifications', label: 'Incident Notifications', dotColor: 'bg-indigo-500', portal: 'citizen' },
         { key: 'advisory-subscriptions', label: 'Advisory Subscriptions', dotColor: 'bg-amber-600', portal: 'citizen' },
+        { key: 'honeypot-simulator', label: 'Scam-Baiting Honeypot Simulator', dotColor: 'bg-red-600', portal: 'citizen' },
         { key: 'toolbox', label: 'Cyber Toolbox', portal: 'citizen' },
       ],
     },
@@ -609,6 +610,12 @@ export default function Shell({
                   key: 'advisory-subscriptions',
                   label: 'Advisory Subscriptions',
                   dotColor: 'bg-amber-600',
+                  portal: 'citizen',
+                },
+                {
+                  key: 'honeypot-simulator',
+                  label: 'Scam-Baiting Honeypot Simulator',
+                  dotColor: 'bg-red-600',
                   portal: 'citizen',
                 },
                 {
