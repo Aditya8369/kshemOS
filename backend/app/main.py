@@ -55,6 +55,7 @@ from app.routers import (
     rule_versioning,
     dpdp_retention,
     ws_pubsub,
+    privacy_threat_bloom,
 )
 
 app = FastAPI(
@@ -133,6 +134,7 @@ app.include_router(webhook_security.router)
 app.include_router(rule_versioning.router)
 app.include_router(dpdp_retention.router)
 app.include_router(ws_pubsub.router)
+app.include_router(privacy_threat_bloom.router)
 
 
 @app.get("/", tags=["Health"])
