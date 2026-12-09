@@ -32,7 +32,7 @@ from app.models import (
     HoneypotHarvestedEntities,
     HoneypotHarvestedMule,
     HoneypotMessage,
-    HoneypotPersona,
+    SyndicateHoneypotPersona,
     HoneypotSessionResponse,
     HoneypotSessionStartRequest,
     HoneypotSessionSummary,
@@ -49,8 +49,8 @@ _sessions: Dict[str, Dict[str, Any]] = {}
 # PRE-CONFIGURED HONEYPOT PERSONAS
 # ============================================================================
 
-PRECONFIGURED_PERSONAS: Dict[str, HoneypotPersona] = {
-    "EAGER_RETIREE_CITIZEN": HoneypotPersona(
+PRECONFIGURED_PERSONAS: Dict[str, SyndicateHoneypotPersona] = {
+    "EAGER_RETIREE_CITIZEN": SyndicateHoneypotPersona(
         persona_id="EAGER_RETIREE_CITIZEN",
         name="Ramesh Sharma",
         age=62,
@@ -68,7 +68,7 @@ PRECONFIGURED_PERSONAS: Dict[str, HoneypotPersona] = {
             "Please tell me what work I have to do?"
         ),
     ),
-    "COLLEGE_JOB_SEEKER": HoneypotPersona(
+    "COLLEGE_JOB_SEEKER": SyndicateHoneypotPersona(
         persona_id="COLLEGE_JOB_SEEKER",
         name="Aarav Gupta",
         age=21,
@@ -85,7 +85,7 @@ PRECONFIGURED_PERSONAS: Dict[str, HoneypotPersona] = {
             "I have Google Pay and PhonePe ready on my phone. How do I start today's tasks?"
         ),
     ),
-    "CRYPTO_NOVICE_TRADER": HoneypotPersona(
+    "CRYPTO_NOVICE_TRADER": SyndicateHoneypotPersona(
         persona_id="CRYPTO_NOVICE_TRADER",
         name="Priya Verma",
         age=29,
@@ -664,7 +664,7 @@ def _build_session_response(s: Dict[str, Any]) -> HoneypotSessionResponse:
     )
     return HoneypotSessionResponse(
         session_id=s["session_id"],
-        persona=HoneypotPersona(**s["persona"]),
+        persona=SyndicateHoneypotPersona(**s["persona"]),
         status=s["status"],
         current_state=s["current_state"],
         target_extraction_goal=s["target_extraction_goal"],

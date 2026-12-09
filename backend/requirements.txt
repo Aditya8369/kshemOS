@@ -14,3 +14,5 @@ psycopg[binary]>=3.2,<4.0
 alembic>=1.14,<2.0
 neo4j>=5.26,<7.0
 email-validator>=2.1.0
+reportlab>=4.0.0
+cryptography>=42.0.0

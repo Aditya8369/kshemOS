@@ -3736,7 +3736,7 @@ class VoiceClusterNodeResponse(BaseModel):
 # Autonomous Conversational Honeypot Agent Models
 # ============================================================================
 
-class HoneypotPersona(BaseModel):
+class SyndicateHoneypotPersona(BaseModel):
     persona_id: str
     name: str
     age: int
@@ -3792,7 +3792,7 @@ class HoneypotMessageRequest(BaseModel):
 
 class HoneypotSessionResponse(BaseModel):
     session_id: str
-    persona: HoneypotPersona
+    persona: SyndicateHoneypotPersona
     status: Literal["ACTIVE", "TARGETED_EXTRACTION", "HARVEST_COMPLETED", "TERMINATED"]
     current_state: str
     target_extraction_goal: str
