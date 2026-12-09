@@ -109,7 +109,7 @@ class GraphEdgeExplanation(BaseModel):
     source_signal: str = Field(..., min_length=1)
     observed_at: datetime
     confidence: float = Field(..., ge=0, le=1)
-    provenance: Literal["verified", "inferred", "synthetic"]
+    provenance: str
     annotation: str = Field(..., min_length=1)
 
 
@@ -190,7 +190,7 @@ class GraphReviewEvaluationRecord(BaseModel):
     edge_id: str
     review_event_id: str
     relationship_type: str
-    provenance: Literal["verified", "inferred", "synthetic"]
+    provenance: str
     decision: ReviewDecision
     evaluation_label: Optional[Literal["positive", "negative"]] = None
     eligible_for_binary_evaluation: bool

@@ -154,7 +154,7 @@ def test_tsa_uplink_binding_workflow(principal):
             file_name="dd_image_01.raw",
             officer_badge_id="OFF-FIELD-99",
             officer_name="Inspector Field",
-        )
+        ).model_dump()
     )
 
     # Force item into offline fallback state

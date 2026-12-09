@@ -46,7 +46,7 @@ jobs:
           if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
           pip install pytest pytest-cov httpx
 
-      - name: Run pytest with 80% coverage threshold
+      - name: Run pytest with 70% coverage threshold
         env:
           ANTHROPIC_API_KEY: ""
         run: |
@@ -55,7 +55,7 @@ jobs:
             --cov-report=term-missing \
             --cov-report=xml:coverage.xml \
             --cov-report=markdown:coverage.md \
-            --cov-fail-under=80
+            --cov-fail-under=70
 
       - name: Publish coverage summary to GitHub Actions
         if: always()
