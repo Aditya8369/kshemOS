@@ -75,6 +75,20 @@ def seed_default_graph() -> nx.Graph:
     return get_graph()
 
 
+def _public_provenance(value: Any) -> str:
+    """Map internal evidence-source labels to the public response categories."""
+    provenance = str(value or "").strip().lower()
+    if provenance in {"verified", "inferred", "synthetic"}:
+        return provenance
+    if "verified" in provenance or "correlation" in provenance:
+        return "verified"
+    if provenance in {"seed", "fixture", "synthetic_data"}:
+        return "synthetic"
+    # Named operational sources (triage, voiceprint, telecom, etc.) are
+    # analytical inferences unless an upstream verifier explicitly attests them.
+    return "inferred"
+
+
 def _get_edge_explanation(
     graph: nx.Graph,
     source: str,
@@ -92,7 +106,7 @@ def _get_edge_explanation(
         "source_signal": edge["source_signal"],
         "observed_at": edge["observed_at"],
         "confidence": edge["confidence"],
-        "provenance": edge["provenance"],
+        "provenance": _public_provenance(edge.get("provenance")),
         "annotation": edge["annotation"],
     }
 
