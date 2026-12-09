@@ -661,6 +661,7 @@ export default function Shell({
             <div className="flex items-center bg-[var(--paper)] border border-[var(--paper-line)] rounded-full p-1 text-sm">
               {dropdownMenu('resources', 'Resources', [
                 { key: 'awareness', label: 'Awareness' },
+                { key: 'scam-awareness-quiz', label: 'Scam Awareness Quiz' },
                 { key: 'safety-tips', label: 'Safety Tips' },
                 { key: 'scam-examples', label: 'Scam Examples' },
                 { key: 'rule-library', label: 'Threat Library' },
