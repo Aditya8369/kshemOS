@@ -282,11 +282,23 @@ export function computeDemandTrend(incidents, regions, now, windowHours = 6) {
 }
 
 export function filterIncidents(incidents, filters = {}, now = Date.now()) {
-  const { region, severity, escalatingOnly, unassignedOnly, query } = filters;
-  return incidents
+  const {
+    region,
+    severity,
+    status,
+    category,
+    escalatingOnly,
+    unassignedOnly,
+    query,
+    sortBy = 'priority',
+  } = filters;
+
+  const filtered = incidents
     .filter((i) => isActive(i))
     .filter((i) => !region || i.region === region)
     .filter((i) => !severity || i.severity === severity)
+    .filter((i) => !status || i.status === status)
+    .filter((i) => !category || i.category === category)
     .filter((i) => !unassignedOnly || !i.assigned_to)
     .filter((i) => !escalatingOnly || escalationReasons(i, now).length > 0)
     .filter((i) => {
@@ -298,11 +310,19 @@ export function filterIncidents(incidents, filters = {}, now = Date.now()) {
         i.description?.toLowerCase().includes(q) ||
         i.region?.toLowerCase().includes(q) ||
         i.severity?.toLowerCase().includes(q) ||
-        i.assigned_to?.toLowerCase().includes(q) ||
-        i.category?.toLowerCase().includes(q)
+        i.status?.toLowerCase().includes(q) ||
+        i.category?.toLowerCase().includes(q) ||
+        i.assigned_to?.toLowerCase().includes(q)
       );
-    })
-    .sort((a, b) => severityRank(a.severity) - severityRank(b.severity) || a.opened_at - b.opened_at);
+    });
+
+  return filtered.sort((a, b) => {
+    if (sortBy === 'newest') return b.opened_at - a.opened_at;
+    if (sortBy === 'oldest') return a.opened_at - b.opened_at;
+
+    return severityRank(a.severity) - severityRank(b.severity) ||
+      a.opened_at - b.opened_at;
+  });
 }
 
 export function getDashboardSnapshot(incidents, staffing, now) {
