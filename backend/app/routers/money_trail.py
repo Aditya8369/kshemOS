@@ -259,6 +259,9 @@ def export_pmla_section_12_str(
         target_account_ids=payload.target_account_ids,
         transactions=_transactions_for(payload.case_id),
         export_format=payload.export_format,
+    )
+
+
 SAMPLE_MONEY_TRAIL_CSV = """utr_number,timestamp_iso,sender_account,sender_bank,sender_ifsc,receiver_account,receiver_bank,receiver_ifsc,amount,txn_type
 UTR202611100001,2026-11-10T10:15:00Z,VICTIM-DR-SEN,HDFC Bank,HDFC0001234,ACC-MULE-L1-01,State Bank of India,SBIN0000691,2500000,RTGS
 UTR202611100002,2026-11-10T10:30:00Z,VICTIM-COL-KAPOOR,ICICI Bank,ICIC0000007,ACC-MULE-L1-02,Punjab National Bank,PUNB0012300,2050000,RTGS
