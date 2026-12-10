@@ -38,6 +38,7 @@ from app.routers import (
     syndicate_honeypot,
     sms_header_verifier,
     extension_guardian,
+    guardian_alert,
     stage_uniform_inspector,
     evidence_vault,
     ncrp_drafter,
@@ -106,6 +107,7 @@ app.include_router(voice_fingerprint.router)
 app.include_router(syndicate_honeypot.router)
 app.include_router(sms_header_verifier.router)
 app.include_router(extension_guardian.router)
+app.include_router(guardian_alert.router)
 app.include_router(stage_uniform_inspector.router)
 app.include_router(evidence_vault.router)
 app.include_router(remote_guard.router)
