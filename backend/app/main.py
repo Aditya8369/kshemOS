@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.services.cfcfrms_gateway import cfcfrms_router
+from app.routers.money_trail import router as money_trail_router
 
 from app.routers import (
     scam,
@@ -46,6 +47,21 @@ from app.routers import (
     remote_guard,
     coercion_scorer,
     telecom_correlator,
+    graph_occ,
+    cfcfrms_outbox,
+    audit_ledger,
+    crdt_sync,
+    auth_security,
+    chunked_evidence,
+    webhook_security,
+    rule_versioning,
+    dpdp_retention,
+    ws_pubsub,
+    velocity_smurf,
+    merkle_affidavit,
+    privacy_threat_bloom,
+    sla_escalation,
+    entity_resolution,
 )
 
 app = FastAPI(
@@ -70,6 +86,7 @@ app.add_middleware(
 
 # Register National Cyber Crime Reporting Portal (1930) Bi-directional Gateway
 app.include_router(cfcfrms_router)
+app.include_router(money_trail_router)
 
 app.include_router(scam.router)
 app.include_router(currency.router)
@@ -114,8 +131,23 @@ app.include_router(evidence_vault.router)
 app.include_router(remote_guard.router)
 app.include_router(coercion_scorer.router)
 app.include_router(telecom_correlator.router)
+app.include_router(graph_occ.router)
+app.include_router(cfcfrms_outbox.router)
+app.include_router(audit_ledger.router)
 app.include_router(ncrp_drafter.router)
+app.include_router(crdt_sync.router)
+app.include_router(auth_security.router)
 app.include_router(domain_intel.router)
+app.include_router(chunked_evidence.router)
+app.include_router(webhook_security.router)
+app.include_router(rule_versioning.router)
+app.include_router(dpdp_retention.router)
+app.include_router(ws_pubsub.router)
+app.include_router(velocity_smurf.router)
+app.include_router(merkle_affidavit.router)
+app.include_router(privacy_threat_bloom.router)
+app.include_router(sla_escalation.router)
+app.include_router(entity_resolution.router)
 
 
 @app.get("/", tags=["Health"])

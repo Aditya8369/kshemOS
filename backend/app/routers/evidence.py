@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 
 from app.models import (
     CustodialActionRequest,
@@ -32,13 +32,20 @@ from app.services import evidence_upload_link as upload_link_service
 
 router = APIRouter(prefix="/api/evidence", tags=["Digital Evidence Vault & Custody"])
 
+def _lookup_incident(incident_id: str) -> Optional[dict]:
+    incident = incidents._get_incident(incident_id)
+    if incident is not None:
+        return incident
+    with incidents._lock:
+        return incidents._incidents.get(incident_id)
+
+
 def _require_evidence_access(evidence: dict, principal: Principal) -> None:
     incident_id = evidence.get("incident_id")
     if not incident_id:
         raise HTTPException(status_code=403, detail="Evidence is not linked to an authorized incident")
 
-    with incidents._lock:
-        incident = incidents._incidents.get(incident_id)
+    incident = _lookup_incident(incident_id)
 
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
@@ -114,6 +121,47 @@ def get_evidence(
     return item
 
 
+@router.get("/items/{evidence_id}/content")
+def get_evidence_content_bytes(
+    evidence_id: str,
+    log_download: bool = False,
+    principal: Principal = Depends(get_current_principal),
+):
+    item = _get_authorized_evidence(evidence_id, principal)
+    try:
+        raw_bytes = evidence_service.get_evidence_bytes(evidence_id, verify_digest=True)
+    except evidence_service.EvidenceBlobMissingError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except evidence_service.EvidenceBlobCorruptedError as exc:
+        raise HTTPException(
+            status_code=500,
+            detail="Stored evidence blob failed SHA-256 integrity verification",
+        ) from exc
+    except evidence_service.EvidenceStorageError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Evidence storage is temporarily unavailable",
+        ) from exc
+
+    if raw_bytes is None:
+        raise HTTPException(status_code=404, detail="Evidence not found")
+
+    if log_download:
+        evidence_service.log_custodial_action(
+            evidence_id=evidence_id,
+            action="DOWNLOAD",
+            officer_badge_id=principal.officer_id,
+            officer_name=principal.officer_id,
+            details="Verified evidence bytes retrieved.",
+        )
+
+    return Response(
+        content=raw_bytes,
+        media_type=item.get("mime_type") or "application/octet-stream",
+        headers={"X-Content-SHA256": item["sha256_hash"]},
+    )
+
+
 @router.post("/ingest", response_model=EvidenceItem, status_code=201)
 def ingest_evidence(
     payload: EvidenceIngestRequest,
@@ -124,15 +172,22 @@ def ingest_evidence(
     if not incident_id:
         raise HTTPException(status_code=400, detail="Evidence must be linked to an incident")
 
-    with incidents._lock:
-        incident = incidents._incidents.get(incident_id)
+    incident = _lookup_incident(incident_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
 
     require_region_access(incident.get("region", ""), principal)
     data["ingested_by"] = principal.officer_id
     data["officer_badge_id"] = principal.officer_id
-    return evidence_service.ingest_evidence(data)
+    try:
+        return evidence_service.ingest_evidence(data)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except evidence_service.EvidenceStorageError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Evidence storage failed during ingestion",
+        ) from exc
 
 
 @router.get("/items/{evidence_id}/custody-ledger")
@@ -226,8 +281,7 @@ def create_upload_link(
     incident_id = data.get("incident_id") or data.get("report_id")
     if not incident_id:
         raise HTTPException(status_code=400, detail="Upload link must reference an incident")
-    with incidents._lock:
-        incident = incidents._incidents.get(incident_id)
+    incident = _lookup_incident(incident_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
     require_region_access(incident.get("region", ""), principal)
@@ -251,8 +305,7 @@ def list_upload_links(
         incident_id = _upload_link_incident_id(link)
         if not incident_id:
             continue
-        with incidents._lock:
-            incident = incidents._incidents.get(incident_id)
+        incident = _lookup_incident(incident_id)
         if incident:
             try:
                 require_region_access(incident.get("region", ""), principal)
@@ -273,8 +326,7 @@ def get_upload_link(
     incident_id = _upload_link_incident_id(link)
     if not incident_id:
         raise HTTPException(status_code=403, detail="Upload link has no incident")
-    with incidents._lock:
-        incident = incidents._incidents.get(incident_id)
+    incident = _lookup_incident(incident_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
     require_region_access(incident.get("region", ""), principal)
@@ -293,8 +345,7 @@ def revoke_upload_link(
     incident_id = _upload_link_incident_id(link)
     if not incident_id:
         raise HTTPException(status_code=403, detail="Upload link has no incident")
-    with incidents._lock:
-        incident = incidents._incidents.get(incident_id)
+    incident = _lookup_incident(incident_id)
     if not incident:
         raise HTTPException(status_code=404, detail="Incident not found")
     require_region_access(incident.get("region", ""), principal)
@@ -323,6 +374,11 @@ def fulfill_evidence_upload(payload: UploadEvidenceViaLinkRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except evidence_service.EvidenceStorageError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Evidence storage failed during upload fulfillment",
+        ) from exc
 
 
 @router.post("/{evidence_id}/verify-tsa")

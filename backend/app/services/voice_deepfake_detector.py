@@ -456,6 +456,8 @@ def analyze_voice_recording(
             }
             ingested_item = evidence.ingest_evidence(data=vault_payload)
             vaulted_evidence_id = ingested_item.get("id")
+        except evidence.EvidenceHashValidationError:
+            raise
         except Exception:
             # Evidence vault failure should not block analysis response
             vaulted_evidence_id = None

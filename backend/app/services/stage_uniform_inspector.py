@@ -15,6 +15,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import io
+import logging
 import time
 import uuid
 from typing import Dict, List, Optional, Any
@@ -38,7 +39,9 @@ from app.models import (
     ScreenRecaptureAnalysis,
     MoireClusterBox,
 )
-from app.services.evidence import ingest_evidence
+from app.services.evidence import EvidenceHashValidationError, ingest_evidence
+
+logger = logging.getLogger(__name__)
 
 
 # -----------------------------------------------------------------------------
@@ -677,46 +680,49 @@ class StageUniformInspectorService:
         # 6. Automatically preserve in Evidence Vault
         vaulted_id = None
         if request.save_to_evidence_vault:
+            vault_payload = EvidenceIngestRequest(
+                case_id=request.case_id or f"CASE-DIGITAL-ARREST-{inspection_id[-6:]}",
+                incident_id=f"INC-{inspection_id[-6:]}",
+                title=f"Digital Arrest Video Call Stage & Uniform Forgery Exhibit ({claimed_agency})",
+                file_name=request.file_name,
+                mime_type="image/png",
+                raw_content=f"EVIDENCE-STAGE-CAPTURE-{sha256}-{inspection_id}",
+                officer_badge_id="OFF-STAGE-INSPECTOR",
+                officer_name="Visual Forensics Specialist",
+                crime_category="digital_arrest",
+                evidence_type="video_call_screenshot",
+                source="citizen_video_call_upload",
+                legal_hold=True,
+                legal_hold_reason="Active Digital Arrest Video Call Forgery Exhibit (BNSS Section 35)",
+                tags=[
+                    "digital_arrest",
+                    "video_call_screenshot",
+                    "stage_uniform_inspector",
+                    "visual_forensics",
+                    "bnss_statutory_exhibit",
+                ],
+                metadata={
+                    "inspection_id": inspection_id,
+                    "image_sha256": sha256,
+                    "forgery_score": forgery_score,
+                    "claimed_agency": claimed_agency,
+                    "detected_hallmarks_count": len(hallmarks),
+                    "exif_summary": exif_info,
+                    "statutory_bnss_notice": STATUTORY_BNSS_NOTICE,
+                    "screen_recapture_detected": recapture_analysis.screen_recapture_detected,
+                    "moire_frequency_index": recapture_analysis.moire_frequency_index,
+                    "edge_glint_score": recapture_analysis.edge_glint_score,
+                    "confidence_rating": recapture_analysis.confidence_rating,
+                },
+            )
             try:
-                vault_payload = EvidenceIngestRequest(
-                    case_id=request.case_id or f"CASE-DIGITAL-ARREST-{inspection_id[-6:]}",
-                    incident_id=f"INC-{inspection_id[-6:]}",
-                    title=f"Digital Arrest Video Call Stage & Uniform Forgery Exhibit ({claimed_agency})",
-                    file_name=request.file_name,
-                    mime_type="image/png",
-                    raw_content=f"EVIDENCE-STAGE-CAPTURE-{sha256}-{inspection_id}",
-                    officer_badge_id="OFF-STAGE-INSPECTOR",
-                    officer_name="Visual Forensics Specialist",
-                    crime_category="digital_arrest",
-                    evidence_type="video_call_screenshot",
-                    source="citizen_video_call_upload",
-                    legal_hold=True,
-                    legal_hold_reason="Active Digital Arrest Video Call Forgery Exhibit (BNSS Section 35)",
-                    tags=[
-                        "digital_arrest",
-                        "video_call_screenshot",
-                        "stage_uniform_inspector",
-                        "visual_forensics",
-                        "bnss_statutory_exhibit",
-                    ],
-                    metadata={
-                        "inspection_id": inspection_id,
-                        "image_sha256": sha256,
-                        "forgery_score": forgery_score,
-                        "claimed_agency": claimed_agency,
-                        "detected_hallmarks_count": len(hallmarks),
-                        "exif_summary": exif_info,
-                        "statutory_bnss_notice": STATUTORY_BNSS_NOTICE,
-                        "screen_recapture_detected": recapture_analysis.screen_recapture_detected,
-                        "moire_frequency_index": recapture_analysis.moire_frequency_index,
-                        "edge_glint_score": recapture_analysis.edge_glint_score,
-                        "confidence_rating": recapture_analysis.confidence_rating,
-                    },
-                )
-                vault_item = ingest_evidence(vault_payload)
+                vault_item = ingest_evidence(vault_payload.model_dump())
                 vaulted_id = vault_item.get("id")
+            except EvidenceHashValidationError:
+                raise
             except Exception:
-                vaulted_id = f"EVID-AUTO-VAULT-{inspection_id[-6:]}"
+                logger.exception("Non-hash evidence vault failure during stage uniform inspection %s", inspection_id)
+                vaulted_id = None
 
         response = StageUniformInspectionResponse(
             inspection_id=inspection_id,

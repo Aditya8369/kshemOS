@@ -1,0 +1,297 @@
+import { useState } from "react";
+import {
+    SAMPLE_TELECOM_CHECKS,
+    verifyTelecomLocally,
+} from "../dltHeaderRules";
+
+const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
+
+export default function TelecomHeaderVerifier() {
+    const initial = SAMPLE_TELECOM_CHECKS[0];
+    const [smsHeader, setSmsHeader] = useState(initial.sms_header);
+    const [callerNumber, setCallerNumber] = useState(initial.caller_number);
+    const [claimedEntity, setClaimedEntity] = useState(initial.claimed_entity);
+    const [engineMode, setEngineMode] = useState("local");
+    const [loading, setLoading] = useState(false);
+    const [error, setError] = useState("");
+    const [result, setResult] = useState(() =>
+        verifyTelecomLocally({
+            smsHeader: initial.sms_header,
+            callerNumber: initial.caller_number,
+            claimedEntity: initial.claimed_entity,
+        })
+    );
+
+    function applySample(sample) {
+        setSmsHeader(sample.sms_header);
+        setCallerNumber(sample.caller_number);
+        setClaimedEntity(sample.claimed_entity);
+        setError("");
+        setResult(
+            verifyTelecomLocally({
+                smsHeader: sample.sms_header,
+                callerNumber: sample.caller_number,
+                claimedEntity: sample.claimed_entity,
+            })
+        );
+        setEngineMode("local");
+    }
+
+    async function handleVerify(e) {
+        e.preventDefault();
+        setError("");
+
+        if (API_BASE) {
+            setLoading(true);
+            try {
+                const res = await fetch(`${API_BASE}/api/telecom/verify`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        sms_header: smsHeader,
+                        caller_number: callerNumber,
+                        claimed_entity: claimedEntity,
+                    }),
+                });
+                if (res.ok) {
+                    setResult(await res.json());
+                    setEngineMode("backend");
+                    setLoading(false);
+                    return;
+                }
+                const errJson = await res.json().catch(() => ({}));
+                if (res.status === 400 && errJson.detail) {
+                    setError(errJson.detail);
+                    setLoading(false);
+                    return;
+                }
+            } catch {
+                setEngineMode("local");
+            }
+            setLoading(false);
+        }
+
+        try {
+            setResult(
+                verifyTelecomLocally({
+                    smsHeader,
+                    callerNumber,
+                    claimedEntity,
+                })
+            );
+            setEngineMode("local");
+        } catch (err) {
+            setError(err.message || "Verification failed.");
+        }
+    }
+
+    const score = result?.risk_score ?? 0;
+    const badgeClass =
+        score >= 65
+            ? "border-red-500/40 bg-red-500/15 text-red-300"
+            : score >= 30
+                ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
+
+    return (
+        <section className="mx-auto max-w-4xl space-y-6 p-6 text-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
+                <div>
+                    <span className="rounded bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                        TRAI DLT & VoIP Prefix Forensics
+                    </span>
+                    <h2 className="mt-1 text-2xl font-bold tracking-tight text-white">
+                        Telecom Spoofed Header & Caller-ID Verifier
+                    </h2>
+                    <p className="mt-1 text-sm text-slate-400">
+                        Parse 6-character DLT SMS sender IDs, service suffixes (-T/-S/-G/-P), and +140 / foreign VoIP prefixes to spot impersonators.
+                    </p>
+                </div>
+                <span className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-300">
+                    Registry: {engineMode === "backend" ? "FastAPI Live" : "Local DLT Rules"}
+                </span>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+                {SAMPLE_TELECOM_CHECKS.map((sample) => (
+                    <button
+                        key={sample.label}
+                        type="button"
+                        onClick={() => applySample(sample)}
+                        className="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-500/60 hover:text-cyan-300"
+                    >
+                        {sample.label}
+                    </button>
+                ))}
+            </div>
+
+            <form
+                onSubmit={handleVerify}
+                className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5"
+            >
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <div>
+                        <label className="block text-[11px] font-semibold uppercase text-slate-400">
+                            SMS DLT Sender Header
+                        </label>
+                        <input
+                            type="text"
+                            value={smsHeader}
+                            onChange={(e) => setSmsHeader(e.target.value)}
+                            placeholder="e.g. VM-SBIBNK-T"
+                            className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-sm text-white placeholder-slate-600 focus:border-cyan-500 focus:outline-none"
+                        />
+                    </div>
+                    <div>
+                        <label className="block text-[11px] font-semibold uppercase text-slate-400">
+                            Caller Phone Number
+                        </label>
+                        <input
+                            type="text"
+                            value={callerNumber}
+                            onChange={(e) => setCallerNumber(e.target.value)}
+                            placeholder="e.g. +92-300-8841920 or 1600..."
+                            className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-sm text-white placeholder-slate-600 focus:border-cyan-500 focus:outline-none"
+                        />
+                    </div>
+                    <div>
+                        <label className="block text-[11px] font-semibold uppercase text-slate-400">
+                            Claimed Organization
+                        </label>
+                        <input
+                            type="text"
+                            value={claimedEntity}
+                            onChange={(e) => setClaimedEntity(e.target.value)}
+                            placeholder="e.g. SBI / CBI / TRAI"
+                            className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder-slate-600 focus:border-cyan-500 focus:outline-none"
+                        />
+                    </div>
+                </div>
+
+                {error && <p className="text-sm text-red-400">{error}</p>}
+
+                <div className="flex justify-end">
+                    <button
+                        type="submit"
+                        disabled={loading}
+                        className="rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
+                    >
+                        {loading ? "Verifying Header..." : "Verify Sender & Caller"}
+                    </button>
+                </div>
+            </form>
+
+            {result && (
+                <div className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                        <div>
+                            <div className="text-xs uppercase tracking-wider text-slate-400">
+                                Telecom Spoofing Risk
+                            </div>
+                            <div className="mt-1 flex items-baseline gap-3">
+                                <span className="text-4xl font-extrabold text-white">
+                                    {result.risk_score}
+                                    <span className="text-base font-normal text-slate-500">/100</span>
+                                </span>
+                                <span
+                                    className={`rounded-full border px-3 py-0.5 font-mono text-xs font-semibold uppercase ${badgeClass}`}
+                                >
+                                    {result.verdict.replace(/_/g, " ")}
+                                </span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="rounded-xl border border-slate-700 bg-slate-950/80 p-4 text-sm text-slate-200">
+                        {result.recommendation}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        {result.sms_header_analysis?.provided && (
+                            <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/75 p-4 text-xs">
+                                <div className="font-bold uppercase tracking-wider text-cyan-300">
+                                    DLT SMS Header Breakdown
+                                </div>
+                                <div>
+                                    Header:{" "}
+                                    <span className="font-mono font-bold text-white">
+                                        {result.sms_header_analysis.raw_header}
+                                    </span>
+                                </div>
+                                <div>
+                                    Operator / Circle:{" "}
+                                    <span className="text-slate-200">
+                                        {result.sms_header_analysis.operator_circle || "Unknown"}
+                                    </span>
+                                </div>
+                                <div>
+                                    6-Char Entity Code:{" "}
+                                    <span className="font-mono text-slate-200">
+                                        {result.sms_header_analysis.sender_code || "N/A"}
+                                    </span>
+                                </div>
+                                <div>
+                                    Verified Registry Match:{" "}
+                                    <strong
+                                        className={
+                                            result.sms_header_analysis.verified_entity
+                                                ? "text-emerald-400"
+                                                : "text-amber-300"
+                                        }
+                                    >
+                                        {result.sms_header_analysis.verified_entity ||
+                                            "Unregistered / Lookalike"}
+                                    </strong>
+                                </div>
+                            </div>
+                        )}
+
+                        {result.caller_number_analysis?.provided && (
+                            <div className="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/75 p-4 text-xs">
+                                <div className="font-bold uppercase tracking-wider text-cyan-300">
+                                    Caller Prefix Breakdown
+                                </div>
+                                <div>
+                                    Number:{" "}
+                                    <span className="font-mono font-bold text-white">
+                                        {result.caller_number_analysis.raw_number}
+                                    </span>
+                                </div>
+                                <div>
+                                    Line Type:{" "}
+                                    <span className="font-mono text-slate-200">
+                                        {result.caller_number_analysis.classification}
+                                    </span>
+                                </div>
+                                <div className="text-slate-300">
+                                    {result.caller_number_analysis.origin_note}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {result.flags.length > 0 && (
+                        <ul className="space-y-2.5">
+                            {result.flags.map((flag) => (
+                                <li
+                                    key={flag.code}
+                                    className="rounded-xl border border-slate-800 bg-slate-950/80 p-3.5"
+                                >
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="font-semibold text-slate-100">
+                                            {flag.title}
+                                        </span>
+                                        <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] uppercase text-slate-300">
+                                            {flag.severity}
+                                        </span>
+                                    </div>
+                                    <p className="mt-1 text-xs text-slate-400">{flag.detail}</p>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </div>
+            )}
+        </section>
+    );
+}

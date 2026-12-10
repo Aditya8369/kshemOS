@@ -498,8 +498,42 @@ export function analyzeScamTranscript(transcript, callerClaimsToBe) {
     matchedPatterns.push(`Known scam patterns: ${languageSignals.slice(0, 6).join(', ')}`);
   }
 
+  const patternStrengthTerms = [
+    'digital arrest', 'do not disconnect', 'verification amount',
+    'share your otp', 'account will be frozen', 'court order',
+    'arrest warrant', 'asset freeze', 'pay the fine', 'avoid arrest',
+    'urgent compliance', 'immediate action',
+  ].filter((term) => containsPhrase(text, term));
+
+  const matchedGovernmentClaims = callerClaimsToBe
+    ? GOVERNMENT_CLAIMS.filter((term) => normalize(callerClaimsToBe).includes(term))
+    : [];
+
+  const ruleTrace = [
+    { id: 'threat', label: 'Threat / authority language', matched: threatHits.length > 0, matched_terms: threatHits, contribution: bucketScores.threat, explanation: threatHits.length ? `Matched authority or threat terms: ${threatHits.join(', ')}.` : 'No threat or authority terms were found.' },
+    { id: 'urgency', label: 'Urgency pressure', matched: urgencyHits.length > 0, matched_terms: urgencyHits, contribution: bucketScores.urgency, explanation: urgencyHits.length ? `Matched urgency terms: ${urgencyHits.join(', ')}.` : 'No urgency-pressure terms were found.' },
+    { id: 'secrecy', label: 'Secrecy / isolation', matched: secrecyHits.length > 0, matched_terms: secrecyHits, contribution: bucketScores.secrecy, explanation: secrecyHits.length ? `Matched secrecy terms: ${secrecyHits.join(', ')}.` : 'No secrecy or isolation requests were found.' },
+    { id: 'payment', label: 'Payment / OTP request', matched: paymentHits.length > 0, matched_terms: paymentHits, contribution: bucketScores.payment, explanation: paymentHits.length ? `Matched payment or OTP terms: ${paymentHits.join(', ')}.` : 'No payment or OTP request terms were found.' },
+    { id: 'language_phrases', label: 'Known scam phrases', matched: languageSignals.length > 0, matched_terms: languageSignals, contribution: bucketScores.phrases, explanation: languageSignals.length ? `Recognized scam phrases: ${languageSignals.join(', ')}.` : 'No known scam phrases were recognized.' },
+    { id: 'pattern_strength', label: 'Scam pattern strength', matched: patternStrength > 0, matched_terms: patternStrengthTerms, contribution: bucketScores.pattern_strength, explanation: patternStrength > 0 ? `Recognized weighted scam patterns: ${patternStrengthTerms.join(', ')}.` : 'No weighted scam patterns were recognized.' },
+    { id: 'strong_signal_bonus', label: 'Strong signal bonus', matched: strongSignalBonus > 0, matched_terms: strongSignalBonus > 0 ? languageSignals.filter((term) => ['digital arrest', 'do not disconnect', 'verification amount', 'share your otp', 'account will be frozen', 'court order', 'arrest warrant'].includes(term)) : [], contribution: strongSignalBonus, explanation: strongSignalBonus > 0 ? 'A high-confidence scam phrase triggered the strong-signal bonus.' : 'No high-confidence phrase triggered this bonus.' },
+    { id: 'authority_payment_bonus', label: 'Authority + payment combination', matched: authorityPaymentBonus > 0, matched_terms: authorityPaymentBonus > 0 ? [...threatHits, ...paymentHits] : [], contribution: authorityPaymentBonus, explanation: authorityPaymentBonus > 0 ? 'Authority or threat language appeared together with a payment request.' : 'The authority-and-payment combination was not present.' },
+    { id: 'urgency_secrecy_bonus', label: 'Urgency + secrecy combination', matched: urgencySecrecyBonus > 0, matched_terms: urgencySecrecyBonus > 0 ? [...urgencyHits, ...secrecyHits] : [], contribution: urgencySecrecyBonus, explanation: urgencySecrecyBonus > 0 ? 'Urgency pressure appeared together with secrecy or isolation language.' : 'The urgency-and-secrecy combination was not present.' },
+    { id: 'caller_government_bonus', label: 'Government impersonation claim', matched: callerGovernmentBonus > 0, matched_terms: callerGovernmentBonus > 0 ? matchedGovernmentClaims : [], contribution: callerGovernmentBonus, explanation: callerGovernmentBonus > 0 ? `The caller identity claim matched: ${matchedGovernmentClaims.join(', ')}.` : 'The caller identity claim did not match a recognized government authority.' },
+  ];
+
+  const riskSummary = {
+    score,
+    risk_band: riskBand,
+    triggered_rules: ruleTrace.filter((rule) => rule.matched).length,
+    total_rules: ruleTrace.length,
+    explanation: `The transcript received a ${riskBand} risk assessment (${score}/100) based on ${ruleTrace.filter((rule) => rule.matched).length} triggered detection rules.`,
+    recommendation,
+  };
   return {
     risk_score: score,
+    rule_trace: ruleTrace,
+    risk_summary: riskSummary,
     risk_band: riskBand,
     scam_types: scamTypes,
     motive,
