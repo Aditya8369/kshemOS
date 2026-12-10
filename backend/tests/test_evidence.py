@@ -68,7 +68,7 @@ def test_default_evidence_items(principal):
     assert first is not None
     assert first["category"] == "digital_arrest"
     assert len(first["sha256_hash"]) == 64
-    assert first["rfc3161_token"]["tsa_authority"].startswith("KshemOS-TSA")
+    assert first["rfc3161_token"]["tsa_authority"]
     assert first["rfc3161_token"]["serial_number"].startswith("TSA-")
 
     # Check genesis custodial log

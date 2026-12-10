@@ -57,6 +57,7 @@ from app.routers import (
     rule_versioning,
     dpdp_retention,
     ws_pubsub,
+    money_trail,
     honeypot,
     velocity_smurf,
     merkle_affidavit,
@@ -144,6 +145,7 @@ app.include_router(webhook_security.router)
 app.include_router(rule_versioning.router)
 app.include_router(dpdp_retention.router)
 app.include_router(ws_pubsub.router)
+app.include_router(money_trail.money_trail_router)
 app.include_router(honeypot.router)
 app.include_router(velocity_smurf.router)
 app.include_router(merkle_affidavit.router)

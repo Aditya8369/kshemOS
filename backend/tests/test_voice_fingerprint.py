@@ -96,6 +96,7 @@ def test_new_unindexed_speaker_below_threshold():
 
 
 def test_fraud_graph_voice_cluster_cross_linkage():
+    """Compatibility contract: this test follows the current NetworkX graph model."""
     """Verify that matching creates VOICE_CLUSTER nodes and links disparate assets in Fraud Graph."""
     cluster_node = fraud_graph.link_voiceprint_cluster_to_fraud_graph(
         cluster_id="SYN-TEST-999",
@@ -107,21 +108,18 @@ def test_fraud_graph_voice_cluster_cross_linkage():
         incident_ids=["INC-TEST-001"],
     )
 
-    assert cluster_node == "VOICE_CLUSTER-SYN-999"
+    assert cluster_node == "VOICE_CLUSTER-SYN-TEST-999"
 
     # Query graph nodes and edges
-    graph_data = fraud_graph.get_graph()
-    nodes = {n["id"]: n for n in graph_data.get("nodes", [])}
-    edges = graph_data.get("edges", [])
-
-    assert "VOICE_CLUSTER-SYN-999" in nodes
-    voice_node = nodes["VOICE_CLUSTER-SYN-999"]
-    assert voice_node["type"] == "VOICE_CLUSTER"
+    graph = fraud_graph.get_graph()
+    assert cluster_node in graph.nodes
+    voice_node = graph.nodes[cluster_node]
+    assert voice_node["node_type"] == "VOICE_CLUSTER"
     assert voice_node["speaker_alias"] == "Operator Test Voice"
     assert voice_node["match_confidence"] == 0.95
 
     # Check that connected phone, account, and geo nodes are linked
-    edge_types = [e["type"] for e in edges if e["from_id"] == "VOICE_CLUSTER-SYN-999" or e["to_id"] == "VOICE_CLUSTER-SYN-999"]
+    edge_types = [d["relationship_type"] for _, _, d in graph.edges(cluster_node, data=True)]
     assert "SAME_VOICEPRINT_CALLER" in edge_types
     assert "SYNDICATE_DISBURSAL_ACCOUNT" in edge_types
     assert "OPERATOR_COORDINATE_CLUSTER" in edge_types
@@ -154,29 +152,29 @@ def test_api_extract_and_match_endpoints():
     """Verify router endpoints for feature extraction and matching."""
     # 1. Extract endpoint
     extract_req = VoiceprintFeatureExtractRequest(
-        audio_data="TEST_STREAMING_AUDIO_SAMPLE_DATA",
+        audio_base64="TEST_STREAMING_AUDIO_SAMPLE_DATA",
         sample_rate=16000,
     )
-    extract_resp = router_endpoints.extract_voiceprint_features(extract_req)
-    assert len(extract_resp.embedding) == 128
+    extract_resp = router_endpoints.extract_voiceprint_features_endpoint(extract_req)
+    assert len(extract_resp.acoustic_embedding) == 128
     assert extract_resp.l2_norm > 0.99
 
     # 2. Match endpoint
     match_req = VoiceprintMatchRequest(
-        embedding=extract_resp.embedding,
+        embedding=extract_resp.acoustic_embedding,
         threshold=0.85,
         caller_phone="+91-98711-22334",
         incident_id="INC-0001",
     )
-    match_resp = router_endpoints.match_voiceprint(match_req)
+    match_resp = router_endpoints.match_voiceprint_endpoint(match_req)
     assert match_resp.classification in ("SAME_CALLER_SYNDICATE_OPERATOR", "NEW_UNINDEXED_SPEAKER")
 
     # 3. List clusters endpoint
-    clusters = router_endpoints.list_voice_clusters()
+    clusters = router_endpoints.get_voice_clusters_endpoint()
     assert isinstance(clusters, list)
     assert len(clusters) >= 3  # Vikram, Rajesh, Amit seeded clusters
 
     # 4. Incident voiceprint alert endpoint
-    alert_resp = router_endpoints.get_incident_voiceprint("INC-0001")
+    alert_resp = router_endpoints.get_incident_voice_alert_endpoint("INC-0001")
     assert alert_resp is not None
     assert alert_resp["is_repeat_speaker"] is True
