@@ -11,7 +11,7 @@ import {
   UserX,
   X,
 } from 'lucide-react';
-import { REGIONS, SEVERITIES, formatDuration } from '../../incidentDashboard';
+import { REGIONS, SEVERITIES, STATUSES, formatDuration } from '../../incidentDashboard';
 import { SEVERITY_COLOR, STATUS_LABEL, minutesSince } from './display';
 import { SeverityBadge } from './ui';
 
@@ -48,6 +48,24 @@ function getActiveFilterChips(filters = {}) {
       severity: filters.severity,
     });
   }
+  if (filters.status) {
+    chips.push({
+      key: 'status',
+      category: 'Status',
+      label: STATUS_LABEL[filters.status] || filters.status,
+      fullLabel: `Status: ${STATUS_LABEL[filters.status] || filters.status}`,
+      type: 'status',
+    });
+  }
+  if (filters.category) {
+    chips.push({
+      key: 'category',
+      category: 'Category',
+      label: filters.category,
+      fullLabel: `Category: ${filters.category}`,
+      type: 'category',
+    });
+  }
   if (filters.escalatingOnly) {
     chips.push({
       key: 'escalatingOnly',
@@ -80,6 +98,7 @@ export function FilterChips({
   onFilterChange,
   totalCount = 0,
   matchingCount = 0,
+  categories = [],
 }) {
   const chips = getActiveFilterChips(filters);
   const hasActiveFilters = chips.length > 0;
@@ -145,6 +164,52 @@ export function FilterChips({
                 {s.charAt(0).toUpperCase() + s.slice(1)}
               </option>
             ))}
+          </select>
+        </div>
+
+        {/* Status Dropdown */}
+        <div className="shrink-0">
+          <select
+            value={filters.status || ''}
+            onChange={(e) => onFilterChange && onFilterChange('status', e.target.value || null)}
+            className="bg-[var(--ink)] border border-[var(--navy-line)] rounded-lg px-2.5 py-1.5 text-xs text-white/90 focus:outline-none focus:border-[var(--saffron)] transition-colors cursor-pointer"
+            aria-label="Filter by status"
+          >
+            <option value="">All Statuses</option>
+            {STATUSES.filter((s) => s !== 'resolved').map((s) => (
+              <option key={s} value={s}>{STATUS_LABEL[s] || s}</option>
+            ))}
+          </select>
+        </div>
+
+        {/* Category Dropdown */}
+        <div className="shrink-0">
+          <select
+            value={filters.category || ''}
+            onChange={(e) => onFilterChange && onFilterChange('category', e.target.value || null)}
+            className="bg-[var(--ink)] border border-[var(--navy-line)] rounded-lg px-2.5 py-1.5 text-xs text-white/90 focus:outline-none focus:border-[var(--saffron)] transition-colors cursor-pointer"
+            aria-label="Filter by category"
+          >
+            <option value="">All Categories</option>
+            {categories.map((category) => (
+              <option key={category} value={category}>
+                {category.replace(/_/g, ' ')}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Sorting Dropdown */}
+        <div className="shrink-0">
+          <select
+            value={filters.sortBy || 'priority'}
+            onChange={(e) => onFilterChange && onFilterChange('sortBy', e.target.value)}
+            className="bg-[var(--ink)] border border-[var(--navy-line)] rounded-lg px-2.5 py-1.5 text-xs text-white/90 focus:outline-none focus:border-[var(--saffron)] transition-colors cursor-pointer"
+            aria-label="Sort incidents"
+          >
+            <option value="priority">Sort: Priority</option>
+            <option value="newest">Sort: Newest</option>
+            <option value="oldest">Sort: Oldest</option>
           </select>
         </div>
 
