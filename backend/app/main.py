@@ -57,6 +57,7 @@ from app.routers import (
     dpdp_retention,
     ws_pubsub,
     sla_escalation,
+    entity_resolution,
 )
 
 app = FastAPI(
@@ -137,6 +138,7 @@ app.include_router(rule_versioning.router)
 app.include_router(dpdp_retention.router)
 app.include_router(ws_pubsub.router)
 app.include_router(sla_escalation.router)
+app.include_router(entity_resolution.router)
 
 
 @app.get("/", tags=["Health"])
