@@ -3,6 +3,7 @@ import Shell from './components/Shell';
 import CitizenPortal from './components/CitizenPortal';
 import OfficerCommandCenter from './components/OfficerCommandCenter';
 import AwarenessPage from './components/AwarenessPage';
+import ScamAwarenessQuiz from './components/ScamAwarenessQuiz';
 import MotivationPage from './components/MotivationPage';
 import AboutPage from './components/AboutPage';
 import HomePage from './components/HomePage';
@@ -119,6 +120,7 @@ export default function App() {
   function renderContent() {
     if (activeView === 'home') return <HomePage setActiveView={setActiveView} />;
     if (activeView === 'awareness') return <AwarenessPage setActiveView={setActiveView} />;
+    if (activeView === 'scam-awareness-quiz') return <ScamAwarenessQuiz setActiveView={setActiveView} />;
     if (activeView === 'motivation') return <MotivationPage setActiveView={setActiveView} />;
     if (activeView === 'about') return <AboutPage setActiveView={setActiveView} />;
     if (activeView === 'contact') return <ContactPage setActiveView={setActiveView} />;
