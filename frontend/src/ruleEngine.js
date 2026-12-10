@@ -132,11 +132,33 @@ function generateScenarioLibrary(size = 2200) {
 const SCENARIO_LIBRARY = generateScenarioLibrary();
 
 function normalize(text) {
-  return (text || '').toLowerCase();
+  let value = String(text || '')
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .toLowerCase()
+    .replace(/\b(?:[a-z]\s*\.\s*)+[a-z]\b/gi, (match) => match.replace(/[\s.]/g, ''));
+
+  const mappings = [
+    [/\u092c\u094d\u0932\u0949\u0915\s+\u0939\u094b\s+\u091c\u093e\u090f\u0917\u093e/gu, 'will be blocked'],
+    [/\u092c\u094d\u0932\u0949\u0915\s+\u0939\u094b\s+\u091c\u093e\u090f\u0917\u0940/gu, 'will be blocked'],
+    [/\u0906\u092a\u0915\u093e/gu, 'your'],
+    [/\u0905\u0915\u093e\u0909\u0902\u091f/gu, 'account'],
+    [/\u0905\u092a\u094d?\u0921\u0947\u091f/gu, 'update'],
+    [/\u092c\u0948\u0902\u0915/gu, 'bank'],
+    [/\u0916\u093e\u0924\u093e/gu, 'account'],
+    [/\u092c\u0902\u0926/gu, 'blocked'],
+    [/\u0913\u091f\u0940\u092a\u0940/gu, 'otp'],
+    [/\u0924\u0941\u0930\u0902\u0924/gu, 'immediately'],
+    [/\u0905\u092d\u0940/gu, 'now'],
+  ];
+
+  for (const [pattern, word] of mappings) value = value.replace(pattern, word);
+
+  return value.replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function containsPhrase(text, phrase) {
-  return normalize(text).includes(phrase.toLowerCase());
+  return normalize(text).includes(normalize(phrase));
 }
 
 function _extractMatches(regexes, text) {
@@ -531,6 +553,7 @@ export function analyzeScamTranscript(transcript, callerClaimsToBe) {
     recommendation,
   };
   return {
+    original_transcript: text,
     risk_score: score,
     rule_trace: ruleTrace,
     risk_summary: riskSummary,
