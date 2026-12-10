@@ -117,6 +117,12 @@ export const VIEW_REGISTRY = {
     portal: PORTALS.CITIZEN,
     dropdown: 'citizen-tools',
   },
+  'honeypot-simulator': {
+    label: 'Scam-Baiting Honeypot Simulator',
+    section: SECTIONS.CITIZEN_TOOLS,
+    portal: PORTALS.CITIZEN,
+    dropdown: 'citizen-tools',
+  },
   'evidence-upload': {
     label: 'Citizen Evidence Upload',
     section: SECTIONS.CITIZEN_TOOLS,
@@ -312,6 +318,7 @@ export const CITIZEN_VIEWS = new Set([
   'incident-notifications',
   'advisory-subscriptions',
   'toolbox',
+  'honeypot-simulator',
   'evidence-upload',
 ]);
 
