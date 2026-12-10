@@ -366,3 +366,35 @@ test('synced history is retained for a bounded window only', async () => {
     ['Q-NEW'],
   );
 });
+
+test('the sync batch sends the stored officer bearer token', async () => {
+  resetStorage();
+
+  const sessionStorage = memoryStorage();
+  sessionStorage.setItem('kshemos.officer-api-token', 'officer-token-123');
+  globalThis.sessionStorage = sessionStorage;
+
+  try {
+    enqueueUpdate({
+      incidentId: 'INC-0800',
+      changes: { status: 'in_progress' },
+      baseIncident: { id: 'INC-0800', version: 1 },
+    });
+
+    let headers;
+    globalThis.fetch = async (url, options) => {
+      headers = options.headers;
+      return installedResponse({ 'INC-0800': { id: 'INC-0800', version: 2 } })(
+        JSON.parse(options.body),
+      );
+    };
+
+    const result = await processSyncQueue();
+
+    assert.equal(result.synced, 1);
+    assert.equal(headers.Authorization, 'Bearer officer-token-123');
+    assert.equal(headers['Content-Type'], 'application/json');
+  } finally {
+    delete globalThis.sessionStorage;
+  }
+});
