@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.services.cfcfrms_gateway import cfcfrms_router
+from app.routers.money_trail import router as money_trail_router
 
 from app.routers import (
     scam,
@@ -55,6 +56,7 @@ from app.routers import (
     rule_versioning,
     dpdp_retention,
     ws_pubsub,
+    entity_resolution,
 )
 
 app = FastAPI(
@@ -79,6 +81,7 @@ app.add_middleware(
 
 # Register National Cyber Crime Reporting Portal (1930) Bi-directional Gateway
 app.include_router(cfcfrms_router)
+app.include_router(money_trail_router)
 
 app.include_router(scam.router)
 app.include_router(currency.router)
@@ -133,6 +136,7 @@ app.include_router(webhook_security.router)
 app.include_router(rule_versioning.router)
 app.include_router(dpdp_retention.router)
 app.include_router(ws_pubsub.router)
+app.include_router(entity_resolution.router)
 
 
 @app.get("/", tags=["Health"])

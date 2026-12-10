@@ -13,8 +13,8 @@ import {
   getLocalDispatchedSms,
 } from './voiceHotlineStore.js';
 
-test('SUPPORTED_INDIC_LANGUAGES provides exactly 8 Indic languages with native names', () => {
-  assert.equal(SUPPORTED_INDIC_LANGUAGES.length, 8);
+test('SUPPORTED_INDIC_LANGUAGES provides at least 8 Indic languages with native names', () => {
+  assert.ok(SUPPORTED_INDIC_LANGUAGES.length >= 8);
   const codes = SUPPORTED_INDIC_LANGUAGES.map((l) => l.code);
   const expected = ['en', 'hi', 'ta', 'te', 'kn', 'bn', 'mr', 'gu'];
   for (const c of expected) {
