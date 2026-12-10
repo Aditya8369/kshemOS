@@ -237,6 +237,39 @@ export default function ScamIntelligencePage({ setActiveView }) {
 
               <div className="rounded-3xl bg-white p-4">
                 <div className="text-sm font-semibold text-[var(--ink)] mb-2">
+                  Explainable rule evidence
+                </div>
+                <p className="text-xs text-slate-600 mb-3">
+                  Each rule shows the evidence it matched and its contribution to the existing risk score.
+                </p>
+                <div className="space-y-3">
+                  {(result.rule_trace || []).map((rule) => (
+                    <div key={rule.id} className="rounded-xl border border-slate-200 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-[var(--ink)]">{rule.label}</span>
+                        <span className={`rounded-full px-2 py-1 text-xs font-semibold ${rule.matched ? 'bg-red-50 text-red-700' : 'bg-slate-100 text-slate-500'}`}>
+                          {rule.matched ? 'Triggered' : 'Not triggered'}
+                        </span>
+                      </div>
+                      <p className="mt-2 text-xs text-slate-600">{rule.explanation}</p>
+                      {rule.matched_terms?.length > 0 && (
+                        <p className="mt-1 text-xs text-slate-500">Evidence: {rule.matched_terms.join(', ')}</p>
+                      )}
+                      <p className="mt-1 text-xs font-semibold text-[var(--ink)]">Risk contribution: +{rule.contribution} points</p>
+                    </div>
+                  ))}
+                </div>
+                {result.risk_summary && (
+                  <div className="mt-4 rounded-xl bg-slate-50 p-3">
+                    <div className="text-sm font-semibold text-[var(--ink)]">Final risk assessment: {result.risk_summary.risk_band} ({result.risk_summary.score}/100)</div>
+                    <p className="mt-1 text-xs text-slate-600">{result.risk_summary.explanation}</p>
+                    <p className="mt-1 text-xs text-slate-600">Triggered rules: {result.risk_summary.triggered_rules}/{result.risk_summary.total_rules}</p>
+                  </div>
+                )}
+              </div>
+
+              <div className="rounded-3xl bg-white p-4">
+                <div className="text-sm font-semibold text-[var(--ink)] mb-2">
                   Timeline of tactics
                 </div>
 

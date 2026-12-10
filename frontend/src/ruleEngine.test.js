@@ -31,3 +31,28 @@ test('answers broader scam-style questions with a useful safety response', () =>
 
   assert.match(answer, /customs|parcel|official|verify/i);
 });
+
+test('provides explainable evidence for triggered detection rules', () => {
+  const result = analyzeScamTranscript(
+    'This is the CBI. You are under digital arrest. Do not disconnect. Transfer the verification amount now.',
+    'CBI officer'
+  );
+
+  assert.ok(Array.isArray(result.rule_trace));
+  assert.equal(result.rule_trace.length, 10);
+  assert.ok(result.rule_trace.some((rule) => rule.matched && rule.contribution > 0));
+  assert.ok(result.rule_trace.filter((rule) => rule.matched).every((rule) => rule.explanation.length > 0));
+  assert.equal(result.risk_summary.score, result.risk_score);
+  assert.equal(result.risk_summary.risk_band, result.risk_band);
+});
+
+test('explains unmatched rules without adding risk contributions', () => {
+  const result = analyzeScamTranscript(
+    'I am calling to confirm your appointment for tomorrow afternoon.',
+    'local service'
+  );
+
+  assert.ok(result.rule_trace.every((rule) => rule.explanation.length > 0));
+  assert.ok(result.rule_trace.filter((rule) => !rule.matched).every((rule) => rule.contribution === 0 && rule.matched_terms.length === 0));
+  assert.equal(result.risk_summary.triggered_rules, 0);
+});
