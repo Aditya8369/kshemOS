@@ -67,7 +67,7 @@ def test_counterfeit_currency_scan_accepts_synthetic_png():
     note_bytes = _create_synthetic_note_png(sharp=True)
     response = client.post(
         "/api/currency/scan",
-        files={"file": ("note_500.png", note_bytes, "image/png")},
+        files={"image": ("note_500.png", note_bytes, "image/png")},
     )
     assert response.status_code == 200
     data = response.json()
@@ -77,8 +77,16 @@ def test_counterfeit_currency_scan_accepts_synthetic_png():
     assert isinstance(data.get("signals"), dict)
 
 
-def test_fraud_graph_ring_lookup_mule_account():
-    response = client.get("/api/graph/ring/ACC-1002")
+def test_fraud_graph_ring_lookup_mule_account(monkeypatch):
+    analyst_token = "graph-analyst-test-token-with-sufficient-length-123"
+    monkeypatch.setenv(
+        "FRAUD_GRAPH_ANALYST_TOKENS",
+        f'{{"{analyst_token}": "ANALYST-001"}}',
+    )
+    response = client.get(
+        "/api/graph/ring/ACC-1002",
+        headers={"Authorization": f"Bearer {analyst_token}"},
+    )
     assert response.status_code == 200
     data = response.json()
     assert data["account_id"] == "ACC-1002"

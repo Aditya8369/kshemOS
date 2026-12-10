@@ -51,7 +51,7 @@ import ConflictResolutionModal from './incidentDashboard/ConflictResolutionModal
 
 
 
-const NO_FILTERS = { region: null, severity: null, escalatingOnly: false, unassignedOnly: false, query: '' };
+const NO_FILTERS = { region: null, severity: null, status: null, category: null, escalatingOnly: false, unassignedOnly: false, query: '', sortBy: 'priority' };
 
 
 
@@ -274,6 +274,8 @@ export default function IncidentDashboardView() {
   const hasActiveFilters = Boolean(
     filters.region ||
     filters.severity ||
+    filters.status ||
+    filters.category ||
     filters.escalatingOnly ||
     filters.unassignedOnly ||
     (filters.query && filters.query.trim())
@@ -578,6 +580,7 @@ export default function IncidentDashboardView() {
               filters={filters}
               totalCount={incidents.length}
               matchingCount={visible.length}
+              categories={[...new Set(incidents.map((i) => i.category).filter(Boolean))].sort()}
               onClear={handleResetFilters}
               onToggle={toggleFilter}
               onFilterChange={handleFilterChange}

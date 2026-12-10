@@ -3,6 +3,7 @@ import Shell from './components/Shell';
 import CitizenPortal from './components/CitizenPortal';
 import OfficerCommandCenter from './components/OfficerCommandCenter';
 import AwarenessPage from './components/AwarenessPage';
+import ScamAwarenessQuiz from './components/ScamAwarenessQuiz';
 import MotivationPage from './components/MotivationPage';
 import AboutPage from './components/AboutPage';
 import HomePage from './components/HomePage';
@@ -99,6 +100,7 @@ import EmergencyKillSwitchView from './components/EmergencyKillSwitchView';
 import VoiceDeepfakeDetectorView from './components/VoiceDeepfakeDetectorView';
 import AdvisorySubscriptionView from './components/AdvisorySubscriptionView';
 import StageUniformInspectorView from './components/StageUniformInspectorView';
+import ScamBaitHoneypotView from './components/ScamBaitHoneypotView';
 
 export default function App() {
   const [portal, setPortal] = useState('citizen');
@@ -118,6 +120,7 @@ export default function App() {
   function renderContent() {
     if (activeView === 'home') return <HomePage setActiveView={setActiveView} />;
     if (activeView === 'awareness') return <AwarenessPage setActiveView={setActiveView} />;
+    if (activeView === 'scam-awareness-quiz') return <ScamAwarenessQuiz setActiveView={setActiveView} />;
     if (activeView === 'motivation') return <MotivationPage setActiveView={setActiveView} />;
     if (activeView === 'about') return <AboutPage setActiveView={setActiveView} />;
     if (activeView === 'contact') return <ContactPage setActiveView={setActiveView} />;
@@ -211,6 +214,7 @@ export default function App() {
     if (activeView === 'jurisdiction') return <JurisdictionConfigView />;
     if (activeView === 'dpdp-redaction') return <DpdpRedactionView />;
     if (activeView === 'stage-inspector') return <StageUniformInspectorView />;
+    if (activeView === 'honeypot-simulator') return <ScamBaitHoneypotView />;
     if (activeView === 'officer') return <OfficerCommandCenter />;
     if (activeView === 'portal') {
       return portal === 'citizen' ? <CitizenPortal setActiveView={setActiveView} /> : <OfficerCommandCenter />;

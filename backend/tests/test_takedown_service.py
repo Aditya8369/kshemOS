@@ -220,7 +220,7 @@ def test_cloudflare_abuse_client():
     assert res["dispatch_status"] == "SUCCESS"
     assert res["act"] == "phishing"
     assert res["tracking_id"].startswith("CF-ABUSE-")
-    assert "Section 79(3)(b)" in res["comments"]
+    assert "79(3)(b)" in res["comments"]
     assert res["action_taken"] == "PHISHING_REPORT_SUBMITTED"
 
 

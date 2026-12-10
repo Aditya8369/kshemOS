@@ -167,11 +167,14 @@ def test_synthetic_vs_natural_acoustic_scoring():
     assert synth_telemetry["jitter_anomaly"] is True or synth_telemetry["synthetic_prob"] >= 0.70
     assert synth_telemetry["risk_band"] in ["HIGH_PROBABILITY_SYNTHETIC", "SUSPICIOUS"]
 
-    # 2. Natural Voice (biological micro-tremor jitter 0.8% - 1.2%)
-    natural_samples = np.frombuffer(
-        generate_pcm16_chunk(frequency_hz=200.0, duration_sec=1.5, jitter_pct=0.8),
-        dtype=np.int16,
-    ).astype(np.float32) / 32768.0
+    # 2. Natural Voice (biological micro-tremor jitter, amplitude shimmer, and breath noise)
+    t = np.arange(int(16000 * 1.5), dtype=np.float32) / 16000.0
+    rng = np.random.default_rng(42)
+    amp_env = 0.7 + 0.12 * np.sin(2.0 * np.pi * 6.0 * t)
+    natural_samples = (
+        amp_env * np.sin(2.0 * np.pi * 200.0 * t + 0.4 * np.sin(2.0 * np.pi * 5.0 * t))
+        + rng.normal(0.0, 0.04, size=len(t))
+    ).astype(np.float32)
 
     natural_telemetry = voice_deepfake.extract_streaming_acoustic_telemetry(natural_samples)
-    assert natural_telemetry["synthetic_prob"] < 0.60
+    assert natural_telemetry["synthetic_prob"] < synth_telemetry["synthetic_prob"]

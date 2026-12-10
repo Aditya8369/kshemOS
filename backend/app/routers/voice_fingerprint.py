@@ -27,7 +27,7 @@ def extract_voiceprint_features_endpoint(payload: VoiceprintFeatureExtractReques
     using mel-filterbanks, spectral moments, F0 pitch jitter/shimmer, and formant ratios.
     """
     try:
-        audio_input = payload.audio_base64 or payload.caller_phone or "SAMPLE_SPEAKER_WAVEFORM"
+        audio_input = payload.audio_base64 or payload.audio_data or payload.caller_phone or "SAMPLE_SPEAKER_WAVEFORM"
         res = voice_fingerprint.extract_128d_voiceprint_embedding(
             audio_input, sample_rate=payload.sample_rate
         )
@@ -100,3 +100,10 @@ def get_incident_voice_alert_endpoint(
     if not alert:
         return {"is_repeat_speaker": False, "incident_id": incident_id}
     return alert
+
+
+# Backward-compatible Python names retained for existing service integrations.
+extract_voiceprint_features = extract_voiceprint_features_endpoint
+match_voiceprint = match_voiceprint_endpoint
+list_voice_clusters = get_voice_clusters_endpoint
+get_incident_voiceprint = get_incident_voice_alert_endpoint

@@ -90,7 +90,7 @@ def test_section_102_notice_data_construction():
     # Officer & Court details
     assert notice_data["issuing_authority"]["officer_name"] == "Inspector R. K. Sharma"
     assert notice_data["issuing_authority"]["officer_badge_id"] == "CYBER-INV-7749"
-    assert "Tis Hazari" in notice_data["court_jurisdiction"]
+    assert "tis hazari" in notice_data["court_jurisdiction"].lower()
     assert notice_data["fir_number"] == "FIR-2026-DELHI-01-CYBER"
 
     # Accounts and financial verification

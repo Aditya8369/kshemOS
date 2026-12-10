@@ -321,6 +321,7 @@ export default function Shell({
         { key: 'multilingual-speech', label: 'Indic Speech ASR', dotColor: 'bg-purple-600', portal: 'citizen' },
         { key: 'incident-notifications', label: 'Incident Notifications', dotColor: 'bg-indigo-500', portal: 'citizen' },
         { key: 'advisory-subscriptions', label: 'Advisory Subscriptions', dotColor: 'bg-amber-600', portal: 'citizen' },
+        { key: 'honeypot-simulator', label: 'Scam-Baiting Honeypot Simulator', dotColor: 'bg-red-600', portal: 'citizen' },
         { key: 'toolbox', label: 'Cyber Toolbox', portal: 'citizen' },
       ],
     },
@@ -612,6 +613,12 @@ export default function Shell({
                   portal: 'citizen',
                 },
                 {
+                  key: 'honeypot-simulator',
+                  label: 'Scam-Baiting Honeypot Simulator',
+                  dotColor: 'bg-red-600',
+                  portal: 'citizen',
+                },
+                {
                   key: 'toolbox',
                   label: 'Cyber Toolbox',
                   portal: 'citizen',
@@ -661,6 +668,7 @@ export default function Shell({
             <div className="flex items-center bg-[var(--paper)] border border-[var(--paper-line)] rounded-full p-1 text-sm">
               {dropdownMenu('resources', 'Resources', [
                 { key: 'awareness', label: 'Awareness' },
+                { key: 'scam-awareness-quiz', label: 'Scam Awareness Quiz' },
                 { key: 'safety-tips', label: 'Safety Tips' },
                 { key: 'scam-examples', label: 'Scam Examples' },
                 { key: 'rule-library', label: 'Threat Library' },
