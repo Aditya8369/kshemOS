@@ -263,3 +263,45 @@ test('headline counts match the breakdown and coverage for the same feed', () =>
   assert.equal(snapshot.headline.unassigned, 1);
   assert.equal(snapshot.headline.regions_over_capacity, 2, 'open work with nobody on duty is over capacity');
 });
+
+test('combines status, category, severity and region filters', () => {
+  const incidents = [
+    incident({ id: 'a', region: 'North', severity: 'critical', status: 'new', category: 'scam_call' }),
+    incident({ id: 'b', region: 'North', severity: 'critical', status: 'triaged', category: 'scam_call' }),
+    incident({ id: 'c', region: 'South', severity: 'critical', status: 'new', category: 'scam_call' }),
+    incident({ id: 'd', region: 'North', severity: 'low', status: 'new', category: 'phishing' }),
+  ];
+
+  assert.deepEqual(
+    filterIncidents(incidents, {
+      region: 'North',
+      severity: 'critical',
+      status: 'new',
+      category: 'scam_call',
+    }, NOW).map((i) => i.id),
+    ['a']
+  );
+});
+
+test('sorts active incidents by newest, oldest and priority', () => {
+  const incidents = [
+    incident({ id: 'old', severity: 'low', opened_at: NOW - 5000 }),
+    incident({ id: 'new', severity: 'low', opened_at: NOW - 1000 }),
+    incident({ id: 'critical', severity: 'critical', opened_at: NOW - 3000 }),
+  ];
+
+  assert.deepEqual(
+    filterIncidents(incidents, { sortBy: 'newest' }, NOW).map((i) => i.id),
+    ['new', 'critical', 'old']
+  );
+
+  assert.deepEqual(
+    filterIncidents(incidents, { sortBy: 'oldest' }, NOW).map((i) => i.id),
+    ['old', 'critical', 'new']
+  );
+
+  assert.deepEqual(
+    filterIncidents(incidents, { sortBy: 'priority' }, NOW).map((i) => i.id),
+    ['critical', 'old', 'new']
+  );
+});

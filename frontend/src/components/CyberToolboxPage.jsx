@@ -75,6 +75,7 @@ const TOOLBOX_ITEMS = [
   { key: 'field-seizure', title: 'Field Seizure & Device Triage Companion', description: 'Ruggedized offline PWA for seized device intake, SHA-256 genesis receipts, and vault sync.', accent: 'var(--safe)' },
   { key: 'emergency-killswitch', title: 'Aadhaar Lock & Financial Kill-Switch', description: 'Instant bank freeze codes, *99# USSD block, Aadhaar biometric lock, and RBI Zero-Liability mitigation receipts.', accent: 'var(--alert)' },
   { key: 'stage-inspector', title: 'Video Call Stage & Uniform Inspector', description: 'Analyze screenshots of suspicious video calls for synthetic blur, green-screen chroma fringes, perspective warps, and forged uniforms.', accent: 'var(--alert)' },
+  { key: 'honeypot-simulator', title: 'Scam-Baiting Honeypot & Roleplay Simulator', description: 'Practice defending against adaptive Digital Arrest, KYC, Courier, and Task scam personas with live Tactic X-Ray tags and IOC harvesting.', accent: 'var(--alert)' },
 ];
 
 function ToolCard({ item, index, setActiveView }) {
