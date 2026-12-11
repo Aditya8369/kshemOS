@@ -102,4 +102,39 @@ describe('TelephonyHoneypotStore & Deflection Engine Logic', () => {
     const frozen = store.freezeCredential(activeSession.session_id, newMule.credential_id);
     assert.equal(frozen.freeze_status, 'frozen');
   });
+
+  it('retains a backend-created session so an offline turn still works', async () => {
+    const { forwardCallApi, processCallTurnApi, DEFAULT_SEED_SESSIONS } = await import(
+      './telephonyHoneypotStore.js'
+    );
+    const backendSession = JSON.parse(JSON.stringify(DEFAULT_SEED_SESSIONS[0]));
+    backendSession.session_id = 'HP-CALL-BACKEND1';
+
+    const originalFetch = globalThis.fetch;
+    let call = 0;
+    globalThis.fetch = async () => {
+      call += 1;
+      if (call === 1) {
+        return { ok: true, json: async () => backendSession };
+      }
+      throw new TypeError('network dropped');
+    };
+
+    try {
+      const created = await forwardCallApi({
+        caller_phone: '+91-9000000003',
+        caller_claims_to_be: 'CBI Officer',
+      });
+      assert.equal(created.session_id, 'HP-CALL-BACKEND1');
+
+      const before = created.transcript_turns.length;
+      const updated = await processCallTurnApi(
+        'HP-CALL-BACKEND1',
+        'Transfer the money immediately.',
+      );
+      assert.equal(updated.transcript_turns.length, before + 2);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

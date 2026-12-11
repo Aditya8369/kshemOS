@@ -246,6 +246,17 @@ export class TelephonyHoneypotStore {
     return this._sessions.find((s) => s.session_id === sessionId) || null;
   }
 
+  retainSession(session) {
+    if (!session?.session_id) return;
+    const idx = this._sessions.findIndex((s) => s.session_id === session.session_id);
+    if (idx === -1) {
+      this._sessions = [session, ...this._sessions];
+    } else {
+      this._sessions[idx] = session;
+    }
+    saveLocalSessions(this._sessions);
+  }
+
   extractMuleCredentials(text) {
     const results = [];
     const now = new Date().toISOString();
@@ -537,10 +548,13 @@ export async function fetchHoneypotSessionsApi(status = null) {
 export async function forwardCallApi(payload) {
   if (Date.now() >= backendDownUntil) {
     try {
-      return await requestBackend('/api/telephony-honeypot/forward-call', {
+      const session = await requestBackend('/api/telephony-honeypot/forward-call', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      // Keep a local snapshot so offline turn/freeze fallbacks can find it.
+      defaultHoneypotStore.retainSession(session);
+      return session;
     } catch {
       backendDownUntil = Date.now() + BACKEND_RETRY_MS;
     }
@@ -551,10 +565,12 @@ export async function forwardCallApi(payload) {
 export async function processCallTurnApi(sessionId, utterance) {
   if (Date.now() >= backendDownUntil) {
     try {
-      return await requestBackend(`/api/telephony-honeypot/sessions/${sessionId}/turn`, {
+      const session = await requestBackend(`/api/telephony-honeypot/sessions/${sessionId}/turn`, {
         method: 'POST',
         body: JSON.stringify({ caller_utterance: utterance }),
       });
+      defaultHoneypotStore.retainSession(session);
+      return session;
     } catch {
       backendDownUntil = Date.now() + BACKEND_RETRY_MS;
     }
