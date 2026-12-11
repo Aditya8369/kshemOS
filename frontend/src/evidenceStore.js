@@ -1063,9 +1063,14 @@ let backendDownUntil = 0;
 const BACKEND_RETRY_MS = 20 * 1000;
 
 async function requestBackend(path, options = {}) {
+  const token = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
   const res = await fetch(`${BASE_URL}${path}`, {
     ...options,
-    headers: { 'Content-Type': 'application/json', ...options.headers },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options.headers,
+    },
   });
   if (!(res.headers.get('content-type') || '').includes('application/json')) {
     throw Object.assign(new Error('Backend not available'), { unavailable: true });

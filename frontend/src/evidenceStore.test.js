@@ -7,6 +7,7 @@ import {
   generateRfc3161Token,
   computeLogHash,
   GENESIS_HASH,
+  fetchEvidenceItems,
 } from './evidenceStore.js';
 
 test('cryptographic fingerprinting produces accurate SHA-256 and RFC 3161 timestamp token', () => {
@@ -330,4 +331,39 @@ test('allows authorised staff to revoke links and blocks uploads on revoked link
       }),
     /revoked/
   );
+});
+
+test('backend evidence requests send the stored officer bearer token', async () => {
+  const sessionStore = new Map();
+  const sessionStorage = {
+    getItem: (k) => sessionStore.get(k) ?? null,
+    setItem: (k, v) => sessionStore.set(k, String(v)),
+    removeItem: (k) => sessionStore.delete(k),
+  };
+  sessionStorage.setItem('kshemos.officer-api-token', 'officer-token-123');
+
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, options) => {
+    captured = { url, options };
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => [],
+    };
+  };
+  globalThis.sessionStorage = sessionStorage;
+  globalThis.window = { sessionStorage, dispatchEvent: () => true };
+
+  try {
+    await fetchEvidenceItems();
+    assert.equal(captured.url, '/api/evidence/items');
+    assert.equal(captured.options.headers.Authorization, 'Bearer officer-token-123');
+    assert.equal(captured.options.headers['Content-Type'], 'application/json');
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete globalThis.sessionStorage;
+    delete globalThis.window;
+  }
 });
