@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   maskAadhaar,
@@ -15,6 +18,7 @@ import {
   reviewUnmaskRequestLocally,
   revealUnmaskedValueLocally,
   getDpdpAuditTrailLocally,
+  sanitizePiiApi,
 } from './dpdpSanitizationStore.js';
 
 test('maskAadhaar masks 12-digit numbers to UIDAI XXXX-XXXX-1234 format', () => {
@@ -169,5 +173,43 @@ test('unmask workflow enforces dual-authorization and grants time-bounded lease'
   assert.ok(actions.includes('UNMASK_REQUEST_SUBMITTED'));
   assert.ok(actions.includes('UNMASK_APPROVED'));
   assert.ok(actions.includes('DPDP_UNMASK_ACCESSED'));
+});
+
+test('DPDP backend connectors send the stored officer bearer token', async () => {
+  const sessionStore = new Map([['kshemos.officer-api-token', 'officer-token-123']]);
+  const sessionStorage = {
+    getItem: (k) => sessionStore.get(k) ?? null,
+    setItem: (k, v) => sessionStore.set(k, String(v)),
+    removeItem: (k) => sessionStore.delete(k),
+  };
+
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, options) => {
+    captured = { url, options };
+    return { ok: true, status: 200, json: async () => ({ sanitized_text: 'x' }) };
+  };
+  globalThis.sessionStorage = sessionStorage;
+  globalThis.window = { sessionStorage, dispatchEvent: () => true };
+
+  try {
+    await sanitizePiiApi({ text: 'Aadhaar 4829 1042 8492' });
+    assert.ok(captured.url.endsWith('/api/dpdp/sanitize'));
+    assert.equal(captured.options.method, 'POST');
+    assert.equal(captured.options.headers.Authorization, 'Bearer officer-token-123');
+  } finally {
+    globalThis.fetch = originalFetch;
+    delete globalThis.sessionStorage;
+    delete globalThis.window;
+  }
+});
+
+test('DPDP API base honors VITE_API_URL instead of a hardcoded relative path', () => {
+  const source = readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), 'dpdpSanitizationStore.js'),
+    'utf8',
+  );
+  assert.match(source, /import\.meta\.env\??\.VITE_API_URL/);
+  assert.doesNotMatch(source, /const API_BASE = '\/api\/dpdp'/);
 });
 
