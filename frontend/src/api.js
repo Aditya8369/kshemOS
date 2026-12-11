@@ -1554,7 +1554,7 @@ export async function getCustodyLedgerApi(seizureId) {
 // ======================================================
 
 export async function verifySmsHeaderApi(payload = {}) {
-  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/sms/verify-header`, {
+  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/sms-verifier/verify`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -1574,7 +1574,7 @@ export async function unshortenUrlApi(inputUrl) {
     throw new Error('Only HTTP and HTTPS URLs can be inspected.');
   }
 
-  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/url/unshorten`, {
+  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/sms-verifier/unshorten`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url: value }),
