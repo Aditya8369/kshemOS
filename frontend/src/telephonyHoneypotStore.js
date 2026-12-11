@@ -6,7 +6,7 @@
  * 2. Acoustic & Script Pattern Triangulation.
  * 3. Automated Mule Account Harvesting & Fraud Graph Pipeline.
  * 4. Citizen Call-Forwarding Mode for one-tap threat handoff.
- * 5. Dual-mode integration: Backend REST API (/api/honeypot) with localStorage fallback.
+ * 5. Dual-mode integration: Backend REST API (/api/telephony-honeypot) with localStorage fallback.
  */
 
 const BASE_URL = import.meta.env?.VITE_API_URL || '';
@@ -514,7 +514,7 @@ async function requestBackend(endpoint, options = {}) {
 export async function fetchHoneypotPersonasApi() {
   if (Date.now() >= backendDownUntil) {
     try {
-      return await requestBackend('/api/honeypot/personas');
+      return await requestBackend('/api/telephony-honeypot/personas');
     } catch {
       backendDownUntil = Date.now() + BACKEND_RETRY_MS;
     }
@@ -526,7 +526,7 @@ export async function fetchHoneypotSessionsApi(status = null) {
   if (Date.now() >= backendDownUntil) {
     try {
       const q = status ? `?status=${encodeURIComponent(status)}` : '';
-      return await requestBackend(`/api/honeypot/sessions${q}`);
+      return await requestBackend(`/api/telephony-honeypot/sessions${q}`);
     } catch {
       backendDownUntil = Date.now() + BACKEND_RETRY_MS;
     }
@@ -537,7 +537,7 @@ export async function fetchHoneypotSessionsApi(status = null) {
 export async function forwardCallApi(payload) {
   if (Date.now() >= backendDownUntil) {
     try {
-      return await requestBackend('/api/honeypot/forward-call', {
+      return await requestBackend('/api/telephony-honeypot/forward-call', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
@@ -551,7 +551,7 @@ export async function forwardCallApi(payload) {
 export async function processCallTurnApi(sessionId, utterance) {
   if (Date.now() >= backendDownUntil) {
     try {
-      return await requestBackend(`/api/honeypot/sessions/${sessionId}/turn`, {
+      return await requestBackend(`/api/telephony-honeypot/sessions/${sessionId}/turn`, {
         method: 'POST',
         body: JSON.stringify({ caller_utterance: utterance }),
       });
@@ -565,7 +565,7 @@ export async function processCallTurnApi(sessionId, utterance) {
 export async function freezeMuleAccountApi(sessionId, credentialId, officerBadge = 'OFF-CYBER-901') {
   if (Date.now() >= backendDownUntil) {
     try {
-      return await requestBackend(`/api/honeypot/sessions/${sessionId}/freeze-account`, {
+      return await requestBackend(`/api/telephony-honeypot/sessions/${sessionId}/freeze-account`, {
         method: 'POST',
         body: JSON.stringify({
           credential_id: credentialId,
