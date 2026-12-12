@@ -17,7 +17,7 @@ from app.services.telephony_honeypot import (
     PERSONAS,
 )
 
-router = APIRouter(prefix="/api/honeypot", tags=["AI Telephony Honeypot"])
+router = APIRouter(prefix="/api/telephony-honeypot", tags=["AI Telephony Honeypot"])
 
 
 @router.get("/personas", response_model=List[HoneypotPersona])
