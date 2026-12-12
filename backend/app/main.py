@@ -40,6 +40,8 @@ from app.routers import (
     syndicate_honeypot,
     sms_header_verifier,
     extension_guardian,
+    spatial_intelligence,
+    analytics_heatmap,
     guardian_alert,
     stage_uniform_inspector,
     evidence_vault,
@@ -129,6 +131,8 @@ app.include_router(voice_fingerprint.router)
 app.include_router(syndicate_honeypot.router)
 app.include_router(sms_header_verifier.router)
 app.include_router(extension_guardian.router)
+app.include_router(spatial_intelligence.router)
+app.include_router(analytics_heatmap.router)
 app.include_router(guardian_alert.router)
 app.include_router(stage_uniform_inspector.router)
 app.include_router(evidence_vault.router)
