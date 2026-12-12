@@ -492,12 +492,19 @@ export function getDpdpAuditTrailLocally() {
 // Backend API Connectors
 // -----------------------------------------------------------------------------
 
-const API_BASE = '/api/dpdp';
+const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
+const API_BASE = `${BASE_URL}/api/dpdp`;
+
+/* Same sessionStorage key incidentStore.js stores the officer bearer token under. */
+function authHeaders() {
+  const token = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 export async function sanitizePiiApi(payload) {
   const res = await fetch(`${API_BASE}/sanitize`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to sanitize PII`);
@@ -507,7 +514,7 @@ export async function sanitizePiiApi(payload) {
 export async function pseudonymizeThreatFeedApi(payload) {
   const res = await fetch(`${API_BASE}/pseudonymize-feed`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(payload),
   });
   if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to pseudonymize feed`);
@@ -517,7 +524,7 @@ export async function pseudonymizeThreatFeedApi(payload) {
 export async function submitUnmaskRequestApi(payload) {
   const res = await fetch(`${API_BASE}/unmask-request`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
@@ -532,7 +539,9 @@ export async function listUnmaskRequestsApi(caseId = null, status = null) {
   if (caseId) params.set('case_id', caseId);
   if (status) params.set('status', status);
   const q = params.toString();
-  const res = await fetch(`${API_BASE}/unmask-requests${q ? `?${q}` : ''}`);
+  const res = await fetch(`${API_BASE}/unmask-requests${q ? `?${q}` : ''}`, {
+    headers: { ...authHeaders() },
+  });
   if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to fetch unmask requests`);
   return await res.json();
 }
@@ -540,7 +549,7 @@ export async function listUnmaskRequestsApi(caseId = null, status = null) {
 export async function reviewUnmaskRequestApi(payload) {
   const res = await fetch(`${API_BASE}/unmask-review`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify(payload),
   });
   if (!res.ok) {
@@ -554,6 +563,7 @@ export async function revealUnmaskedValueApi(requestId, requesterBadgeId = 'OFF-
   const params = new URLSearchParams({ request_id: requestId, requester_badge_id: requesterBadgeId });
   const res = await fetch(`${API_BASE}/unmask-reveal?${params.toString()}`, {
     method: 'POST',
+    headers: { ...authHeaders() },
   });
   if (!res.ok) {
     const errJson = await res.json().catch(() => ({}));
@@ -563,7 +573,7 @@ export async function revealUnmaskedValueApi(requestId, requesterBadgeId = 'OFF-
 }
 
 export async function fetchDpdpAuditTrailApi() {
-  const res = await fetch(`${API_BASE}/audit-trail`);
+  const res = await fetch(`${API_BASE}/audit-trail`, { headers: { ...authHeaders() } });
   if (!res.ok) throw new Error(`HTTP ${res.status}: Failed to fetch audit trail`);
   return await res.json();
 }
