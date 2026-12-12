@@ -1992,3 +1992,82 @@ def reset(seed_defaults: bool | None = None):
 # Initialize in-memory defaults on import; DB backends seed explicitly or via migrations/app init.
 if not _is_db_backend():
     init_defaults()
+
+
+def verify_case_evidence_integrity(case_id: str) -> dict:
+    """
+    Recompute and validate every exhibit's hash for a given case_id against
+    the immutable audit chain.
+    """
+    from app.services import audit_chain
+
+    case_items = list_evidence(case_id=case_id)
+    return audit_chain.verify_case_evidence_integrity(case_id=case_id, exhibits=case_items)
+
+
+def build_case_court_bundle_zip(case_id: str) -> bytes:
+    """
+    Assemble all exhibits for a case, a JSON manifest, custody log, and
+    Section 63 BSA certificate Markdown into a downloadable ZIP archive.
+    """
+    import io
+    import json
+    import zipfile
+    from datetime import datetime, timezone
+
+    case_items = list_evidence(case_id=case_id)
+    integrity_report = verify_case_evidence_integrity(case_id)
+
+    manifest = {
+        "bundle_type": "KSHEMOS_COURT_EVIDENCE_BUNDLE",
+        "case_id": case_id,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "exhibits_count": len(case_items),
+        "integrity_verification": integrity_report,
+        "exhibits": [
+            {
+                "id": item.get("id"),
+                "title": item.get("title"),
+                "evidence_type": item.get("evidence_type"),
+                "file_name": item.get("file_name"),
+                "sha256_hash": item.get("sha256_hash"),
+                "legal_hold": item.get("legal_hold"),
+            }
+            for item in case_items
+        ],
+    }
+
+    custody_logs = []
+    for item in case_items:
+        ev_id = item.get("id")
+        if ev_id:
+            try:
+                custody_logs.extend(get_custody_ledger(ev_id))
+            except Exception:
+                pass
+
+    bsa_cert_md = (
+        f"# SECTION 63 BHARATIYA SAKSHYA ADHINIYAM (BSA) 2023 CERTIFICATE\n\n"
+        f"- **Case ID:** `{case_id}`\n"
+        f"- **Generated At (UTC):** `{manifest['generated_at']}`\n"
+        f"- **Total Exhibits:** `{len(case_items)}`\n"
+        f"- **Chain & Hash Integrity Valid:** `{integrity_report['all_valid']}`\n"
+        f"- **Chain Head Hash:** `{integrity_report['chain_head_hash']}`\n\n"
+        f"## Exhibit SHA-256 Digest Manifest\n"
+        + "\n".join(
+            f"- `{ex['id']}` — **{ex['title']}** (`{ex['sha256_hash']}`)"
+            for ex in manifest["exhibits"]
+        )
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", json.dumps(manifest, indent=2, default=str))
+        zf.writestr("custody_log.json", json.dumps(custody_logs, indent=2, default=str))
+        zf.writestr("section_63_bsa_certificate.md", bsa_cert_md)
+        for idx, item in enumerate(case_items, start=1):
+            fname = item.get("file_name") or f"exhibit_{idx}.txt"
+            content = item.get("raw_content") or json.dumps(item, indent=2, default=str)
+            zf.writestr(f"exhibits/{idx:02d}_{fname}", str(content))
+
+    return buf.getvalue()

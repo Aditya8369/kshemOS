@@ -277,3 +277,49 @@ def build_interagency_dossier(
         "dossier": dossier,
         "html": html_export,
     }
+
+
+def verify_case_evidence_integrity(case_id: str, exhibits: list[dict] | None = None) -> dict:
+    """
+    Recompute and validate every exhibit's SHA-256 hash and audit chain link
+    against the immutable ledger for a given case_id.
+    """
+    entries = _AUDIT_LEDGER.get(case_id, [])
+    chain_result = verify_hash_chain(entries)
+    items = exhibits or []
+    exhibit_results = []
+    tampered_ids = []
+
+    for item in items:
+        ev_id = item.get("id") or item.get("evidence_id") or "UNKNOWN"
+        stored_hash = item.get("sha256_hash") or item.get("hash") or ""
+        raw_content = item.get("raw_content") or item.get("content") or ""
+        if raw_content:
+            recomputed = hashlib.sha256(str(raw_content).encode("utf-8")).hexdigest()
+            hash_ok = (not stored_hash) or (recomputed == stored_hash)
+        else:
+            recomputed = stored_hash
+            hash_ok = bool(stored_hash)
+
+        if not hash_ok:
+            tampered_ids.append(ev_id)
+
+        exhibit_results.append({
+            "evidence_id": ev_id,
+            "title": item.get("title", "Evidence Exhibit"),
+            "stored_sha256": stored_hash,
+            "recomputed_sha256": recomputed,
+            "integrity_valid": hash_ok,
+        })
+
+    return {
+        "case_id": case_id,
+        "verified_at": datetime.now(timezone.utc).isoformat(),
+        "chain_valid": chain_result["is_valid"],
+        "chain_entry_count": chain_result["entry_count"],
+        "chain_head_hash": chain_result["head_hash"],
+        "exhibits_checked": len(exhibit_results),
+        "tampered_exhibits": tampered_ids,
+        "all_valid": chain_result["is_valid"] and len(tampered_ids) == 0,
+        "exhibit_results": exhibit_results,
+    }

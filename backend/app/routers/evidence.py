@@ -408,3 +408,27 @@ def bind_tsa_timestamp_endpoint(evidence_id: str):
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"TSA binding error: {str(exc)}")
 
+
+@router.get("/cases/{case_id}/verify-integrity")
+def verify_case_integrity_endpoint(case_id: str):
+    """
+    Recompute and validate every exhibit's SHA-256 hash against the immutable audit chain.
+    """
+    return evidence_service.verify_case_evidence_integrity(case_id)
+
+
+@router.get("/cases/{case_id}/court-bundle")
+def download_case_court_bundle_endpoint(case_id: str):
+    """
+    Assemble exhibits, JSON manifest, custody log, and Section 63 BSA certificate
+    into a downloadable ZIP archive.
+    """
+    zip_bytes = evidence_service.build_case_court_bundle_zip(case_id)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="Court_Bundle_{case_id}.zip"',
+        },
+    )
+
