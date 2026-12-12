@@ -83,6 +83,37 @@ class SyncOperationRecord(Base):
     applied_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
+class CFCFRMSOutboxRecord(Base):
+    """Persistent CFCFRMS (1930) outbox dispatch jobs and bank liaison acknowledgments."""
+
+    __tablename__ = "cfcfrms_outbox_jobs"
+    __table_args__ = (
+        Index("ix_cfcfrms_outbox_status_retry", "status", "next_retry_at"),
+    )
+
+    job_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    acknowledgement_no: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    incident_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING")  # PENDING, ACKNOWLEDGED, RETRYING, DLQ
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    next_retry_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    liaison_ack: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
 class EvidenceBlobRecord(Base):
     """Content-addressed evidence blob metadata keyed by SHA-256 hex digest."""
 
