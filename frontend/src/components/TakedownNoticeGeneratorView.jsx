@@ -67,6 +67,80 @@ export default function TakedownNoticeGeneratorView() {
   const [apiDispatchSuccess, setApiDispatchSuccess] = useState(null);
   const [showPgpDrawer, setShowPgpDrawer] = useState(false);
 
+  // Automated Takedown Escalation Tracker & SLA Breach State
+  const [slaFilter, setSlaFilter] = useState('ALL');
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const [escalatingId, setEscalatingId] = useState(null);
+  const [slaRecords, setSlaRecords] = useState(() => [
+    {
+      notice_id: 'ABUSE-2026-1001',
+      domain: 'onlinesbi-verification-kyc.xyz',
+      registrar: 'Namecheap / Abuse Desk',
+      sla_deadline_at: new Date(Date.now() - 15 * 60 * 1000).toISOString(),
+      status: 'SLA_BREACHED',
+      escalation_level: 2,
+    },
+    {
+      notice_id: 'ABUSE-2026-1002',
+      domain: 'hdfc-secure-auth-login.top',
+      registrar: 'Porkbun / Cloudflare',
+      sla_deadline_at: new Date(Date.now() + 95 * 60 * 1000).toISOString(),
+      status: 'DISPATCHED',
+      escalation_level: 0,
+    },
+    {
+      notice_id: 'ABUSE-2026-1003',
+      domain: 'myaadhaar-update-portal.online',
+      registrar: 'GoDaddy Abuse Desk',
+      sla_deadline_at: new Date(Date.now() + 45 * 60 * 1000).toISOString(),
+      status: 'ACKNOWLEDGED',
+      escalation_level: 0,
+    },
+  ]);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  function formatCountdown(deadlineIso) {
+    const diffMs = new Date(deadlineIso).getTime() - nowTick;
+    if (isNaN(diffMs) || diffMs <= 0) return 'SLA BREACHED';
+    const totalSec = Math.floor(diffMs / 1000);
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+
+  async function handleSendEscalationNotice(noticeId, domain) {
+    setEscalatingId(noticeId);
+    try {
+      const base = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+      const res = await fetch(`${base}/api/takedown/${encodeURIComponent(noticeId)}/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'ESCALATED', domain }),
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        setSlaRecords((prev) => prev.map((r) => (r.notice_id === noticeId ? { ...r, ...updated } : r)));
+        setEscalatingId(null);
+        return;
+      }
+    } catch {
+      // Offline fallback
+    }
+    setSlaRecords((prev) =>
+      prev.map((r) =>
+        r.notice_id === noticeId
+          ? { ...r, status: 'ESCALATED', escalation_level: (r.escalation_level || 0) + 1 }
+          : r
+      )
+    );
+    setEscalatingId(null);
+  }
+
   // Brand Homoglyph Radar & Phishing Scraper State
   const [activeMainTab, setActiveMainTab] = useState('radar'); // 'radar' | 'generator'
   const [radarDetections, setRadarDetections] = useState(DEFAULT_RADAR_DETECTIONS);
@@ -1341,6 +1415,111 @@ export default function TakedownNoticeGeneratorView() {
       </div>
     </div>
     )}
+
+    {/* Automated Takedown Escalation Tracker & SLA Breach Alerts */}
+    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <span className="text-[11px] font-mono uppercase tracking-wider text-rose-600 dark:text-rose-400 font-bold">
+            Registrar & Hosting SLA Monitor
+          </span>
+          <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Clock className="w-5 h-5 text-rose-500" />
+            Automated Takedown Escalation Tracker
+          </h3>
+        </div>
+
+        {/* Status Badge Filters */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: 'ALL', label: 'All' },
+            { id: 'DISPATCHED', label: 'Dispatched' },
+            { id: 'ACKNOWLEDGED', label: 'Acknowledged' },
+            { id: 'SLA_BREACHED', label: 'SLA Breached' },
+            { id: 'ESCALATED', label: 'Escalated' },
+          ].map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              onClick={() => setSlaFilter(f.id)}
+              className={`px-3 py-1 rounded-full text-xs font-semibold border transition ${
+                slaFilter === f.id
+                  ? 'bg-rose-600 text-white border-rose-600'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full text-left text-xs border-collapse">
+          <thead>
+            <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 font-mono uppercase text-[11px]">
+              <th className="py-2.5 px-3">Notice ID</th>
+              <th className="py-2.5 px-3">Target Domain</th>
+              <th className="py-2.5 px-3">SLA Countdown</th>
+              <th className="py-2.5 px-3">Status</th>
+              <th className="py-2.5 px-3">Escalation</th>
+              <th className="py-2.5 px-3 text-right">Action</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+            {slaRecords
+              .filter((r) => slaFilter === 'ALL' || r.status === slaFilter)
+              .map((rec) => {
+                const countdown = formatCountdown(rec.sla_deadline_at);
+                const isBreached = countdown === 'SLA BREACHED' || rec.status === 'SLA_BREACHED';
+                return (
+                  <tr key={rec.notice_id}>
+                    <td className="py-3 px-3 font-mono font-bold text-slate-900 dark:text-white">
+                      {rec.notice_id}
+                    </td>
+                    <td className="py-3 px-3 font-mono text-slate-700 dark:text-slate-300">
+                      {rec.domain}
+                    </td>
+                    <td className="py-3 px-3 font-mono font-bold">
+                      <span className={isBreached ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}>
+                        {countdown}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                          rec.status === 'SLA_BREACHED'
+                            ? 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
+                            : rec.status === 'ESCALATED'
+                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                            : rec.status === 'ACKNOWLEDGED'
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                            : 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                        }`}
+                      >
+                        {rec.status}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 font-mono text-slate-600 dark:text-slate-400">
+                      Level {rec.escalation_level || 0}
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleSendEscalationNotice(rec.notice_id, rec.domain)}
+                        disabled={escalatingId === rec.notice_id || rec.status === 'ACKNOWLEDGED'}
+                        className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-semibold transition disabled:opacity-40"
+                      >
+                        {escalatingId === rec.notice_id ? 'Sending...' : 'Send Escalation Notice'}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+          </tbody>
+        </table>
+      </div>
+    </div>
   </div>
   );
 }

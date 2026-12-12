@@ -223,3 +223,29 @@ def get_takedown_extension_rules_endpoint():
     return extension_guardian.compile_declarative_rules()
 
 
+@router.get("/overdue")
+def get_overdue_takedowns_endpoint():
+    """
+    Return all SLA-breached or overdue takedown notices with auto-drafted
+    follow-up escalation emails.
+    """
+    return takedown_service.get_overdue_takedown_notices()
+
+
+@router.post("/{notice_id}/status")
+def update_takedown_sla_status_endpoint(
+    notice_id: str,
+    payload: Dict[str, Any],
+):
+    """
+    Update takedown notice lifecycle status (DISPATCHED, ACKNOWLEDGED, RESOLVED,
+    SLA_BREACHED, ESCALATED) and auto-draft escalation email if breached.
+    """
+    return takedown_service.update_takedown_sla_status(
+        notice_id=notice_id,
+        status=str(payload.get("status", "ESCALATED")),
+        escalation_level=payload.get("escalation_level"),
+        domain=payload.get("domain"),
+    )
+
+
