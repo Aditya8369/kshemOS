@@ -66,6 +66,56 @@ export default function VoiceDeepfakeDetectorView() {
   const [rollingAmplitudes, setRollingAmplitudes] = useState([]);
   const canvasRef = useRef(null);
 
+  // Chunked Spectral/Prosody & Speaker Diarization State
+  const [selectedChunkIndex, setSelectedChunkIndex] = useState(0);
+  const [chunkLoading, setChunkLoading] = useState(false);
+  const [chunkAnalysis, setChunkAnalysis] = useState({
+    analysis_id: 'CHUNK-DEMO-01',
+    duration_seconds: 12.5,
+    window_seconds: 2.5,
+    overall_max_spoof_probability: 0.94,
+    chunks: [
+      { window_index: 0, start_sec: 0.0, end_sec: 2.5, speaker: 'Caller (Suspect)', spoof_probability: 0.88, jitter_pct: 0.14, spectral_flux: 0.78, is_synthetic_splice: true, waveform_peak: 0.82 },
+      { window_index: 1, start_sec: 2.5, end_sec: 5.0, speaker: 'Victim (Citizen)', spoof_probability: 0.09, jitter_pct: 0.86, spectral_flux: 0.14, is_synthetic_splice: false, waveform_peak: 0.54 },
+      { window_index: 2, start_sec: 5.0, end_sec: 7.5, speaker: 'Caller (Suspect)', spoof_probability: 0.94, jitter_pct: 0.11, spectral_flux: 0.84, is_synthetic_splice: true, waveform_peak: 0.91 },
+      { window_index: 3, start_sec: 7.5, end_sec: 10.0, speaker: 'Caller (Suspect)', spoof_probability: 0.91, jitter_pct: 0.15, spectral_flux: 0.79, is_synthetic_splice: true, waveform_peak: 0.86 },
+      { window_index: 4, start_sec: 10.0, end_sec: 12.5, speaker: 'Victim (Citizen)', spoof_probability: 0.11, jitter_pct: 0.92, spectral_flux: 0.12, is_synthetic_splice: false, waveform_peak: 0.48 },
+    ],
+    voiceprint_cluster_matches: [
+      {
+        matched_cluster_id: 'VOICE_CLUSTER-SYNDICATE-01',
+        speaker_alias: 'Repeat Digital Arrest Operator',
+        similarity_score: 0.89,
+        linked_incidents_count: 4,
+        classification: 'SAME_CALLER_SYNDICATE_OPERATOR',
+      },
+    ],
+  });
+
+  async function handleRunChunkedAnalysis() {
+    setChunkLoading(true);
+    try {
+      const base = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+      const res = await fetch(`${base}/api/voice-deepfake/analyze-chunks`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          audio_data: 'synthetic_elevenlabs_clone_cbi_extortion_stream_sample',
+          file_name: 'intercepted_call_stream.wav',
+          duration_seconds: 12.5,
+        }),
+      });
+      if (res.ok) {
+        setChunkAnalysis(await res.json());
+        setSelectedChunkIndex(0);
+      }
+    } catch {
+      // Keep local/demo chunk analysis
+    } finally {
+      setChunkLoading(false);
+    }
+  }
+
   // Subscribe to WebSocket Streaming Service
   useEffect(() => {
     const unsubscribe = defaultAudioStreamingClient.subscribe((msg) => {
@@ -1363,6 +1413,111 @@ export default function VoiceDeepfakeDetectorView() {
           </table>
         </div>
       </div>
+
+      {/* Interactive Waveform Timeline & Speaker Diarization */}
+      {chunkAnalysis && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="text-[11px] font-mono uppercase tracking-wider text-rose-600 dark:text-rose-400 font-bold">
+                2.5s Sliding Window Spectral & Prosody Diarization
+              </span>
+              <h3 className="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <Waves className="w-5 h-5 text-rose-500" />
+                Interactive Waveform Timeline & Synthetic-Splice Locator
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={handleRunChunkedAnalysis}
+              disabled={chunkLoading}
+              className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition disabled:opacity-50"
+            >
+              {chunkLoading ? 'Analyzing Chunks...' : 'Re-Run Chunked Diarization'}
+            </button>
+          </div>
+
+          {/* Clickable Waveform Segments Timeline */}
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            {(chunkAnalysis.chunks || []).map((chunk, idx) => {
+              const isSelected = selectedChunkIndex === idx;
+              const isSplice = chunk.is_synthetic_splice;
+              return (
+                <button
+                  key={chunk.window_index}
+                  type="button"
+                  onClick={() => setSelectedChunkIndex(idx)}
+                  className={`p-3 rounded-xl border text-left transition ${
+                    isSplice
+                      ? isSelected
+                        ? 'border-red-500 bg-red-500/20 ring-2 ring-red-500/40'
+                        : 'border-red-500/40 bg-red-500/10 hover:bg-red-500/15'
+                      : isSelected
+                      ? 'border-emerald-500 bg-emerald-500/15 ring-2 ring-emerald-500/30'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950/60 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <div className="flex items-center justify-between text-[10px] font-mono">
+                    <span className="font-bold text-slate-700 dark:text-slate-200">
+                      {chunk.start_sec.toFixed(1)}s – {chunk.end_sec.toFixed(1)}s
+                    </span>
+                    <span className={isSplice ? 'text-red-600 dark:text-red-400 font-bold' : 'text-emerald-600 dark:text-emerald-400'}>
+                      {Math.round(chunk.spoof_probability * 100)}%
+                    </span>
+                  </div>
+
+                  {/* Mini Waveform Bar */}
+                  <div className="my-2 h-8 flex items-end gap-0.5">
+                    {[0.4, 0.75, chunk.waveform_peak, 0.65, 0.5, 0.85, 0.45].map((h, bIdx) => (
+                      <div
+                        key={bIdx}
+                        className={`flex-1 rounded-t ${isSplice ? 'bg-red-500' : 'bg-emerald-500/70'}`}
+                        style={{ height: `${Math.round(h * 100)}%` }}
+                      />
+                    ))}
+                  </div>
+
+                  <div className="flex items-center justify-between text-[10px]">
+                    <span className="font-semibold text-slate-700 dark:text-slate-300 truncate">
+                      {chunk.speaker}
+                    </span>
+                    {isSplice && (
+                      <span className="rounded bg-red-600 text-white px-1.5 py-0.5 text-[9px] font-bold">
+                        SPLICE
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Selected Timestamp & Voiceprint Cluster Match */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            {chunkAnalysis.chunks?.[selectedChunkIndex] && (
+              <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-1.5 font-mono">
+                <div className="font-bold text-slate-900 dark:text-white">
+                  Selected Window: {chunkAnalysis.chunks[selectedChunkIndex].start_sec.toFixed(1)}s – {chunkAnalysis.chunks[selectedChunkIndex].end_sec.toFixed(1)}s ({chunkAnalysis.chunks[selectedChunkIndex].speaker})
+                </div>
+                <div className="text-slate-600 dark:text-slate-400">
+                  Spoof Probability: <strong className="text-red-500">{Math.round(chunkAnalysis.chunks[selectedChunkIndex].spoof_probability * 100)}%</strong> • Jitter: <strong>{chunkAnalysis.chunks[selectedChunkIndex].jitter_pct}%</strong> • Spectral Flux: <strong>{chunkAnalysis.chunks[selectedChunkIndex].spectral_flux}</strong>
+                </div>
+              </div>
+            )}
+
+            {(chunkAnalysis.voiceprint_cluster_matches || []).length > 0 && (
+              <div className="p-4 rounded-xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-500/30 space-y-1 font-mono">
+                <div className="font-bold text-purple-900 dark:text-purple-200">
+                  Syndicate Voiceprint Cluster Match: {chunkAnalysis.voiceprint_cluster_matches[0].matched_cluster_id}
+                </div>
+                <div className="text-purple-700 dark:text-purple-300 text-[11px]">
+                  Alias: {chunkAnalysis.voiceprint_cluster_matches[0].speaker_alias} • Similarity: {Math.round(chunkAnalysis.voiceprint_cluster_matches[0].similarity_score * 100)}% • Linked Incidents: {chunkAnalysis.voiceprint_cluster_matches[0].linked_incidents_count}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -145,3 +145,18 @@ def get_voice_deepfake_stats_endpoint():
     """
     return voice_deepfake_detector.get_stats()
 
+
+@router.post("/analyze-chunks")
+def analyze_voice_chunks_endpoint(request: VoiceDeepfakeInspectionRequest):
+    """
+    Chunked spectral/prosody analyzer returning per-window spoof probabilities,
+    speaker diarization turn segments, and auto-matched syndicate voiceprint clusters.
+    """
+    return voice_deepfake_detector.analyze_chunked_audio_and_diarize(
+        audio_data=request.audio_data,
+        file_name=request.file_name,
+        duration_seconds=request.duration_seconds or 12.0,
+        window_seconds=2.5,
+        case_id=request.case_id,
+    )
+
