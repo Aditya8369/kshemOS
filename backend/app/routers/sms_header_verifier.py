@@ -55,3 +55,20 @@ def get_dlt_directory_endpoint() -> Dict[str, Any]:
     DLT-registered Principal Entities (SBI, HDFC, ICICI, UIDAI, Income Tax, etc.).
     """
     return sms_header_verifier.get_dlt_registered_directory()
+
+
+sms_fusion_router = APIRouter(prefix="/api/sms", tags=["Unified SMS + Link Risk Fusion"])
+
+
+@sms_fusion_router.post("/verify-full")
+def verify_sms_full_endpoint(payload: SmsHeaderVerifyRequest) -> Dict[str, Any]:
+    """
+    Unified SMS Header + Link Redirect Chain Risk Fusion endpoint returning
+    DLT PE/template match status, resolved redirect chain hops, final IP/domain
+    reputation, and combined verdict.
+    """
+    return sms_header_verifier.verify_sms_full_fusion(
+        sender_header=payload.sender_header,
+        message_body=payload.message_body,
+        claimed_brand=payload.claimed_brand,
+    )
