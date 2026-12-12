@@ -1,38 +1,21 @@
 ---
-
-name: ✨ Feature Request
-about: Suggest an idea or improvement for KshemOS
+name: "🚀 Feature Request"
+about: "Suggest a new feature or capability for this project"
 title: "[Feature]: "
-labels: enhancement
 assignees: ""
--------------
+---
 
-## Feature Summary
+## Summary
+A clear and concise summary of the new feature you'd like to see.
 
-<!-- Briefly describe the feature you would like to see. -->
-
-## Problem
-
-<!-- What problem would this feature solve? -->
+## Problem / Motivation
+What problem does this solve, or why is this feature needed?
 
 ## Proposed Solution
+Describe how you envision this feature working.
 
-<!-- Describe how you think the feature should work. -->
-
-## Alternative Solutions
-
-<!-- Describe any alternative approaches or solutions you considered. -->
-
-## Expected Impact
-
-<!-- Explain how this feature could improve KshemOS or its users. -->
+## Alternatives Considered
+Any alternative solutions or workarounds you've thought about.
 
 ## Additional Context
-
-<!-- Add screenshots, examples, references, or other relevant information. -->
-
-## Checklist
-
-* [ ] I have searched existing issues and this feature has not already been requested.
-* [ ] This feature is relevant to the goals of KshemOS.
-* [ ] I have provided enough information for the maintainers to understand the proposal.
+Add any other context, mockups, or examples here.

@@ -1,47 +1,35 @@
 ---
-
-name: 🐛 Bug Report
-about: Report a reproducible bug or unexpected behavior
+name: "🐛 Bug Report"
+about: "Report something that is broken or not working as expected"
 title: "[Bug]: "
-labels: bug
+labels: ["bug"]
 assignees: ""
--------------
+---
 
-## Bug Description
-
-<!-- Clearly describe the problem. -->
+## Description
+A clear and concise description of what the bug is.
 
 ## Steps to Reproduce
-
-1.
-2.
-3.
+1. Go to '...'
+2. Click on '...'
+3. Scroll down to '...'
+4. See error
 
 ## Expected Behavior
-
-<!-- What did you expect to happen? -->
+What you expected to happen.
 
 ## Actual Behavior
-
-<!-- What actually happened? -->
-
-## Screenshots / Videos
-
-<!-- Add screenshots or videos if they help explain the issue. -->
+What actually happened instead.
 
 ## Environment
+- **OS / Browser / Device:** [e.g., Windows 11, Chrome 131]
+- **Version / Commit:** [e.g., v1.2.0 or commit hash]
 
-* **OS:**
-* **Browser:**
-* **Device:**
-* **KshemOS Version / Commit:**
+## Screenshots / Logs
+Add screenshots, error messages, or logs to help explain your problem.
+
+## Suggested Solution
+If you have an idea for how to fix this bug, describe it here (optional).
 
 ## Additional Context
-
-<!-- Add logs, console errors, related issues, or any other useful information. -->
-
-## Checklist
-
-* [ ] I have searched existing issues and this bug has not already been reported.
-* [ ] I have provided enough information to reproduce the issue.
-* [ ] I have removed sensitive or private information from this report.
+Add any other context, notes, or links to related issues here.
