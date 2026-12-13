@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.services.cfcfrms_gateway import cfcfrms_router
+from app.services.cfcfrms_gateway import cfcfrms_router, cfcfrms_outbox_api_router
 from app.routers.money_trail import router as money_trail_router
 
 from app.routers import (
@@ -92,6 +92,7 @@ app.add_middleware(
 
 # Register National Cyber Crime Reporting Portal (1930) Bi-directional Gateway
 app.include_router(cfcfrms_router)
+app.include_router(cfcfrms_outbox_api_router)
 app.include_router(money_trail_router)
 
 app.include_router(scam.router)

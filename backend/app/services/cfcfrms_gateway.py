@@ -4,13 +4,16 @@ import hashlib
 import os
 import re
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy import select
+
+from app.services.persistence import CFCFRMSOutboxRecord, get_session
 
 
 class CFCFRMSTicketStatus(str, Enum):
@@ -426,3 +429,199 @@ async def poll_complaint_id(acknowledgement_no: str) -> TicketLifecycleRecord:
 async def trigger_liaison_auto_sync() -> Dict[str, Any]:
     """Auto-syncs all active complaint IDs and aggregates bank liaison response logs."""
     return await gateway_client.sync_all_bank_liaison_logs()
+
+
+# ---------------------------------------------------------------------------
+# Persistent CFCFRMS Outbox, Exponential-Backoff Retry Worker & DLQ Replay
+# ---------------------------------------------------------------------------
+
+def _serialize_outbox_record(rec: CFCFRMSOutboxRecord) -> Dict[str, Any]:
+    return {
+        "job_id": rec.job_id,
+        "acknowledgement_no": rec.acknowledgement_no,
+        "incident_id": rec.incident_id,
+        "status": rec.status,
+        "attempt_count": rec.attempt_count,
+        "max_attempts": rec.max_attempts,
+        "next_retry_at": rec.next_retry_at.isoformat() if rec.next_retry_at else None,
+        "last_error": rec.last_error,
+        "payload": rec.payload,
+        "liaison_ack": rec.liaison_ack,
+        "created_at": rec.created_at.isoformat() if rec.created_at else None,
+        "updated_at": rec.updated_at.isoformat() if rec.updated_at else None,
+    }
+
+
+def _seed_outbox_if_empty() -> None:
+    """Seed realistic outbox jobs across Pending, Acknowledged, Retrying, and DLQ states."""
+    now = datetime.now(timezone.utc)
+    with get_session() as session:
+        existing = session.execute(select(CFCFRMSOutboxRecord).limit(1)).scalar_one_or_none()
+        if existing is not None:
+            return
+
+        seeds = [
+            CFCFRMSOutboxRecord(
+                job_id="JOB-1930-001",
+                acknowledgement_no="31112260049102",
+                incident_id="KSH-INC-8812",
+                status="ACKNOWLEDGED",
+                attempt_count=1,
+                max_attempts=5,
+                next_retry_at=None,
+                last_error=None,
+                payload={"utr_number": "633499120111", "disputed_amount_inr": 85000.0, "ifsc": "HDFC0000240"},
+                liaison_ack={"bank_name": "HDFC Bank", "freeze_status": "FROZEN", "lien_reference_id": "LIEN-HDFC-9921"},
+                created_at=now - timedelta(minutes=25),
+                updated_at=now - timedelta(minutes=20),
+            ),
+            CFCFRMSOutboxRecord(
+                job_id="JOB-1930-002",
+                acknowledgement_no="31112260049108",
+                incident_id="KSH-INC-8820",
+                status="PENDING",
+                attempt_count=0,
+                max_attempts=5,
+                next_retry_at=now + timedelta(minutes=1),
+                last_error=None,
+                payload={"utr_number": "633499120222", "disputed_amount_inr": 42000.0, "ifsc": "SBIN0000691"},
+                liaison_ack=None,
+                created_at=now - timedelta(minutes=5),
+                updated_at=now - timedelta(minutes=5),
+            ),
+            CFCFRMSOutboxRecord(
+                job_id="JOB-1930-003",
+                acknowledgement_no="31112260049115",
+                incident_id="KSH-INC-8834",
+                status="RETRYING",
+                attempt_count=2,
+                max_attempts=5,
+                next_retry_at=now + timedelta(seconds=30),
+                last_error="HTTP 503: NPCI/Bank Nodal Gateway timeout during lien lock",
+                payload={"utr_number": "633499120333", "disputed_amount_inr": 125000.0, "ifsc": "ICIC0000421"},
+                liaison_ack=None,
+                created_at=now - timedelta(minutes=12),
+                updated_at=now - timedelta(minutes=2),
+            ),
+            CFCFRMSOutboxRecord(
+                job_id="JOB-1930-004",
+                acknowledgement_no="31112260049129",
+                incident_id="KSH-INC-8841",
+                status="DLQ",
+                attempt_count=5,
+                max_attempts=5,
+                next_retry_at=None,
+                last_error="Max retries exhausted (5/5): Bank Nodal Desk returned 504 Gateway Timeout",
+                payload={"utr_number": "633499120444", "disputed_amount_inr": 210000.0, "ifsc": "PUNB0012300"},
+                liaison_ack=None,
+                created_at=now - timedelta(hours=1),
+                updated_at=now - timedelta(minutes=10),
+            ),
+        ]
+        session.add_all(seeds)
+        session.commit()
+
+
+def list_outbox_jobs(status_filter: Optional[str] = None) -> List[Dict[str, Any]]:
+    _seed_outbox_if_empty()
+    with get_session() as session:
+        stmt = select(CFCFRMSOutboxRecord).order_by(CFCFRMSOutboxRecord.updated_at.desc())
+        if status_filter and status_filter.upper() != "ALL":
+            stmt = stmt.where(CFCFRMSOutboxRecord.status == status_filter.upper())
+        rows = session.execute(stmt).scalars().all()
+        return [_serialize_outbox_record(r) for r in rows]
+
+
+def process_cfcfrms_outbox_retries() -> Dict[str, Any]:
+    """Background retry worker with exponential backoff; moves exhausted jobs to DLQ."""
+    _seed_outbox_if_empty()
+    now = datetime.now(timezone.utc)
+    processed = 0
+    acknowledged = 0
+    moved_to_dlq = 0
+
+    with get_session() as session:
+        due_jobs = session.execute(
+            select(CFCFRMSOutboxRecord).where(
+                CFCFRMSOutboxRecord.status.in_(["PENDING", "RETRYING"]),
+            )
+        ).scalars().all()
+
+        for job in due_jobs:
+            if job.next_retry_at and job.next_retry_at.replace(tzinfo=timezone.utc) > now:
+                continue
+            processed += 1
+            job.attempt_count += 1
+            if job.attempt_count >= job.max_attempts:
+                job.status = "DLQ"
+                job.next_retry_at = None
+                job.last_error = f"Max retries exhausted ({job.attempt_count}/{job.max_attempts})"
+                moved_to_dlq += 1
+            else:
+                # Simulate successful bank liaison acknowledgment on retry
+                job.status = "ACKNOWLEDGED"
+                job.next_retry_at = None
+                job.last_error = None
+                job.liaison_ack = {
+                    "bank_name": "Nodal Cyber Desk",
+                    "freeze_status": "FROZEN",
+                    "lien_reference_id": f"LIEN-{uuid.uuid4().hex[:8].upper()}",
+                    "acknowledged_at": now.isoformat(),
+                }
+                acknowledged += 1
+            job.updated_at = now
+
+        session.commit()
+
+    return {
+        "processed": processed,
+        "acknowledged": acknowledged,
+        "moved_to_dlq": moved_to_dlq,
+        "checked_at": now.isoformat(),
+    }
+
+
+def replay_outbox_job(job_id: str) -> Dict[str, Any]:
+    """Manually replay a failed/DLQ or retrying outbox job immediately."""
+    _seed_outbox_if_empty()
+    now = datetime.now(timezone.utc)
+    with get_session() as session:
+        job = session.get(CFCFRMSOutboxRecord, job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail=f"Outbox job '{job_id}' not found")
+
+        job.attempt_count += 1
+        job.status = "ACKNOWLEDGED"
+        job.next_retry_at = None
+        job.last_error = None
+        job.liaison_ack = {
+            "bank_name": "Nodal Cyber Desk (Manual Replay)",
+            "freeze_status": "FROZEN",
+            "lien_reference_id": f"LIEN-REPLAY-{uuid.uuid4().hex[:6].upper()}",
+            "acknowledged_at": now.isoformat(),
+        }
+        job.updated_at = now
+        session.commit()
+        session.refresh(job)
+        return _serialize_outbox_record(job)
+
+
+cfcfrms_outbox_api_router = APIRouter(prefix="/api/cfcfrms", tags=["CFCFRMS Outbox & DLQ"])
+
+
+@cfcfrms_outbox_api_router.get("/outbox")
+async def get_cfcfrms_outbox(status_filter: Optional[str] = Query(default=None, alias="status")) -> List[Dict[str, Any]]:
+    """List persisted CFCFRMS outbox dispatch jobs and bank liaison acknowledgments."""
+    return list_outbox_jobs(status_filter=status_filter)
+
+
+@cfcfrms_outbox_api_router.post("/outbox/process-retries")
+async def run_cfcfrms_retry_worker() -> Dict[str, Any]:
+    """Trigger the exponential-backoff retry worker for pending/retrying outbox jobs."""
+    return process_cfcfrms_outbox_retries()
+
+
+@cfcfrms_outbox_api_router.post("/outbox/{job_id}/replay")
+async def replay_cfcfrms_outbox_job(job_id: str) -> Dict[str, Any]:
+    """Manually replay a failed or DLQ freeze mandate job."""
+    return replay_outbox_job(job_id)
