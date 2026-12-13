@@ -20,6 +20,7 @@ import RegionalThreatMeshView from './RegionalThreatMeshView';
 import TakedownNoticeGeneratorView from './TakedownNoticeGeneratorView';
 import FieldSeizureCompanionView from './evidence/FieldSeizureCompanionView';
 import VoiceDeepfakeDetectorView from './VoiceDeepfakeDetectorView';
+import National1930QueueDrawer from './National1930QueueDrawer';
 
 import {
   lookupFraudRing,
@@ -695,6 +696,8 @@ export default function OfficerCommandCenter() {
   const [activeSection, setActiveSection] = useState('all');
   // Shared with GraphPanel + IncidentDetail ring lookups (FRAUD_GRAPH_ANALYST_TOKENS).
   const [analystToken, setAnalystToken] = useState('');
+  const [is1930DrawerOpen, setIs1930DrawerOpen] = useState(false);
+  const [live1930Count, setLive1930Count] = useState(0);
 
   // Live telemetry for high-priority operational ticker
   const { feed, now } = useIncidentFeed();
@@ -857,6 +860,19 @@ export default function OfficerCommandCenter() {
 
               <button
                 type="button"
+                onClick={() => setIs1930DrawerOpen(true)}
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer bg-[var(--ink)] text-[var(--cream)] border border-[var(--navy-line)] hover:text-white hover:border-[var(--saffron)]"
+                aria-label="Open the National 1930 live complaint queue"
+              >
+                <Layers size={13} aria-hidden="true" />
+                1930 Live Queue
+                <span className="px-1.5 py-0.5 rounded bg-[var(--saffron)]/20 text-[var(--saffron)] font-mono text-[10px]">
+                  {live1930Count}
+                </span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => handleSelectTab('incidents')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
                   tab === 'incidents'
@@ -1009,6 +1025,12 @@ export default function OfficerCommandCenter() {
     <CaseSummaryPanel />
   </div>
 )}
+
+        <National1930QueueDrawer
+          isOpen={is1930DrawerOpen}
+          onClose={() => setIs1930DrawerOpen(false)}
+          onQueueCountChange={setLive1930Count}
+        />
       </div>
     </div>
   );
