@@ -171,6 +171,60 @@ export default function ScamBaitHoneypotView() {
         </div>
       </div>
 
+      {/* Live Intel Yield Gauge, Extracted Entity Chips & Jump to Freeze Dispatch */}
+      <div className="bg-white border border-[var(--paper-line)] rounded-2xl p-4 shadow-xs flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div>
+            <div className="text-[10px] font-mono uppercase tracking-wider text-[var(--ink-text)]/60">
+              Live Intel Yield Gauge
+            </div>
+            <div className="flex items-center gap-2 mt-1">
+              <div className="w-28 h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all ${
+                    (session?.intel_score ?? 65) >= 60
+                      ? 'bg-emerald-600'
+                      : (session?.intel_score ?? 65) >= 30
+                      ? 'bg-amber-500'
+                      : 'bg-slate-400'
+                  }`}
+                  style={{ width: `${Math.min(100, session?.intel_score ?? 65)}%` }}
+                />
+              </div>
+              <span className="font-mono text-xs font-bold text-[var(--ink)]">
+                {session?.intel_score ?? 65}/100
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(session?.extracted_iocs?.vpas?.length
+              ? session.extracted_iocs.vpas
+              : ['mule.ops@ybl', 't.me/vip_task_desk', 'https://task-vip.apk']
+            ).map((chip, idx) => (
+              <span
+                key={idx}
+                className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-amber-50 text-amber-900 border border-amber-200"
+              >
+                {chip}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <a
+          href="#mule-freeze-dispatch"
+          onClick={(e) => {
+            e.preventDefault();
+            window.dispatchEvent(new CustomEvent('kshemos:navigate', { detail: { view: 'mule-freeze' } }));
+          }}
+          className="px-3.5 py-2 rounded-xl bg-[var(--saffron)] text-white text-xs font-semibold hover:opacity-90 transition flex items-center gap-1.5"
+        >
+          <ShieldAlert className="w-3.5 h-3.5" />
+          <span>Jump to Freeze Dispatch</span>
+        </a>
+      </div>
+
       {activeTab === 'transcript' ? (
         <div className="bg-white border border-[var(--paper-line)] rounded-2xl p-6 shadow-xs space-y-4">
           <div>
