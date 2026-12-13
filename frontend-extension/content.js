@@ -42,6 +42,26 @@
   const isWhitelisted = LEGITIMATE_DOMAINS.some(
     (d) => currentHost === d || currentHost.endsWith('.' + d)
   );
+
+  // Track latest DOM scan state for popup & accessibility queries
+  const latestPageState = {
+    hostname: currentHost,
+    url: window.location.href,
+    isWhitelisted,
+    detectedRisks: [],
+    impersonatedBrand: null,
+    takeoverActive: false,
+  };
+
+  if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+      if (request && request.action === 'GET_PAGE_SECURITY_STATE') {
+        sendResponse({ ...latestPageState });
+        return true;
+      }
+    });
+  }
+
   if (isWhitelisted) {
     return;
   }
@@ -134,6 +154,8 @@
     }
 
     // Trigger Takeover if sensitive credentials are being requested on an unauthorized domain
+    latestPageState.detectedRisks = detectedRisks;
+    latestPageState.impersonatedBrand = impersonatedBrand;
     if (detectedRisks.length > 0) {
       triggerTakeoverScreen(detectedRisks, impersonatedBrand);
     }
@@ -158,6 +180,11 @@
     const overlay = document.createElement('div');
     overlay.id = 'kshemos-phish-takeover-overlay';
     overlay.className = 'kshemos-takeover-container';
+    overlay.setAttribute('role', 'alertdialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-labelledby', 'kshemos-takeover-title');
+    overlay.setAttribute('aria-describedby', 'kshemos-takeover-lead');
+    latestPageState.takeoverActive = true;
 
     const brandNotice = impersonatedBrand
       ? `<div class="kshemos-takeover-brand">Target Impersonated: <strong>${impersonatedBrand}</strong></div>`
@@ -172,17 +199,17 @@
     )}&brand=${encodeURIComponent(impersonatedBrand || 'Unknown')}`;
 
     overlay.innerHTML = `
-      <div class="kshemos-takeover-modal">
+      <div class="kshemos-takeover-modal" tabindex="-1">
         <div class="kshemos-takeover-header">
-          <div class="kshemos-shield-icon">🚨</div>
+          <div class="kshemos-shield-icon" aria-hidden="true">🚨</div>
           <div>
             <div class="kshemos-badge">KSHEMOS CITIZEN GUARDIAN // THREAT DEFENSE SHIELD</div>
-            <h1 class="kshemos-takeover-title">Warning: Fake Bank Portal Detected by kshemOS</h1>
+            <h1 id="kshemos-takeover-title" class="kshemos-takeover-title">Warning: Fake Bank Portal Detected by kshemOS</h1>
           </div>
         </div>
 
         <div class="kshemos-takeover-body">
-          <p class="kshemos-takeover-lead">
+          <p id="kshemos-takeover-lead" class="kshemos-takeover-lead">
             This untrusted website (<strong>${currentHost}</strong>) is not an official banking domain,
             yet it is requesting your confidential authentication credentials.
           </p>
@@ -198,10 +225,19 @@
             Official Indian banks and government portals <strong>NEVER</strong> request Card PINs, CVVs,
             or Aadhaar OTPs on third-party web domains. Entering data on this page will expose your bank account to immediate unauthorized theft.
           </div>
+
+          <div class="kshemos-voice-actions" role="group" aria-label="Spoken warning controls">
+            <button type="button" id="kshemos-btn-read-aloud" class="kshemos-btn-voice" aria-label="Read security warning aloud">
+              🔊 Read Warning Aloud
+            </button>
+            <button type="button" id="kshemos-btn-stop-speech" class="kshemos-btn-voice" aria-label="Stop reading security warning">
+              ⏹ Stop Reading
+            </button>
+          </div>
         </div>
 
         <div class="kshemos-takeover-actions">
-          <a href="${killswitchUrl}" target="_blank" id="kshemos-btn-killswitch" class="kshemos-btn-primary">
+          <a href="${killswitchUrl}" target="_blank" rel="noopener noreferrer" id="kshemos-btn-killswitch" class="kshemos-btn-primary">
             ⚡ ACTIVATE EMERGENCY KILL-SWITCH (Freeze Cards & Lock Aadhaar)
           </a>
           <button type="button" id="kshemos-btn-close-tab" class="kshemos-btn-secondary">
@@ -221,6 +257,50 @@
     `;
 
     document.body.appendChild(overlay);
+    const modalEl = overlay.querySelector('.kshemos-takeover-modal');
+    if (modalEl) modalEl.focus();
+
+    const buildSpokenSummary = () => {
+      const brandText = impersonatedBrand ? ` This page appears to impersonate ${impersonatedBrand}.` : '';
+      const riskText = detectedRisks.length
+        ? ` Flagged because it requests sensitive credentials: ${detectedRisks.join(', ')}.`
+        : '';
+      return (
+        `Security warning from kshemOS Citizen Digital Safety Guardian. Suspicious website detected: ${currentHost}.${brandText}${riskText} ` +
+        'Do not enter any card PIN, CVV, NetBanking password, or Aadhaar OTP. Close this tab immediately or use the Emergency Kill-Switch.'
+      );
+    };
+
+    document.getElementById('kshemos-btn-read-aloud').addEventListener('click', () => {
+      const spokenText = buildSpokenSummary();
+      try {
+        chrome.runtime.sendMessage(
+          { action: 'SPEAK_SECURITY_ALERT', text: spokenText, force: true },
+          (res) => {
+            if (chrome.runtime.lastError || !res || res.status !== 'SPEAKING') {
+              if ('speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+                window.speechSynthesis.speak(new SpeechSynthesisUtterance(spokenText));
+              }
+            }
+          }
+        );
+      } catch {
+        if ('speechSynthesis' in window) {
+          window.speechSynthesis.cancel();
+          window.speechSynthesis.speak(new SpeechSynthesisUtterance(spokenText));
+        }
+      }
+    });
+
+    document.getElementById('kshemos-btn-stop-speech').addEventListener('click', () => {
+      try {
+        chrome.runtime.sendMessage({ action: 'STOP_SECURITY_ALERT' });
+      } catch {}
+      if ('speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+    });
 
     // Wire action buttons
     document.getElementById('kshemos-btn-close-tab').addEventListener('click', () => {
