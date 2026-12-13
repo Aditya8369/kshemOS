@@ -1,8 +1,9 @@
 """API router for thread-safe versioned fraud graph OCC and jurisdiction isolation."""
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.security import Principal, get_current_principal, require_region_access
 from app.services.graph_occ_store import GraphVersionConflictError, graph_occ_store
 
 router = APIRouter(prefix="/api/graph-occ", tags=["graph-occ"])
@@ -19,19 +20,33 @@ class EdgeMutationRequest(BaseModel):
 
 @router.get("/snapshot")
 def get_scoped_snapshot(
-    role: str = Query(default="officer"),
-    jurisdictions: str = Query(default=""),
-    case_ids: str = Query(default=""),
+    principal: Principal = Depends(get_current_principal),
 ) -> dict:
-    """Return a point-in-time graph snapshot projected to the caller's scope."""
-    j_set = {j.strip() for j in jurisdictions.split(",") if j.strip()}
-    c_set = {c.strip() for c in case_ids.split(",") if c.strip()}
-    return graph_occ_store.project_subgraph(role=role, jurisdictions=j_set, case_ids=c_set)
+    """Return a point-in-time graph snapshot projected strictly to the verified caller's scope."""
+    allowed_jurisdictions = set(principal.jurisdictions) | set(principal.regions)
+    return graph_occ_store.project_subgraph(
+        role=principal.role,
+        jurisdictions=allowed_jurisdictions,
+        case_ids=set(principal.case_ids),
+    )
 
 
 @router.post("/edges")
-def add_edge_with_occ(payload: EdgeMutationRequest) -> dict:
+def add_edge_with_occ(
+    payload: EdgeMutationRequest,
+    principal: Principal = Depends(get_current_principal),
+) -> dict:
     """Atomically add a fraud-graph edge with optimistic concurrency control."""
+    if principal.role != "admin":
+        allowed = set(principal.jurisdictions) | set(principal.regions)
+        if principal.jurisdiction_id is not None:
+            require_region_access(payload.jurisdiction, principal)
+        elif "*" not in allowed and payload.jurisdiction not in allowed:
+            raise HTTPException(
+                status_code=403,
+                detail="Forbidden: edge jurisdiction outside caller scope",
+            )
+
     try:
         snap = graph_occ_store.add_edge_occ(**payload.model_dump())
         return {
