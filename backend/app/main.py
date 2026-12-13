@@ -42,6 +42,11 @@ from app.routers import (
     sms_header_verifier,
     extension_guardian,
     smishing_guard,
+    shift_handover,
+    reputation,
+    cooloff_guard,
+    doc_verifier,
+    voice_safety_hotline,
     spatial_intelligence,
     analytics_heatmap,
     guardian_alert,
@@ -55,6 +60,7 @@ from app.routers import (
     graph_occ,
     cfcfrms_outbox,
     audit_ledger,
+    audit_export,
     crdt_sync,
     auth_security,
     chunked_evidence,
@@ -137,6 +143,11 @@ app.include_router(sms_header_verifier.router)
 app.include_router(sms_header_verifier.sms_fusion_router)
 app.include_router(extension_guardian.router)
 app.include_router(smishing_guard.router)
+app.include_router(shift_handover.router)
+app.include_router(reputation.router)
+app.include_router(cooloff_guard.router)
+app.include_router(doc_verifier.router)
+app.include_router(voice_safety_hotline.router)
 app.include_router(spatial_intelligence.router)
 app.include_router(analytics_heatmap.router)
 app.include_router(guardian_alert.router)
@@ -250,3 +261,7 @@ async def audit_api_requests(request: Request, call_next):
 
 # Register centralized audit API.
 app.include_router(audit_router)
+
+# Case audit-chain routes (/{incident_id}). Included AFTER audit_router so its
+# exact GET /events and GET /integrity routes win over the {incident_id} param.
+app.include_router(audit_export.router)
