@@ -150,18 +150,14 @@ export async function scanCurrencyImage(file) {
   return handle(response);
 }
 
-export async function lookupFraudRing(accountId) {
+export async function lookupFraudRing(accountId, analystToken) {
   const normalizedAccountId = String(accountId ?? '').trim();
 
   if (!normalizedAccountId) {
     throw new Error('Account ID is required');
   }
 
-  const response = await fetch(
-    `${BASE_URL.replace(/\/+$/, '')}/api/graph/ring/${encodeURIComponent(normalizedAccountId)}`
-  );
-
-  return handle(response);
+  return graphReviewRequest(`/ring/${encodeURIComponent(normalizedAccountId)}`, analystToken);
 }
 
 // ======================================================

@@ -335,11 +335,13 @@ export default function IncidentDetail({
   onUpdate,
   onOpenConflict,
   onOpenOutbox,
+  analystToken = '',
 }) {
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [ring, setRing] = useState(null);
+  const [ringStatus, setRingStatus] = useState('idle');
 
   // Look up fraud ring information when an account is linked.
   useEffect(() => {
@@ -347,16 +349,31 @@ export default function IncidentDetail({
 
     setRing(null);
 
-    if (incident.linked_account) {
-      lookupFraudRing(incident.linked_account).then(
-        (r) => !cancelled && setRing(r)
-      );
+    if (incident.linked_account && analystToken.trim()) {
+      setRingStatus('loading');
+      lookupFraudRing(incident.linked_account, analystToken)
+        .then((r) => {
+          if (!cancelled) {
+            setRing(r);
+            setRingStatus('loaded');
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setRing(null);
+            setRingStatus('error');
+          }
+        });
+    } else if (incident.linked_account) {
+      setRingStatus('auth-required');
+    } else {
+      setRingStatus('idle');
     }
 
     return () => {
       cancelled = true;
     };
-  }, [incident.linked_account]);
+  }, [incident.linked_account, analystToken]);
 
   // Generate AI-assisted case summary.
   async function summarize() {
@@ -766,6 +783,14 @@ export default function IncidentDetail({
                 Connected: {ring.connected_accounts.join(', ') || 'none'}
               </div>
             </div>
+          ) : ringStatus === 'auth-required' ? (
+            <p className="text-sm text-[var(--mist)]">
+              Enter the analyst token in the Fraud Graph panel to load ring data.
+            </p>
+          ) : ringStatus === 'error' ? (
+            <p className="text-sm text-[var(--mist)]">
+              Fraud-graph lookup failed. Check the analyst token and retry.
+            </p>
           ) : (
             <p className="text-sm text-[var(--mist)]">
               Loading fraud-graph data…

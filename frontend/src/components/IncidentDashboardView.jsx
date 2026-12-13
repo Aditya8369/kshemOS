@@ -121,7 +121,7 @@ function FeedStatus({ source, now, error }) {
 
 
 
-export default function IncidentDashboardView() {
+export default function IncidentDashboardView({ analystToken = '' }) {
 
   const { feed, error, now, refresh } = useIncidentFeed();
 
@@ -611,6 +611,7 @@ export default function IncidentDashboardView() {
                     onUpdate={handleUpdate}
                     onOpenConflict={handleOpenConflict}
                     onOpenOutbox={() => setOutboxOpen(true)}
+                    analystToken={analystToken}
                   />
 
                 </div>

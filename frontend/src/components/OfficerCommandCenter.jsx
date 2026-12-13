@@ -75,14 +75,11 @@ function Stat({ label, value }) {
   );
 }
 
-function GraphPanel() {
+function GraphPanel({ analystToken, setAnalystToken }) {
   const [accountId, setAccountId] = useState('ACC-1002');
   const [ring, setRing] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-
-  // Analyst review state
-  const [analystToken, setAnalystToken] = useState('');
   const [selectedEdgeId, setSelectedEdgeId] = useState('');
   const [reviewReason, setReviewReason] = useState('');
   const [reversalReason, setReversalReason] = useState('');
@@ -100,7 +97,7 @@ function GraphPanel() {
     setError(null);
 
     try {
-      const res = await lookupFraudRing(target);
+      const res = await lookupFraudRing(target, analystToken);
       setRing(res);
       setAccountId(target);
 
@@ -696,6 +693,8 @@ const TABS = [
 export default function OfficerCommandCenter() {
   const [tab, setTab] = useState('incidents');
   const [activeSection, setActiveSection] = useState('all');
+  // Shared with GraphPanel + IncidentDetail ring lookups (FRAUD_GRAPH_ANALYST_TOKENS).
+  const [analystToken, setAnalystToken] = useState('');
 
   // Live telemetry for high-priority operational ticker
   const { feed, now } = useIncidentFeed();
@@ -976,7 +975,7 @@ export default function OfficerCommandCenter() {
             SECTION IV: Module Views
             ========================================================================= */}
         {tab === 'incidents' ? (
-  <IncidentDashboardView />
+  <IncidentDashboardView analystToken={analystToken} />
 ) : tab === 'threat-mesh' ? (
   <RegionalThreatMeshView />
 ) : tab === 'takedown' ? (
@@ -1006,7 +1005,7 @@ export default function OfficerCommandCenter() {
 ) : (
   <div className="space-y-6">
     <EvidenceGroundedCopilotView />
-    <GraphPanel />
+    <GraphPanel analystToken={analystToken} setAnalystToken={setAnalystToken} />
     <CaseSummaryPanel />
   </div>
 )}
