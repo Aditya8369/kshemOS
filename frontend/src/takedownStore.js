@@ -410,7 +410,8 @@ export function resetLocalTakedownStore() {
 // Backend API Connectors
 // -----------------------------------------------------------------------------
 
-const API_BASE = '/api/takedown';
+const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
+const API_BASE = `${BASE_URL}/api/takedown`;
 
 export async function generateTakedownNoticeApi(payload) {
   try {

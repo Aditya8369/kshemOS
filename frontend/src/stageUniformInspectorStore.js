@@ -637,7 +637,8 @@ Arrests require physical presence, written arrest memos, and judicial production
 // -----------------------------------------------------------------------------
 // Backend API Connectors
 // -----------------------------------------------------------------------------
-const API_BASE = '/api/stage-inspector';
+const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
+const API_BASE = `${BASE_URL}/api/stage-inspector`;
 
 export async function inspectVideoCallStageApi(payload) {
   const res = await fetch(`${API_BASE}/inspect`, {

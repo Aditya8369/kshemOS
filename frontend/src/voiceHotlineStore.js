@@ -497,7 +497,8 @@ export function getLocalDispatchedSms() {
 // -----------------------------------------------------------------------------
 // Backend API Connectors
 // -----------------------------------------------------------------------------
-const API_BASE = '/api/voice-hotline';
+const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
+const API_BASE = `${BASE_URL}/api/voice-hotline`;
 
 export async function fetchVoiceHotlineLanguagesApi() {
   const res = await fetch(`${API_BASE}/languages`);

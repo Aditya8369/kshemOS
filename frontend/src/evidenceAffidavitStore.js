@@ -369,7 +369,8 @@ export function compileSection63AffidavitLocally({
 // Backend API Connectors
 // -----------------------------------------------------------------------------
 
-const API_BASE = '/api/evidence-affidavit';
+const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
+const API_BASE = `${BASE_URL}/api/evidence-affidavit`;
 
 export async function compileSection63AffidavitApi(payload) {
   const res = await fetch(`${API_BASE}/compile`, {

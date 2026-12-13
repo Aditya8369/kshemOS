@@ -433,7 +433,8 @@ export function verifyTelephonyRouteLocally(req) {
 // Backend API Connectors
 // -----------------------------------------------------------------------------
 
-const API_BASE = '/api/cli-spoof';
+const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
+const API_BASE = `${BASE_URL}/api/cli-spoof`;
 
 export async function verifyCliRouteApi(payload) {
   try {

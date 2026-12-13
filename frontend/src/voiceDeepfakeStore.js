@@ -346,7 +346,8 @@ export function resetLocalVoiceDeepfakeStore() {
 // Backend API Connectors
 // -----------------------------------------------------------------------------
 
-const API_BASE = '/api/voice-deepfake';
+const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
+const API_BASE = `${BASE_URL}/api/voice-deepfake`;
 
 export async function analyzeVoiceRecordingApi(payload) {
   try {

@@ -12,6 +12,8 @@
  * - Text-entry fallback
  */
 
+const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
+
 export const ASR_PROVIDERS = [
   {
     id: 'bhashini',
@@ -458,7 +460,7 @@ export const localMultilingualASRManager = new InMemoryMultilingualASRManager();
  */
 export async function fetchAsrProviders() {
   try {
-    const res = await fetch('/api/v1/asr/providers');
+    const res = await fetch(`${BASE_URL}/api/v1/asr/providers`);
     if (res.ok) return await res.json();
   } catch (err) {}
   return ASR_PROVIDERS;
@@ -466,7 +468,7 @@ export async function fetchAsrProviders() {
 
 export async function fetchAsrSamples() {
   try {
-    const res = await fetch('/api/v1/asr/samples');
+    const res = await fetch(`${BASE_URL}/api/v1/asr/samples`);
     if (res.ok) {
       const data = await res.json();
       return data.samples || MULTILINGUAL_SAMPLES;
@@ -477,7 +479,7 @@ export async function fetchAsrSamples() {
 
 export async function transcribeSpeechApi(options) {
   try {
-    const res = await fetch('/api/v1/asr/transcribe', {
+    const res = await fetch(`${BASE_URL}/api/v1/asr/transcribe`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -497,7 +499,7 @@ export async function transcribeSpeechApi(options) {
 
 export async function correctTurnApi(turnId, wordCorrections = [], fullCorrectedText = null) {
   try {
-    const res = await fetch('/api/v1/asr/correct', {
+    const res = await fetch(`${BASE_URL}/api/v1/asr/correct`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -513,7 +515,7 @@ export async function correctTurnApi(turnId, wordCorrections = [], fullCorrected
 
 export async function analyzeMultilingualScamApi(textToAnalyze, originalAsrText, language = 'hi', callerClaimsToBe = null, turnId = null) {
   try {
-    const res = await fetch('/api/v1/asr/analyze-scam', {
+    const res = await fetch(`${BASE_URL}/api/v1/asr/analyze-scam`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

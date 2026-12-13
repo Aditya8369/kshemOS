@@ -8,6 +8,8 @@
  * 4. User sovereignty: Full control to pause, resume, stop, and permanently purge session data.
  */
 
+const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
+
 export const SCAM_LEXICON = [
   // Category: threat
   { phrase: 'digital arrest', category: 'threat', weight: 30.0 },
@@ -423,7 +425,7 @@ export const localLiveCallManager = new InMemoryLiveCallManager();
  */
 export async function createLiveCallSession(consent, callerLabel) {
   try {
-    const res = await fetch('/api/v1/live-call-safety/sessions', {
+    const res = await fetch(`${BASE_URL}/api/v1/live-call-safety/sessions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ consent, caller_label: callerLabel }),
@@ -437,7 +439,7 @@ export async function createLiveCallSession(consent, callerLabel) {
 
 export async function ingestLiveCallChunk(sessionId, text, speaker = 'caller') {
   try {
-    const res = await fetch(`/api/v1/live-call-safety/sessions/${sessionId}/chunk`, {
+    const res = await fetch(`${BASE_URL}/api/v1/live-call-safety/sessions/${sessionId}/chunk`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text, speaker }),
@@ -451,7 +453,7 @@ export async function ingestLiveCallChunk(sessionId, text, speaker = 'caller') {
 
 export async function pauseLiveCallSession(sessionId) {
   try {
-    const res = await fetch(`/api/v1/live-call-safety/sessions/${sessionId}/pause`, { method: 'POST' });
+    const res = await fetch(`${BASE_URL}/api/v1/live-call-safety/sessions/${sessionId}/pause`, { method: 'POST' });
     if (res.ok) return await res.json();
   } catch (err) {
     // Fallback
@@ -461,7 +463,7 @@ export async function pauseLiveCallSession(sessionId) {
 
 export async function resumeLiveCallSession(sessionId) {
   try {
-    const res = await fetch(`/api/v1/live-call-safety/sessions/${sessionId}/resume`, { method: 'POST' });
+    const res = await fetch(`${BASE_URL}/api/v1/live-call-safety/sessions/${sessionId}/resume`, { method: 'POST' });
     if (res.ok) return await res.json();
   } catch (err) {
     // Fallback
@@ -471,7 +473,7 @@ export async function resumeLiveCallSession(sessionId) {
 
 export async function stopLiveCallSession(sessionId) {
   try {
-    const res = await fetch(`/api/v1/live-call-safety/sessions/${sessionId}/stop`, { method: 'POST' });
+    const res = await fetch(`${BASE_URL}/api/v1/live-call-safety/sessions/${sessionId}/stop`, { method: 'POST' });
     if (res.ok) return await res.json();
   } catch (err) {
     // Fallback
@@ -481,7 +483,7 @@ export async function stopLiveCallSession(sessionId) {
 
 export async function purgeLiveCallSession(sessionId) {
   try {
-    const res = await fetch(`/api/v1/live-call-safety/sessions/${sessionId}`, { method: 'DELETE' });
+    const res = await fetch(`${BASE_URL}/api/v1/live-call-safety/sessions/${sessionId}`, { method: 'DELETE' });
     if (res.ok) return await res.json();
   } catch (err) {
     // Fallback
