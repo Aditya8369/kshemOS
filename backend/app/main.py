@@ -41,6 +41,7 @@ from app.routers import (
     telephony_honeypot,
     sms_header_verifier,
     extension_guardian,
+    cooloff_guard,
     doc_verifier,
     voice_safety_hotline,
     spatial_intelligence,
@@ -138,6 +139,7 @@ app.include_router(telephony_honeypot.router)
 app.include_router(sms_header_verifier.router)
 app.include_router(sms_header_verifier.sms_fusion_router)
 app.include_router(extension_guardian.router)
+app.include_router(cooloff_guard.router)
 app.include_router(doc_verifier.router)
 app.include_router(voice_safety_hotline.router)
 app.include_router(spatial_intelligence.router)
