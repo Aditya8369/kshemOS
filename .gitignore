@@ -11,3 +11,6 @@ backend/response_teams.db*
 
 # Backend virtual environment
 backend/venv/
+
+# Chrome extension generated metadata
+_metadata/
