@@ -300,3 +300,19 @@ class PersistentAuditLedger:
             ]
         finally:
             self._close_if_transient(conn)
+
+
+persistent_audit_ledger = PersistentAuditLedger()
+
+
+def reset_persistent_audit_ledger(db_path: str | Path | None = None) -> PersistentAuditLedger:
+    """Reinitialize or clear the shared PersistentAuditLedger singleton for tests."""
+    global persistent_audit_ledger
+    target = str(db_path or os.getenv("KSHEMOS_AUDIT_DB", ":memory:"))
+    if target == persistent_audit_ledger.db_path and target == ":memory:":
+        conn = persistent_audit_ledger._connect()
+        conn.execute("DELETE FROM audit_checkpoints;")
+        conn.execute("DELETE FROM audit_events;")
+        return persistent_audit_ledger
+    persistent_audit_ledger = PersistentAuditLedger(db_path=target)
+    return persistent_audit_ledger

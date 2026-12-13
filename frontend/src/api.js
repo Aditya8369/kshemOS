@@ -101,6 +101,25 @@ const EMAILJS_TEMPLATE_ID =
 const EMAILJS_PUBLIC_KEY =
   import.meta.env.VITE_EMAILJS_PUBLIC_KEY || '';
 
+const OFFICER_API_TOKEN_KEY = 'kshemos.officer-api-token';
+
+export function getOfficerAuthHeaders() {
+  try {
+    const token = globalThis.sessionStorage?.getItem(OFFICER_API_TOKEN_KEY)?.trim() || '';
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function authorizedFetch(url, options = {}) {
+  const headers = {
+    ...getOfficerAuthHeaders(),
+    ...(options.headers || {}),
+  };
+  return fetch(url, { ...options, headers });
+}
+
 async function handle(res) {
   if (!res.ok) {
     let detail = res.statusText;
@@ -112,7 +131,17 @@ async function handle(res) {
       // Ignore JSON parsing errors.
     }
 
-    throw new Error(detail);
+    const retryAfter = res.headers?.get?.('Retry-After');
+    if (res.status === 429 && retryAfter) {
+      detail = `${detail} (Retry after ${retryAfter}s)`;
+    }
+
+    const error = new Error(detail);
+    error.status = res.status;
+    if (retryAfter) {
+      error.retryAfter = Number(retryAfter);
+    }
+    throw error;
   }
 
   return res.json();
