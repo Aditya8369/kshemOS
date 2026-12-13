@@ -191,10 +191,12 @@ def root():
 # ============================================================
 
 import logging
+import uuid
 
 from fastapi import Request
 from app.routers.audit import router as audit_router
-from app.services import audit
+from app.security import try_resolve_optional_principal
+from app.services import audit, audit_ledger_db
 
 
 logger = logging.getLogger(__name__)
@@ -202,20 +204,33 @@ logger = logging.getLogger(__name__)
 
 @app.middleware("http")
 async def audit_api_requests(request: Request, call_next):
-    """Capture API request activity in the centralized audit service."""
+    """Capture API request activity with verified principal attribution in audit stores."""
 
     path = request.url.path
+    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
 
     # Prevent recursive logging of audit API requests.
     if (
         not path.startswith("/api/")
         or path.startswith("/api/audit/")
+        or path.startswith("/api/audit-ledger/")
         or request.method == "OPTIONS"
     ):
-        return await call_next(request)
+        response = await call_next(request)
+        response.headers.setdefault("X-Request-ID", request_id)
+        return response
 
     parts = path.strip("/").split("/")
     resource_type = parts[1] if len(parts) > 1 else "unknown"
+
+    def resolve_verified_actor() -> tuple[str, str, str | None, str]:
+        principal = getattr(request.state, "principal", None)
+        if principal is None:
+            principal = try_resolve_optional_principal(request.headers.get("authorization"))
+        if principal is not None:
+            actor = principal.officer_id or principal.subject or "authenticated"
+            return actor, principal.role, principal.jti, principal.auth_method
+        return "anonymous", "unknown", None, "none"
 
     def record_request(status_code, exception_type=None):
         if status_code in (401, 403):
@@ -225,19 +240,23 @@ async def audit_api_requests(request: Request, call_next):
         else:
             outcome = "success"
 
+        actor_id, actor_role, jti, auth_method = resolve_verified_actor()
         metadata = {
             "method": request.method,
             "path": path,
             "http_status": status_code,
+            "request_id": request_id,
+            "auth_method": auth_method,
         }
-
+        if jti:
+            metadata["jti"] = jti
         if exception_type:
             metadata["exception_type"] = exception_type
 
         try:
             audit.record_event(
-                actor_id="anonymous",
-                actor_role="unknown",
+                actor_id=actor_id,
+                actor_role=actor_role,
                 action=f"HTTP_{request.method}",
                 resource_type=resource_type,
                 resource_id=path,
@@ -246,7 +265,19 @@ async def audit_api_requests(request: Request, call_next):
                 source="http_middleware",
             )
         except Exception:
-            logger.exception("Audit event recording failed")
+            logger.exception("In-memory audit event recording failed")
+
+        try:
+            audit_ledger_db.persistent_audit_ledger.append_event(
+                actor_id=actor_id,
+                actor_role=actor_role,
+                action=f"HTTP_{request.method}",
+                resource_type=resource_type,
+                outcome=outcome,
+                metadata=metadata,
+            )
+        except Exception:
+            logger.exception("Persistent audit ledger recording failed")
 
     try:
         response = await call_next(request)
@@ -255,6 +286,7 @@ async def audit_api_requests(request: Request, call_next):
         raise
 
     record_request(response.status_code)
+    response.headers.setdefault("X-Request-ID", request_id)
 
     return response
 

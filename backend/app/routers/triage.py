@@ -1,9 +1,9 @@
 from datetime import datetime, timezone
-from typing import Optional
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.models import SeverityOverrideRequest, TriageScoreRequest
+from app.security import Principal, get_current_principal, require_principal_roles
 from app.services import incident_event_bridge, incidents
 
 router = APIRouter(prefix="/api/triage", tags=["Triage System"])
@@ -31,9 +31,13 @@ def calculate_severity(payload: TriageScoreRequest) -> str:
 
 
 @router.post("/score")
-def score_incident(payload: TriageScoreRequest) -> dict:
+def score_incident(
+    payload: TriageScoreRequest,
+    principal: Principal = Depends(get_current_principal),
+) -> dict:
     now = datetime.now(timezone.utc).isoformat()
     auto_sev = calculate_severity(payload)
+    actor = principal.officer_id or principal.subject or "SYSTEM_TRIAGE_ENGINE"
     factors = payload.factors or {}
     rationale = [
         f"Evaluated incident type: {factors.get('incident_type', 'unspecified')}",
@@ -44,7 +48,7 @@ def score_incident(payload: TriageScoreRequest) -> dict:
         "timestamp": now,
         "previous_severity": None,
         "new_severity": auto_sev,
-        "updated_by": "SYSTEM_TRIAGE_ENGINE",
+        "updated_by": actor,
         "action_type": "AUTOMATED_TRIAGE",
         "reason": "; ".join(rationale),
     }
@@ -69,14 +73,10 @@ def score_incident(payload: TriageScoreRequest) -> dict:
 def override_severity(
     incident_id: str,
     payload: SeverityOverrideRequest,
-    x_user_role: Optional[str] = Header(None, alias="X-User-Role"),
+    principal: Principal = Depends(
+        require_principal_roles("supervisor", "command_officer", "commander", "admin")
+    ),
 ) -> dict:
-    if x_user_role not in ["supervisor", "command_officer", "admin"]:
-        raise HTTPException(
-            status_code=403,
-            detail="Unauthorized: Severity overrides are restricted to supervisor and command roles.",
-        )
-
     record = triage_store.get(incident_id)
     if record is None:
         existing_inc = incidents.get_incident(incident_id)
@@ -98,10 +98,11 @@ def override_severity(
 
     now = datetime.now(timezone.utc).isoformat()
     prev_sev = record["current_severity"]
+    verified_supervisor = principal.officer_id or principal.subject or payload.officer_id
     bridge_result = incident_event_bridge.on_triage_overridden(
         incident_id,
         new_severity=payload.new_severity,
-        actor=payload.officer_id,
+        actor=verified_supervisor,
         reason=payload.reason,
     )
 
@@ -109,7 +110,7 @@ def override_severity(
         "timestamp": now,
         "previous_severity": prev_sev,
         "new_severity": payload.new_severity,
-        "updated_by": payload.officer_id,
+        "updated_by": verified_supervisor,
         "action_type": "SUPERVISOR_OVERRIDE",
         "reason": payload.reason,
     }
@@ -118,7 +119,7 @@ def override_severity(
     record["calculated_severity"] = payload.new_severity
     record["priority_rank"] = _SEVERITY_RANK[payload.new_severity]
     record["is_overridden"] = True
-    record["rationale"] = record["rationale"] + [f"Override ({payload.officer_id}): {payload.reason}"]
+    record["rationale"] = record["rationale"] + [f"Override ({verified_supervisor}): {payload.reason}"]
     record["history"].append(history_entry)
     record["sla"] = bridge_result.get("sla")
 
@@ -126,7 +127,10 @@ def override_severity(
 
 
 @router.get("/{incident_id}")
-def get_incident_triage(incident_id: str) -> dict:
+def get_incident_triage(
+    incident_id: str,
+    principal: Principal = Depends(get_current_principal),
+) -> dict:
     if incident_id not in triage_store:
         raise HTTPException(status_code=404, detail="Incident record not found")
     return triage_store[incident_id]
