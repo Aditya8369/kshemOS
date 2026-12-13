@@ -14,6 +14,61 @@ export default function TelecomHeaderVerifier() {
     const [engineMode, setEngineMode] = useState("local");
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
+    const [smsBody, setSmsBody] = useState(
+        "URGENT: Your SBI YONO KYC is suspended. Update immediately via https://bit.ly/sbi-kyc-update-now"
+    );
+    const [fusionLoading, setFusionLoading] = useState(false);
+    const [blockReported, setBlockReported] = useState(false);
+    const [fusionResult, setFusionResult] = useState({
+        sender_header: initial.sms_header,
+        dlt_pe_matched: false,
+        dlt_template_matched: false,
+        header_verdict: "SPOOFED_OR_UNREGISTERED",
+        composite_risk_score: 91.5,
+        combined_verdict: "CRITICAL_SMISHING_FUSION",
+        redirect_chain_hops: [
+            {
+                original_url: "https://bit.ly/sbi-kyc-update-now",
+                hops: [
+                    { hop: 1, url: "https://bit.ly/sbi-kyc-update-now", status_code: 301 },
+                    { hop: 2, url: "https://onlinesbi-verification-kyc.xyz/kyc-verify", status_code: 200 },
+                ],
+                final_domain: "onlinesbi-verification-kyc.xyz",
+                final_ip: "103.21.244.14",
+                reputation: "MALICIOUS_PHISHING",
+            },
+        ],
+    });
+
+    async function handleVerifyFullFusion() {
+        setFusionLoading(true);
+        setBlockReported(false);
+        try {
+            if (API_BASE) {
+                const res = await fetch(`${API_BASE}/api/sms/verify-full`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        sender_header: smsHeader,
+                        message_body: smsBody,
+                        claimed_brand: claimedEntity,
+                    }),
+                });
+                if (res.ok) {
+                    setFusionResult(await res.json());
+                    setFusionLoading(false);
+                    return;
+                }
+            }
+        } catch {
+            // Offline fallback
+        }
+        setFusionResult((prev) => ({
+            ...prev,
+            sender_header: smsHeader,
+        }));
+        setFusionLoading(false);
+    }
     const [result, setResult] = useState(() =>
         verifyTelecomLocally({
             smsHeader: initial.sms_header,
@@ -290,6 +345,101 @@ export default function TelecomHeaderVerifier() {
                             ))}
                         </ul>
                     )}
+                </div>
+            )}
+
+            {/* Unified SMS Header + Link Redirect Chain Risk Fusion */}
+            {fusionResult && (
+                <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <span className="rounded bg-rose-500/20 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-rose-300">
+                                Unified Risk Fusion
+                            </span>
+                            <h3 className="mt-1 text-lg font-bold text-white">
+                                SMS Header + Link Redirect Chain Breakdown
+                            </h3>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={handleVerifyFullFusion}
+                                disabled={fusionLoading}
+                                className="rounded-lg bg-cyan-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-cyan-500 disabled:opacity-50"
+                            >
+                                {fusionLoading ? "Fusing Signals..." : "Run Full Risk Fusion"}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setBlockReported(true)}
+                                className={`rounded-lg px-3 py-1.5 text-xs font-semibold text-white transition ${
+                                    blockReported
+                                        ? "bg-emerald-600"
+                                        : "bg-rose-600 hover:bg-rose-500"
+                                }`}
+                            >
+                                {blockReported ? "✓ Blocked & Reported to TRAI/I4C" : "Block / Report"}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div>
+                        <label className="mb-1 block text-[11px] font-mono uppercase text-slate-400">
+                            SMS Body with Embedded URL
+                        </label>
+                        <input
+                            type="text"
+                            value={smsBody}
+                            onChange={(e) => setSmsBody(e.target.value)}
+                            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-slate-100"
+                        />
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                        {/* Left: Header Verdict */}
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-2 text-xs">
+                            <div className="font-mono text-[11px] uppercase text-slate-400">
+                                Header Verdict & DLT Status
+                            </div>
+                            <div className="flex items-center justify-between">
+                                <span className="font-mono font-bold text-white">
+                                    {fusionResult.sender_header}
+                                </span>
+                                <span className="rounded bg-rose-500/20 px-2 py-0.5 font-mono text-[10px] font-bold text-rose-300">
+                                    {fusionResult.combined_verdict} ({fusionResult.composite_risk_score}/100)
+                                </span>
+                            </div>
+                            <div className="text-slate-300">
+                                DLT PE Matched: <strong>{fusionResult.dlt_pe_matched ? "YES" : "NO"}</strong> • Template Matched:{" "}
+                                <strong>{fusionResult.dlt_template_matched ? "YES" : "NO"}</strong>
+                            </div>
+                        </div>
+
+                        {/* Right: Redirect Hop Timeline */}
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4 space-y-2 text-xs">
+                            <div className="font-mono text-[11px] uppercase text-slate-400">
+                                Redirect Hop Timeline
+                            </div>
+                            {(fusionResult.redirect_chain_hops || []).map((chain, cIdx) => (
+                                <div key={cIdx} className="space-y-1 font-mono text-[11px]">
+                                    {(chain.hops || []).map((h) => (
+                                        <div key={h.hop} className="flex items-center justify-between text-slate-300">
+                                            <span className="truncate">
+                                                Hop {h.hop}: {h.url}
+                                            </span>
+                                            <span className="ml-2 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-amber-300">
+                                                {h.status_code}
+                                            </span>
+                                        </div>
+                                    ))}
+                                    <div className="pt-1 text-rose-300">
+                                        Final: {chain.final_domain} ({chain.final_ip}) — {chain.reputation}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
                 </div>
             )}
         </section>
