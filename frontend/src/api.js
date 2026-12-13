@@ -712,41 +712,64 @@ export {
   JURISDICTION_REGION_MAP,
 } from './incidentNotificationStore.js';
 
-export async function fetchIncidentNotificationsApi() {
-  const state = defaultIncidentNotificationStore.getState();
+import {
+  fetchIncidentNotificationsBackend,
+  fetchNotificationDirectoryBackend,
+  updateOfficerPreferencesBackend,
+  retryIncidentNotificationBackend,
+  dispatchIncidentNotificationBackend,
+} from './incidentNotificationStore.js';
 
-  return {
-    notifications: state.notifications,
-    ...state.stats,
-  };
+export async function fetchIncidentNotificationsApi() {
+  try {
+    return await fetchIncidentNotificationsBackend();
+  } catch {
+    const state = defaultIncidentNotificationStore.getState();
+    return {
+      notifications: state.notifications,
+      ...state.stats,
+    };
+  }
 }
 
 export async function fetchNotificationDirectoryApi() {
-  return defaultIncidentNotificationStore.getState().officers;
+  try {
+    return await fetchNotificationDirectoryBackend();
+  } catch {
+    return defaultIncidentNotificationStore.getState().officers;
+  }
 }
 
 export async function updateOfficerPreferencesApi(officerId, preferences) {
-  return defaultIncidentNotificationStore.updateOfficerPreferences(
-    officerId,
-    preferences
-  );
+  try {
+    return await updateOfficerPreferencesBackend(officerId, preferences);
+  } catch {
+    return defaultIncidentNotificationStore.updateOfficerPreferences(
+      officerId,
+      preferences
+    );
+  }
 }
 
 export async function retryIncidentNotificationApi(notificationId) {
   try {
-    const notification =
-      defaultIncidentNotificationStore.retryNotification(notificationId);
+    return await retryIncidentNotificationBackend(notificationId);
+  } catch {
+    try {
+      const notification =
+        defaultIncidentNotificationStore.retryNotification(notificationId);
 
-    return {
-      success: notification.delivery_status === 'delivered',
-      notification,
-      message: notification.delivery_status,
-    };
-  } catch (error) {
-    return {
-      success: false,
-      message: error.message,
-    };
+      return {
+        success: notification.delivery_status === 'delivered',
+        notification,
+        message: notification.delivery_status,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: error.message,
+      };
+    }
   }
 }
 
@@ -757,20 +780,24 @@ export async function dispatchIncidentNotificationApi(
   actorId = null,
   nowMs = Date.now()
 ) {
-  const notifications =
-    defaultIncidentNotificationStore.dispatchNotifications(
-      incident,
-      eventType,
-      previousAssignedTo,
-      actorId,
-      nowMs
-    );
+  try {
+    return await dispatchIncidentNotificationBackend(incident.id, eventType);
+  } catch {
+    const notifications =
+      defaultIncidentNotificationStore.dispatchNotifications(
+        incident,
+        eventType,
+        previousAssignedTo,
+        actorId,
+        nowMs
+      );
 
-  return {
-    success: true,
-    notifications,
-    count: notifications.length,
-  };
+    return {
+      success: true,
+      notifications,
+      count: notifications.length,
+    };
+  }
 }
 
 // ======================================================

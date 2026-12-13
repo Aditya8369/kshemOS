@@ -587,3 +587,64 @@ export class IncidentNotificationStore {
 }
 
 export const defaultIncidentNotificationStore = new IncidentNotificationStore();
+
+// -----------------------------------------------------------------------------
+// Backend API connectors (gated by get_current_principal in
+// backend/app/routers/incident_notifications.py; local store remains fallback)
+// -----------------------------------------------------------------------------
+
+const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
+
+async function requestBackend(path, options = {}) {
+  const token = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
+  const res = await fetch(`${BASE_URL}${path}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options.headers,
+    },
+  });
+  if (!(res.headers.get('content-type') || '').includes('application/json')) {
+    throw Object.assign(new Error('Backend not available'), { unavailable: true });
+  }
+  const body = await res.json();
+  if (!res.ok) {
+    throw Object.assign(new Error(body.detail || 'Request failed'), { status: res.status });
+  }
+  return body;
+}
+
+export async function fetchIncidentNotificationsBackend() {
+  return requestBackend('/api/incident-notifications');
+}
+
+export async function fetchNotificationDirectoryBackend() {
+  return requestBackend('/api/incident-notifications/directory');
+}
+
+export async function updateOfficerPreferencesBackend(officerId, preferences) {
+  return requestBackend(
+    `/api/incident-notifications/preferences/${encodeURIComponent(officerId)}`,
+    { method: 'PUT', body: JSON.stringify({ preferences }) },
+  );
+}
+
+export async function retryIncidentNotificationBackend(notificationId) {
+  return requestBackend(
+    `/api/incident-notifications/retry/${encodeURIComponent(notificationId)}`,
+    { method: 'POST' },
+  );
+}
+
+export async function dispatchIncidentNotificationBackend(incidentId, eventType) {
+  const body = await requestBackend('/api/incident-notifications/dispatch', {
+    method: 'POST',
+    body: JSON.stringify({ incident_id: incidentId, event_type: eventType }),
+  });
+  return {
+    success: true,
+    notifications: body.outcomes || [],
+    count: body.dispatched_count ?? (body.outcomes || []).length,
+  };
+}
