@@ -203,3 +203,31 @@
 .kshemos-takeover-footer strong {
   color: #fbbf24 !important;
 }
+
+.kshemos-voice-actions {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 8px !important;
+  margin-bottom: 16px !important;
+}
+
+.kshemos-btn-voice {
+  background: rgba(56, 189, 248, 0.15) !important;
+  border: 1px solid #38bdf8 !important;
+  color: #e0f2fe !important;
+  font-weight: 600 !important;
+  font-size: 13px !important;
+  padding: 8px 14px !important;
+  border-radius: 10px !important;
+  cursor: pointer !important;
+  transition: background 0.15s !important;
+}
+
+.kshemos-btn-voice:hover {
+  background: rgba(56, 189, 248, 0.28) !important;
+}
+
+.kshemos-takeover-modal :focus-visible {
+  outline: 3px solid #38bdf8 !important;
+  outline-offset: 2px !important;
+}
