@@ -146,6 +146,7 @@ def test_tsa_uplink_binding_workflow(principal):
     item = service.ingest_evidence(
         EvidenceIngestRequest(
             case_id="CASE-2026-DELHI-01",
+            incident_id="INC-EVIDENCE-DELHI-01",
             title="Field Seized Hard Drive",
             evidence_type="other",
             category="financial_fraud",
@@ -166,13 +167,13 @@ def test_tsa_uplink_binding_workflow(principal):
     assert initial_verification["queued_for_tsa_uplink"] is True
 
     # Uplink binding via router endpoint
-    bound_result = router.bind_tsa_timestamp_endpoint(item["id"])
+    bound_result = router.bind_tsa_timestamp_endpoint(item["id"], principal)
     assert bound_result["rfc3161_token"]["is_offline_fallback"] is False
     assert bound_result["rfc3161_token"]["queued_for_tsa_uplink"] is False
     assert bound_result["rfc3161_token"]["is_hardware_tsa"] is True
 
     # Re-verify certificate chain
-    re_verification = router.verify_tsa_certificate_endpoint(item["id"])
+    re_verification = router.verify_tsa_certificate_endpoint(item["id"], principal)
     assert re_verification["verification_status"] == "VERIFIED_VALID"
     assert re_verification["is_hardware_tsa"] is True
     assert re_verification["clock_drift_ms"] < 1000.0
