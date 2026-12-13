@@ -55,6 +55,7 @@ from app.routers import (
     graph_occ,
     cfcfrms_outbox,
     audit_ledger,
+    audit_export,
     crdt_sync,
     auth_security,
     chunked_evidence,
@@ -250,3 +251,7 @@ async def audit_api_requests(request: Request, call_next):
 
 # Register centralized audit API.
 app.include_router(audit_router)
+
+# Case audit-chain routes (/{incident_id}). Included AFTER audit_router so its
+# exact GET /events and GET /integrity routes win over the {incident_id} param.
+app.include_router(audit_export.router)
