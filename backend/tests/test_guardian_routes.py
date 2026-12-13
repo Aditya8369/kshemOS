@@ -12,6 +12,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.security import get_current_principal, Principal
+from app.services import guardian_notifier
 
 
 @pytest.fixture
@@ -82,7 +84,8 @@ def test_sos_dispatch_route(client, citizen_id):
     assert record["alert_id"].startswith("SOS-")
     assert record["triage_priority"] == "critical"
     assert record["snapshot"]["active_scam_score"] == 90
-    assert record["officer_queue_status"] == "escalated_for_immediate_callback"
+    assert record["officer_queue_status"] == "not_requested"
+    assert record["guardians_notified"][0]["delivery_status"] == "simulation"
     assert [g["name"] for g in record["guardians_notified"]] == ["Meera Nair"]
 
     alerts = client.get("/api/guardian/alerts", params={"limit": 5})
@@ -116,3 +119,36 @@ def test_delete_contact_route(client, citizen_id):
         params={"citizen_id": citizen_id},
     )
     assert again.status_code == 404
+
+
+def test_retry_only_failed_deliveries(client, monkeypatch):
+    monkeypatch.setenv("KSHEMOS_GUARDIAN_PROVIDER_URL", "https://provider.test")
+    monkeypatch.setenv("KSHEMOS_GUARDIAN_PROVIDER_TOKEN", "test-token")
+    submissions = []
+
+    def provider(delivery, *, submit):
+        if not submit:
+            return "delivered"
+        submissions.append(delivery["name"])
+        if delivery["name"] == "Retry" and submissions.count("Retry") == 1:
+            return "failed"
+        return "sent"
+
+    monkeypatch.setattr(guardian_notifier, "_provider_status", provider)
+    for name in ("First", "Retry"):
+        response = client.post("/api/guardian/contacts", json={"name": name, "phone": "12345678"})
+        assert response.status_code == 200
+    record = client.post("/api/guardian/sos", json={"caller_claims": "Test"}).json()
+    path = f"/api/guardian/alerts/{record['alert_id']}"
+    retried = client.post(f"{path}/retry")
+    assert retried.status_code == 200
+    assert submissions == ["First", "Retry", "Retry"]
+    client.post(f"{path}/retry")
+    assert submissions == ["First", "Retry", "Retry"]
+    refreshed = client.get(path).json()
+    assert [contact["delivery_status"] for contact in refreshed["guardians_notified"]] == ["delivered", "delivered"]
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_principal,
+                        lambda: Principal(role="citizen", subject="other-citizen"))
+    assert client.get(path).status_code == 404
+    assert client.get("/api/guardian/alerts").json() == {"alerts": []}

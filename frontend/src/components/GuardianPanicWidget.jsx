@@ -4,7 +4,10 @@ import {
     deleteGuardianContact,
     dispatchSilentSosAlert,
     fetchGuardians,
-    loadLocalSosHistory,
+    fetchSosHistory,
+    getGuardianToken,
+    refreshSosAlert,
+    setGuardianToken,
 } from "../guardianStore";
 
 export default function GuardianPanicWidget({
@@ -26,7 +29,10 @@ export default function GuardianPanicWidget({
     const [notes, setNotes] = useState("");
 
     const [dispatching, setDispatching] = useState(false);
-    const [lastAlert, setLastAlert] = useState(() => loadLocalSosHistory()[0] || null);
+    const [alerts, setAlerts] = useState([]);
+    const [tokenInput, setTokenInput] = useState("");
+    const [connected, setConnected] = useState(() => Boolean(getGuardianToken()));
+    const [updatingAlert, setUpdatingAlert] = useState(null);
     const [error, setError] = useState("");
 
     useEffect(() => {
@@ -35,15 +41,40 @@ export default function GuardianPanicWidget({
 
     useEffect(() => {
         let active = true;
-        fetchGuardians().then(({ guardians: list, mode }) => {
+        Promise.all([fetchGuardians(), fetchSosHistory()]).then(([{ guardians: list, mode }, history]) => {
             if (!active) return;
             setGuardians(list);
             setSyncMode(mode);
+            setAlerts(history);
+        }).catch((err) => {
+            if (active) setError(err.message);
         });
         return () => {
             active = false;
         };
-    }, []);
+    }, [connected]);
+
+    function changeConnection(token) {
+        setGuardianToken(token);
+        setConnected(Boolean(token));
+        setTokenInput("");
+        setGuardians([]);
+        setAlerts([]);
+        setError("");
+    }
+
+    async function updateAlert(alertId, retry) {
+        setUpdatingAlert(alertId);
+        setError("");
+        try {
+            const updated = await refreshSosAlert(alertId, retry);
+            setAlerts((current) => current.map((alert) => alert.alert_id === alertId ? updated : alert));
+        } catch (err) {
+            setError(err.message);
+        } finally {
+            setUpdatingAlert(null);
+        }
+    }
 
     async function handleAddGuardian(e) {
         e.preventDefault();
@@ -65,8 +96,12 @@ export default function GuardianPanicWidget({
     }
 
     async function handleRemoveGuardian(guardianId) {
-        await deleteGuardianContact(guardianId);
-        setGuardians((prev) => prev.filter((g) => g.guardian_id !== guardianId));
+        try {
+            await deleteGuardianContact(guardianId);
+            setGuardians((prev) => prev.filter((g) => g.guardian_id !== guardianId));
+        } catch (err) {
+            setError(err.message);
+        }
     }
 
     async function handleSilentSos() {
@@ -80,7 +115,7 @@ export default function GuardianPanicWidget({
                 region,
                 notes,
             });
-            setLastAlert(alert);
+            setAlerts((current) => [alert, ...current].slice(0, 25));
             setSyncMode(mode);
         } catch (err) {
             setError(err.message || "SOS dispatch failed.");
@@ -97,13 +132,29 @@ export default function GuardianPanicWidget({
                         Suraksha Circle — Silent Guardian SOS
                     </h2>
                     <p className="mt-1 text-sm text-slate-400">
-                        Silently alert trusted family contacts and escalate an elevated-priority incident to officers without tipping off the caller.
+                        Send a silent safety alert to trusted contacts and check their delivery status.
                     </p>
                 </div>
                 <span className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-300">
-                    Sync: {syncMode === "backend" ? "FastAPI Live" : "Local Fallback"}
+                    {syncMode === "backend" ? "Connected to Guardian service" : "Simulation"}
                 </span>
             </div>
+
+            {connected ? (
+                <button type="button" disabled={dispatching || Boolean(updatingAlert)} onClick={() => changeConnection("")}>Disconnect citizen account</button>
+            ) : (
+                <form className="flex flex-wrap items-end gap-3" onSubmit={(event) => {
+                    event.preventDefault();
+                    changeConnection(tokenInput.trim());
+                }}>
+                    <label className="text-sm">
+                        Citizen access token
+                        <input type="password" autoComplete="off" value={tokenInput} onChange={(event) => setTokenInput(event.target.value)}
+                            className="ml-2 rounded border border-slate-700 bg-slate-950 p-2" />
+                    </label>
+                    <button type="submit" disabled={!tokenInput.trim() || dispatching}>Connect</button>
+                </form>
+            )}
 
             <div className="rounded-2xl border border-red-500/40 bg-red-950/20 p-6">
                 <div className="flex flex-wrap items-start justify-between gap-4">
@@ -112,11 +163,10 @@ export default function GuardianPanicWidget({
                             Silent Trigger — Zero Audio Cue
                         </span>
                         <h3 className="text-lg font-bold text-white">
-                            Discreetly Dispatch Live Scam Snapshot
+                            Trigger a silent Guardian SOS
                         </h3>
                         <p className="text-xs text-slate-300">
-                            Sends your current scam risk score, caller claims, and timestamp to {guardians.length}{" "}
-                            {guardians.length === 1 ? "guardian" : "guardians"} and opens a priority officer callback ticket.
+                            {connected ? "Check delivery outcomes in SOS history." : "Simulation alerts stay on this device."}
                         </p>
                     </div>
                     <button
@@ -192,39 +242,41 @@ export default function GuardianPanicWidget({
                 </div>
             </div>
 
-            {lastAlert && (
-                <div className="space-y-3 rounded-2xl border border-emerald-500/40 bg-emerald-950/20 p-5">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
-                            <span className="text-sm font-bold text-emerald-200">
-                                SOS Dispatched — {lastAlert.alert_id} (Incident {lastAlert.incident_id})
-                            </span>
-                        </div>
-                        <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-0.5 text-xs font-semibold uppercase text-amber-300">
-                            Officer Priority: {lastAlert.triage_priority}
-                        </span>
-                    </div>
-                    <p className="text-xs text-slate-300">
-                        Timestamp: <span className="font-mono">{lastAlert.timestamp}</span> • Risk Score:{" "}
-                        <span className="font-mono font-bold text-white">
-                            {lastAlert.snapshot.active_scam_score}/100
-                        </span>{" "}
-                        • Claim: {lastAlert.snapshot.caller_claims}
-                    </p>
-                    <div className="flex flex-wrap gap-2 pt-1">
-                        {lastAlert.guardians_notified.map((g) => (
-                            <span
-                                key={g.guardian_id}
-                                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1 text-xs text-slate-200"
-                            >
-                                Notified {g.name} ({g.channel})
-                            </span>
-                        ))}
-                    </div>
-                </div>
-            )}
-
+            <section className="space-y-3 rounded-2xl border border-slate-800 p-5">
+                <h3 className="font-bold text-white">SOS delivery history</h3>
+                {!alerts.length && <p className="text-sm text-slate-400">No SOS alerts yet.</p>}
+                {alerts.map((alert) => {
+                    const contacts = alert.guardians_notified;
+                    const failed = contacts.some((contact) => contact.delivery_status === "failed");
+                    const inProgress = contacts.some((contact) => ["queued", "sent"].includes(contact.delivery_status));
+                    return (
+                        <details key={alert.alert_id} className="rounded-lg border border-slate-700 p-3">
+                            <summary className="cursor-pointer text-sm">
+                                {new Date(alert.timestamp).toLocaleString()} · {contacts.length} contacts
+                            </summary>
+                            <ul className="mt-2 space-y-1 text-sm">
+                                {contacts.map((contact) => (
+                                    <li key={contact.guardian_id}>
+                                        {contact.name} ({contact.channel}) · <span className="capitalize">{contact.delivery_status}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                            <div className="mt-2 flex flex-wrap gap-4 text-sm">
+                                {connected && inProgress && (
+                                    <button type="button" disabled={Boolean(updatingAlert)} onClick={() => updateAlert(alert.alert_id, false)}>
+                                        Refresh delivery status
+                                    </button>
+                                )}
+                                {connected && failed && (
+                                    <button type="button" disabled={Boolean(updatingAlert)} onClick={() => updateAlert(alert.alert_id, true)}>
+                                        Retry failed deliveries
+                                    </button>
+                                )}
+                            </div>
+                        </details>
+                    );
+                })}
+            </section>
             <div className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
                 <h3 className="text-base font-bold text-white">
                     Trusted Guardian Registry ({guardians.length})

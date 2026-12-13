@@ -516,3 +516,9 @@ We welcome contributions from developers, researchers, designers, and community 
 
 This project is licensed under the [MIT License](LICENSE).
 
+
+### Citizen report tracking and Guardian SOS delivery
+
+Report receipts are available in the submitting browser. An offline report stays in encrypted browser storage and syncs while the Citizen Portal is open.
+
+Guardian SOS runs as a simulation without a provider. Connect the Guardian view with a citizen access token provisioned in KSHEMOS_ACCESS_TOKENS to use server-side history. To enable live delivery, configure KSHEMOS_GUARDIAN_PROVIDER_URL and KSHEMOS_GUARDIAN_PROVIDER_TOKEN for a notification relay. The relay accepts authenticated, idempotent PUT /deliveries/{attempt_id} requests with phone, channel, and message fields and exposes GET /deliveries/{attempt_id}. Both return a JSON object with status set to queued, sent, delivered, or failed. Use failed only for definitive failures. Apply the backend migrations for PostgreSQL-backed delivery history.

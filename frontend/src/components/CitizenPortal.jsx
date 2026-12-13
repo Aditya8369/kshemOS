@@ -4,12 +4,14 @@ import { Loader2, CheckCircle2 } from 'lucide-react';
 import RiskGauge from './RiskGauge';
 
 import { REGIONS } from '../incidentDashboard';
+import { loadJson, saveJson } from '../secureDraftStore.js';
 
 import {
   analyzeScamTranscript,
   scanCurrencyImage,
   askCitizenAssistant,
   submitCitizenReport,
+  syncCitizenReport,
   sendReportConfirmationEmail,
 } from '../api';
 
@@ -557,16 +559,18 @@ function ReportForm({ addReport }) {
     try {
       const res = await submitCitizenReport({ reporter_name: name, language, category, description, region });
       setResult(res);
-      addReport({
+      const receipt = {
+        trackingToken: res.trackingToken,
         report_id: res.report_id,
-        reporter_name: name,
-        category,
-        description,
-        acknowledgement: res.acknowledgement,
-        submitted_at: res.submitted_at,
-      });
+        status: res.status,
+        timeline: res.timeline,
+        pending: res.pending,
+      };
+      addReport({ category, submitted_at: res.submitted_at || Date.now(), ...receipt });
 
-      if (email.trim() && emailConsent) {
+      if (res.pending) {
+        setEmailStatus(null);
+      } else if (email.trim() && emailConsent) {
         try {
           const emailResponse = await sendReportConfirmationEmail({
             reportId: res.report_id,
@@ -662,13 +666,13 @@ function ReportForm({ addReport }) {
       {result && (
         <div role="status" aria-live="polite" className="mt-4 text-sm bg-green-50 rounded-xl p-4 border border-green-200 space-y-3 text-green-900">
           <div className="flex items-center justify-between gap-3">
-            <h4 className="font-display font-bold text-base text-green-900">Report submitted successfully!</h4>
+            <h4 className="font-display font-bold text-base text-green-900">{result.pending ? 'Pending sync' : 'Report submitted successfully!'}</h4>
             <span className="font-mono text-xs font-bold bg-green-200 px-2 py-0.5 rounded text-green-800">{result.report_id}</span>
           </div>
-          <div className="flex flex-wrap gap-2">
+          {result.report_id && <div className="flex flex-wrap gap-2">
             <button type="button" onClick={copyReportReference} className="rounded-lg border border-green-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-green-100">Copy reference</button>
             <button type="button" onClick={downloadReportReference} className="rounded-lg border border-green-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-green-100">Download reference</button>
-          </div>
+          </div>}
           {referenceStatus && <p className="text-xs text-[var(--safe)] font-semibold">{referenceStatus}</p>}
           <p className="text-sm">{result.acknowledgement}</p>
           <div className="bg-white/80 rounded-lg p-3 border border-green-200 text-xs text-green-900 space-y-1">
@@ -688,6 +692,14 @@ function ReportForm({ addReport }) {
     </SectionCard>
   );
 }
+const REPORT_HISTORY_KEY = 'kshemos.citizen-report-history.v1';
+const REPORT_STATUS = {
+  pending: 'Pending sync',
+  received: 'Received',
+  under_review: 'Under review',
+  closed: 'Closed',
+};
+
 function ReportHistory({ reports }) {
   if (!reports.length) {
     return (
@@ -710,17 +722,17 @@ function ReportHistory({ reports }) {
       <div className="space-y-3">
         {reports.map((report) => (
           <div
-            key={report.report_id}
+            key={report.trackingToken || report.report_id}
             className="rounded-2xl border border-[var(--paper-line)] bg-[var(--paper)] p-4"
           >
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-semibold text-[var(--ink)]">
-                  {report.report_id}
+                  {report.report_id || 'Report saved on this device'}
                 </div>
 
                 <div className="text-xs text-[var(--ink-text)]/70">
-                  {report.submitted_at}
+                  {new Date(report.submitted_at).toLocaleString()}
                 </div>
               </div>
 
@@ -729,13 +741,19 @@ function ReportHistory({ reports }) {
               </div>
             </div>
 
-            <p className="mt-2 text-sm text-[var(--ink-text)]/80">
-              {report.description}
-            </p>
-
-            <div className="mt-2 text-xs text-[var(--ink-text)]/60">
-              Reporter: {report.reporter_name}
-            </div>
+            <p className="mt-2 text-sm">{REPORT_STATUS[report.status] || 'Legacy receipt'}</p>
+            {report.syncError && <p role="status" className="text-sm">{report.syncError}</p>}
+            {report.report_id && (
+              <details className="mt-2 text-sm">
+                <summary className="cursor-pointer font-semibold">Open receipt</summary>
+                <p className="break-all">Reference {report.report_id}</p>
+                <ol className="space-y-1 pt-2">
+                  {report.timeline?.map(({ status, at }) => (
+                    <li key={status}>{REPORT_STATUS[status]} · {new Date(at).toLocaleString()}</li>
+                  ))}
+                </ol>
+              </details>
+            )}
           </div>
         ))}
       </div>
@@ -745,25 +763,62 @@ function ReportHistory({ reports }) {
 
 export default function CitizenPortal({ setActiveView }) {
   const [reports, setReports] = useState([]);
+  const [historyReady, setHistoryReady] = useState(false);
 
   useEffect(() => {
-    const stored = window.localStorage.getItem('kshemos_reports');
-
-    if (stored) {
+    let active = true;
+    loadJson(REPORT_HISTORY_KEY).then((stored) => {
+      if (!active) return;
+      let history = stored;
       try {
-        setReports(JSON.parse(stored));
+        history ??= JSON.parse(window.localStorage.getItem('kshemos_reports') || '[]')
+          .map(({ report_id, category, submitted_at }) => ({ report_id, category, submitted_at }));
       } catch {
-        setReports([]);
+        history = [];
       }
-    }
+      setReports((current) => [...current, ...history]);
+      setHistoryReady(true);
+    });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    window.localStorage.setItem(
-      'kshemos_reports',
-      JSON.stringify(reports)
-    );
-  }, [reports]);
+    if (historyReady) saveJson(REPORT_HISTORY_KEY, reports);
+  }, [historyReady, reports]);
+
+  useEffect(() => {
+    if (!historyReady || !reports.some((report) => report.trackingToken)) return;
+    let active = true;
+    let running = false;
+    async function refresh() {
+      if (running || navigator.onLine === false) return;
+      running = true;
+      try {
+        const updated = await Promise.all(reports.map(async (report) => {
+          try {
+            return await syncCitizenReport(report);
+          } catch (error) {
+            return { ...report, syncError: error.message };
+          }
+        }));
+        if (active && JSON.stringify(updated) !== JSON.stringify(reports)) {
+          const byToken = new Map(updated.filter((report) => report.trackingToken)
+            .map((report) => [report.trackingToken, report]));
+          setReports((current) => current.map((report) => byToken.get(report.trackingToken) || report));
+        }
+      } finally {
+        running = false;
+      }
+    }
+    refresh();
+    const timer = window.setInterval(refresh, 15000);
+    window.addEventListener('online', refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('online', refresh);
+    };
+  }, [historyReady, reports]);
 
   function addReport(report) {
     setReports((existing) => [report, ...existing]);

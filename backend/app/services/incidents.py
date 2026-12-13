@@ -125,6 +125,10 @@ def _get_incident(incident_id: str) -> dict[str, Any] | None:
     return _incidents.get(incident_id)
 
 
+def find_incident(incident_id: str) -> dict[str, Any] | None:
+    return _get_incident(incident_id)
+
+
 def derive_title(description: str) -> str:
     text = " ".join(description.split())
     first_sentence = text.split(". ")[0]

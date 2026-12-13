@@ -8,8 +8,6 @@ import {
   getRuleLibrarySamplesLocally,
 } from './ruleEngine.js';
 
-import { recordIncident } from './incidentStore.js';
-
 import {
   sealNfcHardwareTokenLocally,
   verifyNfcHardwareTokenLocally,
@@ -288,25 +286,36 @@ export async function askCitizenAssistant({ question, language }) {
 // ======================================================
 
 export async function submitCitizenReport(payload) {
-  const report = submitCitizenReportLocally(payload);
+  const trackingToken = crypto.randomUUID();
+  const receipt = await syncCitizenReport({ trackingToken, pending: payload });
+  return {
+    ...receipt,
+    draft_fir: submitCitizenReportLocally(payload).draft_fir.replace(/^Report ID: .*\n/, ''),
+    trackingToken,
+    acknowledgement: receipt.pending
+      ? 'Saved on this device. Your report will sync when the service is available.'
+      : 'Your report was received by kshemOS.',
+  };
+}
 
-  try {
-    const { incident, source } = await recordIncident({
-      ...payload,
-      report_id: report.report_id,
-    });
-
-    return {
-      ...report,
-      incident_id: incident.id,
-      incident_source: source,
-    };
-  } catch (error) {
-    return {
-      ...report,
-      incident_error: error.message,
-    };
+export async function syncCitizenReport(report) {
+  const { trackingToken, pending } = report;
+  if (!trackingToken || globalThis.navigator?.onLine === false) {
+    return pending ? { ...report, status: 'pending' } : report;
   }
+  let response;
+  try {
+    response = await fetch(`${import.meta.env?.VITE_API_URL || ''}/api/citizen/tracked-reports${pending ? '' : '/receipt'}`, {
+      method: pending ? 'POST' : 'GET',
+      headers: { 'Content-Type': 'application/json', 'Tracking-Token': trackingToken },
+      body: pending ? JSON.stringify(pending) : undefined,
+    });
+  } catch {
+    return pending ? { ...report, status: 'pending' } : report;
+  }
+  if (response.status >= 500) return pending ? { ...report, status: 'pending' } : report;
+  if (!response.ok) throw new Error('The server could not confirm this report.');
+  return { ...await response.json(), trackingToken };
 }
 
 // ======================================================

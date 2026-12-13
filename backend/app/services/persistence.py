@@ -54,6 +54,17 @@ class IncidentRecord(Base):
     updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
+class GuardianAlertRecord(Base):
+    __tablename__ = "guardian_alerts"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    citizen_id: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+    __table_args__ = (Index("ix_guardian_alerts_owner_created", "citizen_id", "created_at"),)
+
+
 class IDCounter(Base):
     __tablename__ = "id_counters"
 
