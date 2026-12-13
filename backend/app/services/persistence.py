@@ -244,6 +244,27 @@ class EvidenceCustodyEventRecord(Base):
     )
 
 
+class IncidentDomainEventRecord(Base):
+    """Transactional domain-event outbox written alongside incident/triage/CRDT commits."""
+
+    __tablename__ = "incident_domain_events"
+    __table_args__ = (
+        Index("ix_incident_domain_events_channel_id", "channel", "id"),
+        Index("ix_incident_domain_events_incident", "incident_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer().with_variant(BigInteger(), "postgresql"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    channel: Mapped[str] = mapped_column(String(128), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    incident_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
 _DATABASE_BACKENDS = {"postgres", "postgresql", "sqlite", "db", "database"}
 
 

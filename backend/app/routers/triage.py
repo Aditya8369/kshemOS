@@ -4,11 +4,11 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from app.models import SeverityOverrideRequest, TriageScoreRequest
 from app.security import Principal, get_current_principal, require_principal_roles
+from app.services import incident_event_bridge, incidents
 
 router = APIRouter(prefix="/api/triage", tags=["Triage System"])
 
 triage_store = {}
-
 _SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1}
 
 
@@ -77,13 +77,34 @@ def override_severity(
         require_principal_roles("supervisor", "command_officer", "commander", "admin")
     ),
 ) -> dict:
-    if incident_id not in triage_store:
-        raise HTTPException(status_code=404, detail="Incident record not found")
+    record = triage_store.get(incident_id)
+    if record is None:
+        existing_inc = incidents.get_incident(incident_id)
+        if existing_inc is None:
+            raise HTTPException(status_code=404, detail="Incident record not found")
+        base_sev = existing_inc.get("severity", "medium")
+        record = {
+            "incident_id": incident_id,
+            "calculated_severity": base_sev,
+            "current_severity": base_sev,
+            "auto_calculated_severity": base_sev,
+            "confidence": 0.8,
+            "priority_rank": _SEVERITY_RANK.get(base_sev, 2),
+            "rationale": [f"Seeded from canonical incident {incident_id}"],
+            "is_overridden": False,
+            "history": [],
+        }
+        triage_store[incident_id] = record
 
-    record = triage_store[incident_id]
     now = datetime.now(timezone.utc).isoformat()
     prev_sev = record["current_severity"]
     verified_supervisor = principal.officer_id or principal.subject or payload.officer_id
+    bridge_result = incident_event_bridge.on_triage_overridden(
+        incident_id,
+        new_severity=payload.new_severity,
+        actor=verified_supervisor,
+        reason=payload.reason,
+    )
 
     history_entry = {
         "timestamp": now,
@@ -100,6 +121,7 @@ def override_severity(
     record["is_overridden"] = True
     record["rationale"] = record["rationale"] + [f"Override ({verified_supervisor}): {payload.reason}"]
     record["history"].append(history_entry)
+    record["sla"] = bridge_result.get("sla")
 
     return record
 
