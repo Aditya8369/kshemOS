@@ -17,7 +17,10 @@ from app.services import guardian_notifier
 
 
 @pytest.fixture
-def client():
+def client(citizen_id, monkeypatch):
+    monkeypatch.delenv("KSHEMOS_GUARDIAN_PROVIDER_URL", raising=False)
+    monkeypatch.setitem(app.dependency_overrides, get_current_principal,
+                        lambda: Principal(role="citizen", subject=citizen_id))
     return TestClient(app)
 
 
@@ -85,6 +88,8 @@ def test_sos_dispatch_route(client, citizen_id):
     assert record["triage_priority"] == "critical"
     assert record["snapshot"]["active_scam_score"] == 90
     assert record["officer_queue_status"] == "not_requested"
+    assert record["mode"] == "simulation"
+    assert record["incident_id"] is None
     assert record["guardians_notified"][0]["delivery_status"] == "simulation"
     assert [g["name"] for g in record["guardians_notified"]] == ["Meera Nair"]
 
@@ -139,6 +144,8 @@ def test_retry_only_failed_deliveries(client, monkeypatch):
         response = client.post("/api/guardian/contacts", json={"name": name, "phone": "12345678"})
         assert response.status_code == 200
     record = client.post("/api/guardian/sos", json={"caller_claims": "Test"}).json()
+    assert record["officer_queue_status"] == "incident_created"
+    assert guardian_notifier.incidents.find_incident(record["incident_id"]) is not None
     path = f"/api/guardian/alerts/{record['alert_id']}"
     retried = client.post(f"{path}/retry")
     assert retried.status_code == 200
@@ -152,3 +159,5 @@ def test_retry_only_failed_deliveries(client, monkeypatch):
                         lambda: Principal(role="citizen", subject="other-citizen"))
     assert client.get(path).status_code == 404
     assert client.get("/api/guardian/alerts").json() == {"alerts": []}
+    assert client.get("/api/guardian/contacts").json() == []
+    assert client.delete(f"/api/guardian/contacts/{record['guardians_notified'][0]['guardian_id']}").status_code == 404

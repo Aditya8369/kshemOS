@@ -23,6 +23,7 @@ from app.models import (
 from app.security import (
     Principal,
     get_current_principal,
+    require_incident_scope,
     require_roles,
     require_region_access,
 )
@@ -51,6 +52,7 @@ def _require_evidence_access(evidence: dict, principal: Principal) -> None:
         raise HTTPException(status_code=404, detail="Incident not found")
 
     require_region_access(incident.get("region", ""), principal)
+    require_incident_scope(principal, incident)
 
 
 def _get_authorized_evidence(evidence_id: str, principal: Principal) -> dict:
@@ -382,29 +384,33 @@ def fulfill_evidence_upload(payload: UploadEvidenceViaLinkRequest):
 
 
 @router.post("/{evidence_id}/verify-tsa")
-def verify_tsa_certificate_endpoint(evidence_id: str):
+def verify_tsa_certificate_endpoint(
+    evidence_id: str,
+    principal: Principal = Depends(get_current_principal),
+):
     """
     Verify the RFC 3161 Hardware TSA certificate chain, root authority,
     serial number, and timestamp validity status for an evidence item.
     """
+    _get_authorized_evidence(evidence_id, principal)
     try:
         return evidence_service.verify_tsa_certificate_chain(evidence_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"TSA verification error: {str(exc)}")
 
 
 @router.post("/{evidence_id}/bind-tsa")
-def bind_tsa_timestamp_endpoint(evidence_id: str):
+def bind_tsa_timestamp_endpoint(
+    evidence_id: str,
+    principal: Principal = Depends(require_roles("supervisor", "commander")),
+):
     """
     Bind external RFC 3161 Hardware TSA timestamp upon network uplink restoration,
     upgrading any offline Ed25519-stamped token.
     """
+    _get_authorized_evidence(evidence_id, principal)
     try:
         return evidence_service.bind_pending_tsa_timestamp(evidence_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail=f"TSA binding error: {str(exc)}")
 

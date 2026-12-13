@@ -253,7 +253,14 @@ export default function GuardianPanicWidget({
                         <details key={alert.alert_id} className="rounded-lg border border-slate-700 p-3">
                             <summary className="cursor-pointer text-sm">
                                 {new Date(alert.timestamp).toLocaleString()} · {contacts.length} contacts
+                                {alert.mode === "simulation" && " · Simulation"}
                             </summary>
+                            {alert.officer_queue_status === "incident_created" && alert.incident_id && (
+                                <p className="mt-2 text-sm">Officer incident {alert.incident_id} created.</p>
+                            )}
+                            {alert.officer_queue_status === "failed" && (
+                                <p className="mt-2 text-sm" role="status">Officer incident could not be created.</p>
+                            )}
                             <ul className="mt-2 space-y-1 text-sm">
                                 {contacts.map((contact) => (
                                     <li key={contact.guardian_id}>

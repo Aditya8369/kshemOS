@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 from copy import deepcopy
 from contextlib import contextmanager
@@ -11,19 +12,12 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
+from app.services import incidents
 from app.services.persistence import GuardianAlertRecord, get_session, persistence_backend
 
-_GUARDIAN_CIRCLE: dict[str, list[dict]] = {
-    "default": [
-        {
-            "guardian_id": "GRD-1001",
-            "name": "Aarav Sharma",
-            "relation": "Spouse",
-            "phone": "+91-9820112233",
-            "channel": "SMS + WhatsApp",
-        }
-    ]
-}
+logger = logging.getLogger(__name__)
+
+_GUARDIAN_CIRCLE: dict[str, list[dict]] = {}
 
 _SOS_DISPATCH_LOG: list[dict] = []
 _DELIVERY_LOCK = Lock()
@@ -88,9 +82,9 @@ def _provider_status(delivery: dict, *, submit: bool) -> str | None:
     return None
 
 
-def list_guardians(citizen_id: str = "default") -> list[dict]:
-    key = (citizen_id or "default").strip() or "default"
-    return list(_GUARDIAN_CIRCLE.get(key, []))
+def list_guardians(citizen_id: str) -> list[dict]:
+    with _DELIVERY_LOCK:
+        return list(_GUARDIAN_CIRCLE.get(citizen_id, []))
 
 
 def register_guardian(
@@ -98,9 +92,9 @@ def register_guardian(
     relation: str,
     phone: str,
     channel: str = "SMS + WhatsApp",
-    citizen_id: str = "default",
+    *,
+    citizen_id: str,
 ) -> dict:
-    key = (citizen_id or "default").strip() or "default"
     cleaned_name = name.strip()
     cleaned_phone = phone.strip()
     if not cleaned_name or not cleaned_phone:
@@ -113,18 +107,19 @@ def register_guardian(
         "phone": cleaned_phone,
         "channel": (channel or "SMS + WhatsApp").strip(),
     }
-    _GUARDIAN_CIRCLE.setdefault(key, []).append(entry)
+    with _DELIVERY_LOCK:
+        _GUARDIAN_CIRCLE.setdefault(citizen_id, []).append(entry)
     return entry
 
 
-def remove_guardian(guardian_id: str, citizen_id: str = "default") -> bool:
-    key = (citizen_id or "default").strip() or "default"
-    existing = _GUARDIAN_CIRCLE.get(key, [])
-    updated = [g for g in existing if g["guardian_id"] != guardian_id]
-    if len(updated) == len(existing):
-        return False
-    _GUARDIAN_CIRCLE[key] = updated
-    return True
+def remove_guardian(guardian_id: str, citizen_id: str) -> bool:
+    with _DELIVERY_LOCK:
+        existing = _GUARDIAN_CIRCLE.get(citizen_id, [])
+        updated = [g for g in existing if g["guardian_id"] != guardian_id]
+        if len(updated) == len(existing):
+            return False
+        _GUARDIAN_CIRCLE[citizen_id] = updated
+        return True
 
 
 def trigger_silent_sos(
@@ -133,10 +128,10 @@ def trigger_silent_sos(
     caller_number: str | None = None,
     region: str = "National",
     notes: str | None = None,
-    citizen_id: str = "default",
+    *,
+    citizen_id: str,
 ) -> dict:
-    key = (citizen_id or "default").strip() or "default"
-    guardians = _GUARDIAN_CIRCLE.get(key, [])
+    guardians = list_guardians(citizen_id)
     clamped_score = max(0, min(100, int(scam_score)))
     timestamp = datetime.now(timezone.utc).isoformat()
     alert_id = f"SOS-{uuid4().hex.upper()}"
@@ -164,8 +159,9 @@ def trigger_silent_sos(
     record = {
         "alert_id": alert_id,
         "incident_id": None,
-        "citizen_id": key,
+        "citizen_id": citizen_id,
         "timestamp": timestamp,
+        "mode": "live" if live else "simulation",
         "triage_priority": triage_priority,
         "snapshot": {
             "active_scam_score": clamped_score,
@@ -181,14 +177,28 @@ def trigger_silent_sos(
     if persistence_backend() == "postgres":
         with get_session() as session:
             session.add(GuardianAlertRecord(
-                id=alert_id, citizen_id=key, created_at=timestamp, payload=record,
+                id=alert_id, citizen_id=citizen_id, created_at=timestamp, payload=record,
             ))
             session.commit()
     else:
         with _DELIVERY_LOCK:
             _SOS_DISPATCH_LOG.insert(0, record)
     if live:
-        return _update_attempts(alert_id, key, deepcopy(dispatched_contacts), submit=True)
+        try:
+            incident = incidents.create_incident(
+                category="scam_call",
+                description=f"Guardian SOS (risk score {clamped_score}/100). {record['snapshot']['caller_claims']}",
+                region=record["snapshot"]["region"],
+            )
+        except Exception:
+            logger.exception("Unable to create officer incident for Guardian alert %s", alert_id)
+            with _edit_alert(alert_id, citizen_id) as stored:
+                stored["officer_queue_status"] = "failed"
+        else:
+            with _edit_alert(alert_id, citizen_id) as stored:
+                stored["incident_id"] = incident["id"]
+                stored["officer_queue_status"] = "incident_created"
+        return _update_attempts(alert_id, citizen_id, deepcopy(dispatched_contacts), submit=True)
     return deepcopy(record)
 
 

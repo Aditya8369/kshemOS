@@ -73,6 +73,7 @@ export async function dispatchSilentSosAlert({ scamScore, callerClaims, callerNu
     const alert = {
         alert_id: crypto.randomUUID(),
         timestamp: new Date().toISOString(),
+        mode: 'simulation',
         guardians_notified: readDemo(CONTACTS_KEY).map(({ guardian_id, name, channel }) => ({
             guardian_id, name, channel, delivery_status: 'simulation',
         })),

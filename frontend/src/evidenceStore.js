@@ -1073,7 +1073,10 @@ async function requestBackend(path, options = {}) {
     },
   });
   if (!(res.headers.get('content-type') || '').includes('application/json')) {
-    throw Object.assign(new Error('Backend not available'), { unavailable: true });
+    throw Object.assign(new Error(res.ok ? 'Backend not available' : 'Request failed'), {
+      unavailable: res.ok,
+      status: res.ok ? undefined : res.status,
+    });
   }
   const body = await res.json();
   if (!res.ok) {
@@ -1334,32 +1337,24 @@ export async function fulfillEvidenceUploadApi(payload) {
   return defaultEvidenceStore.uploadEvidenceViaLink(payload.token, payload);
 }
 
-export async function verifyTsaCertificateChainApi(evidenceId) {
-  if (Date.now() >= backendDownUntil) {
-    try {
-      const res = await requestBackend(`/api/evidence/${evidenceId}/verify-tsa`, {
-        method: 'POST',
-      });
-      backendDownUntil = 0;
-      return res;
-    } catch {
-      backendDownUntil = Date.now() + BACKEND_RETRY_MS;
+async function requestTsaAction(evidenceId, action, demoAction) {
+  try {
+    return await requestBackend(`/api/evidence/${encodeURIComponent(evidenceId)}/${action}`, {
+      method: 'POST',
+    });
+  } catch (error) {
+    const officerToken = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim();
+    if (officerToken || error.status || (!error.unavailable && !(error instanceof TypeError))) {
+      throw error;
     }
+    return demoAction(evidenceId);
   }
-  return defaultEvidenceStore.verifyTsaCertificate(evidenceId);
 }
 
-export async function bindTsaTimestampApi(evidenceId) {
-  if (Date.now() >= backendDownUntil) {
-    try {
-      const res = await requestBackend(`/api/evidence/${evidenceId}/bind-tsa`, {
-        method: 'POST',
-      });
-      backendDownUntil = 0;
-      return res;
-    } catch {
-      backendDownUntil = Date.now() + BACKEND_RETRY_MS;
-    }
-  }
-  return defaultEvidenceStore.bindTsaTimestamp(evidenceId);
+export function verifyTsaCertificateChainApi(evidenceId) {
+  return requestTsaAction(evidenceId, 'verify-tsa', defaultEvidenceStore.verifyTsaCertificate);
+}
+
+export function bindTsaTimestampApi(evidenceId) {
+  return requestTsaAction(evidenceId, 'bind-tsa', defaultEvidenceStore.bindTsaTimestamp);
 }
