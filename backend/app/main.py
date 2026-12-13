@@ -75,6 +75,18 @@ from app.routers import (
     privacy_threat_bloom,
     sla_escalation,
     entity_resolution,
+    audio_forensics,
+    complaint_packet,
+    currency_batch,
+    freeze_notice,
+    graph_simulator,
+    rat_shield,
+    rule_benchmark,
+    simulator,
+    telecom_verify,
+    upi_inspector,
+    vernacular_alerts,
+    threat_pipeline,
 )
 
 app = FastAPI(
@@ -175,6 +187,18 @@ app.include_router(merkle_affidavit.router)
 app.include_router(privacy_threat_bloom.router)
 app.include_router(sla_escalation.router)
 app.include_router(entity_resolution.router)
+app.include_router(audio_forensics.router)
+app.include_router(complaint_packet.router)
+app.include_router(currency_batch.router)
+app.include_router(freeze_notice.router)
+app.include_router(graph_simulator.router)
+app.include_router(rat_shield.router)
+app.include_router(rule_benchmark.router)
+app.include_router(simulator.router)
+app.include_router(telecom_verify.router)
+app.include_router(upi_inspector.router)
+app.include_router(vernacular_alerts.router)
+app.include_router(threat_pipeline.router)
 
 
 @app.get("/", tags=["Health"])
