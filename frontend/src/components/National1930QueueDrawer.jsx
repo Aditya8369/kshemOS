@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 
 const STATUS_BADGE_STYLES = {
     FUNDS_FROZEN: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40",
