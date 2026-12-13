@@ -9,11 +9,22 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services import incident_event_bridge, incidents, officer_copilot
+from app.services.jwt_auth_ratelimit import jwt_auth_service
 from app.services.sla_escalation import sla_engine
 from app.services.store import save_report
 from app.services.ws_pubsub_broker import default_event_broker
 
 client = TestClient(app)
+
+
+def _auth_headers(role: str, subject: str, jurisdictions: list[str] | None = None) -> dict[str, str]:
+    """Create a real signed test JWT instead of relying on spoofable role headers."""
+    token = jwt_auth_service.issue_token(
+        subject=subject,
+        role=role,
+        jurisdictions=jurisdictions or [],
+    )
+    return {"Authorization": f"Bearer {token}"}
 
 
 @pytest.fixture(autouse=True)
@@ -68,7 +79,7 @@ def test_triage_override_updates_canonical_incident_sla_and_broadcasts():
     res = client.patch(
         f"/api/triage/{inc_id}/override",
         json={"new_severity": "critical", "officer_id": "SUP-WEST-9", "reason": "Confirmed active coercion"},
-        headers={"X-User-Role": "supervisor"},
+        headers=_auth_headers("supervisor", "SUP-WEST-9", ["West Zone"]),
     )
     assert res.status_code == 200
     body = res.json()
@@ -91,9 +102,11 @@ def test_crdt_sync_reconciles_to_canonical_incident_and_records_conflicts():
         region="East Zone",
     )
     inc_id = inc["id"]
+    headers = _auth_headers("officer", "OFF-EAST-1", ["East Zone"])
 
     res = client.post(
         "/api/incidents/crdt-sync",
+        headers=headers,
         json={
             "operations": [
                 {
@@ -126,6 +139,7 @@ def test_crdt_sync_reconciles_to_canonical_incident_and_records_conflicts():
     # Replay same batch idempotently -> 0 newly applied operations
     replay = client.post(
         "/api/incidents/crdt-sync",
+        headers=headers,
         json={
             "operations": [
                 {
