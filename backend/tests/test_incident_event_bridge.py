@@ -102,7 +102,7 @@ def test_crdt_sync_reconciles_to_canonical_incident_and_records_conflicts():
         region="East Zone",
     )
     inc_id = inc["id"]
-    headers = _auth_headers("officer", "OFF-EAST-1", ["East Zone"])
+    headers = _auth_headers("admin", "ADMIN-ROOT")
 
     res = client.post(
         "/api/incidents/crdt-sync",
