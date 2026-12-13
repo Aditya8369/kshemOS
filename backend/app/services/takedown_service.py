@@ -1561,3 +1561,130 @@ def seed_default_radar_detections():
 seed_default_radar_detections()
 
 
+# ---------------------------------------------------------------------------
+# Automated Takedown Escalation Tracker & SLA Breach Alerts
+# ---------------------------------------------------------------------------
+
+from app.services.sla_escalation import SLAEscalationEngine
+
+_takedown_sla_engine = SLAEscalationEngine()
+_TAKEDOWN_SLA_STORE: dict[str, dict] = {
+    "ABUSE-2026-1001": {
+        "notice_id": "ABUSE-2026-1001",
+        "domain": "onlinesbi-verification-kyc.xyz",
+        "registrar": "Namecheap / Abuse Desk",
+        "abuse_email": "abuse@namecheap.com",
+        "dispatched_at": "2026-12-12T10:00:00Z",
+        "sla_deadline_at": "2026-12-12T10:30:00Z",
+        "status": "SLA_BREACHED",
+        "escalation_level": 2,
+    },
+    "ABUSE-2026-1002": {
+        "notice_id": "ABUSE-2026-1002",
+        "domain": "hdfc-secure-auth-login.top",
+        "registrar": "Porkbun / Cloudflare",
+        "abuse_email": "abuse@porkbun.com",
+        "dispatched_at": "2026-12-12T13:30:00Z",
+        "sla_deadline_at": "2026-12-12T17:30:00Z",
+        "status": "DISPATCHED",
+        "escalation_level": 0,
+    },
+    "ABUSE-2026-1003": {
+        "notice_id": "ABUSE-2026-1003",
+        "domain": "myaadhaar-update-portal.online",
+        "registrar": "GoDaddy Abuse Desk",
+        "abuse_email": "abuse@godaddy.com",
+        "dispatched_at": "2026-12-12T12:00:00Z",
+        "sla_deadline_at": "2026-12-12T14:00:00Z",
+        "status": "ACKNOWLEDGED",
+        "escalation_level": 0,
+    },
+}
+
+
+def _build_escalation_email(record: dict) -> dict:
+    domain = record.get("domain", "unknown-domain")
+    notice_id = record.get("notice_id", "ABUSE-NOTICE")
+    level = record.get("escalation_level", 1)
+    return {
+        "to": record.get("abuse_email", "abuse@registrar.example"),
+        "cc": "incident@cert-in.org.in",
+        "subject": f"[URGENT ESCALATION L{level}] SLA Breach: Phishing Domain Takedown {notice_id} ({domain})",
+        "body": (
+            f"URGENT STATUTORY ESCALATION — LEVEL {level}\n"
+            f"Notice ID: {notice_id}\n"
+            f"Target Phishing Domain: {domain}\n"
+            f"Original Dispatch (UTC): {record.get('dispatched_at')}\n"
+            f"SLA Deadline (UTC): {record.get('sla_deadline_at')}\n\n"
+            f"The above-referenced phishing domain remains active beyond the statutory takedown SLA window. "
+            f"Pursuant to Section 79(3)(b) of the Information Technology Act, 2000 and CERT-In directives, "
+            f"immediate registrar suspension and DNS sinkholing is required. Non-compliance is being escalated "
+            f"to CERT-In and I4C Nodal Enforcement."
+        ),
+    }
+
+
+def update_takedown_sla_status(
+    notice_id: str,
+    status: str,
+    escalation_level: Optional[int] = None,
+    domain: Optional[str] = None,
+) -> dict:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    rec = _TAKEDOWN_SLA_STORE.get(notice_id)
+    if rec is None:
+        _takedown_sla_engine.register_incident(
+            incident_id=notice_id,
+            severity="P1",
+            assigned_officer="Cyber Takedown Desk",
+        )
+        rec = {
+            "notice_id": notice_id,
+            "domain": domain or f"phish-{notice_id.lower()}.xyz",
+            "registrar": "Registrar Abuse Desk",
+            "abuse_email": "abuse@registrar.example",
+            "dispatched_at": now_iso,
+            "sla_deadline_at": now_iso,
+            "status": status,
+            "escalation_level": escalation_level or 0,
+        }
+        _TAKEDOWN_SLA_STORE[notice_id] = rec
+
+    rec["status"] = status.upper()
+    if escalation_level is not None:
+        rec["escalation_level"] = escalation_level
+    elif rec["status"] == "SLA_BREACHED":
+        rec["escalation_level"] = max(1, rec.get("escalation_level", 0) + 1)
+
+    rec["updated_at"] = now_iso
+    if rec["status"] in ("SLA_BREACHED", "ESCALATED"):
+        rec["escalation_email"] = _build_escalation_email(rec)
+    return rec
+
+
+def get_overdue_takedown_notices() -> dict:
+    now = datetime.now(timezone.utc)
+    overdue = []
+    for rec in _TAKEDOWN_SLA_STORE.values():
+        if rec["status"] in ("RESOLVED", "ACKNOWLEDGED"):
+            continue
+        try:
+            deadline = datetime.fromisoformat(rec["sla_deadline_at"].replace("Z", "+00:00"))
+        except Exception:
+            deadline = now
+        if rec["status"] == "SLA_BREACHED" or now >= deadline:
+            if rec["status"] == "DISPATCHED":
+                rec["status"] = "SLA_BREACHED"
+                rec["escalation_level"] = max(1, rec.get("escalation_level", 0))
+            enriched = dict(rec)
+            enriched["escalation_email"] = _build_escalation_email(rec)
+            overdue.append(enriched)
+
+    return {
+        "checked_at": now.isoformat(),
+        "overdue_count": len(overdue),
+        "overdue_notices": overdue,
+        "all_tracked": list(_TAKEDOWN_SLA_STORE.values()),
+    }
+
+
