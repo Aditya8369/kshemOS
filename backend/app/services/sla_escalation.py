@@ -13,6 +13,20 @@ SLA_MINUTES: dict[str, int] = {
     "P2": 240,
 }
 
+_SEVERITY_TO_PRIORITY: dict[str, str] = {
+    "critical": "P0",
+    "high": "P1",
+    "medium": "P2",
+    "low": "P2",
+    "P0": "P0",
+    "P1": "P1",
+    "P2": "P2",
+}
+
+
+def severity_to_sla_priority(severity: str) -> str:
+    return _SEVERITY_TO_PRIORITY.get((severity or "").strip(), "P1")
+
 
 @dataclass
 class SLAIncident:
@@ -33,6 +47,10 @@ class SLAEscalationEngine:
         self._lock = threading.RLock()
         self._incidents: dict[str, SLAIncident] = {}
 
+    def reset(self) -> None:
+        with self._lock:
+            self._incidents.clear()
+
     def register_incident(
         self,
         *,
@@ -41,7 +59,7 @@ class SLAEscalationEngine:
         assigned_officer: str,
         created_at: datetime | None = None,
     ) -> dict[str, Any]:
-        sev = severity.upper()
+        sev = severity_to_sla_priority(severity)
         minutes = SLA_MINUTES.get(sev, 60)
         created = created_at or datetime.now(timezone.utc)
         due = created + timedelta(minutes=minutes)
@@ -61,6 +79,44 @@ class SLAEscalationEngine:
             "due_at": due.isoformat(),
         }
 
+    def reprioritize(
+        self,
+        incident_id: str,
+        *,
+        severity: str,
+        assigned_officer: str | None = None,
+        status: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Update SLA priority/deadline or pause when an incident updates/resolves."""
+        with self._lock:
+            inc = self._incidents.get(incident_id)
+            if inc is None:
+                return self.register_incident(
+                    incident_id=incident_id,
+                    severity=severity,
+                    assigned_officer=assigned_officer or "unassigned",
+                )
+            sev = severity_to_sla_priority(severity)
+            if sev != inc.severity:
+                inc.severity = sev
+                inc.due_at = inc.created_at + timedelta(minutes=SLA_MINUTES.get(sev, 60))
+            if assigned_officer is not None and assigned_officer.strip():
+                inc.assigned_officer = assigned_officer.strip()
+            if status == "resolved":
+                inc.paused = True
+                inc.acknowledged = True
+            elif status in {"triaged", "in_progress"}:
+                inc.acknowledged = True
+            return {
+                "incident_id": inc.incident_id,
+                "severity": inc.severity,
+                "assigned_officer": inc.assigned_officer,
+                "due_at": inc.due_at.isoformat(),
+                "acknowledged": inc.acknowledged,
+                "paused": inc.paused,
+                "escalation_level": inc.escalation_level,
+            }
+
     def acknowledge(self, incident_id: str) -> dict[str, Any]:
         with self._lock:
             inc = self._incidents.get(incident_id)
@@ -68,6 +124,31 @@ class SLAEscalationEngine:
                 raise KeyError(f"Unknown incident_id: {incident_id}")
             inc.acknowledged = True
             return {"incident_id": incident_id, "acknowledged": True}
+
+    def pause(self, incident_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            inc = self._incidents.get(incident_id)
+            if inc is None:
+                return None
+            inc.paused = True
+            inc.acknowledged = True
+            return {"incident_id": incident_id, "paused": True}
+
+    def get_incident(self, incident_id: str) -> dict[str, Any] | None:
+        with self._lock:
+            inc = self._incidents.get(incident_id)
+            if inc is None:
+                return None
+            return {
+                "incident_id": inc.incident_id,
+                "severity": inc.severity,
+                "assigned_officer": inc.assigned_officer,
+                "created_at": inc.created_at.isoformat(),
+                "due_at": inc.due_at.isoformat(),
+                "acknowledged": inc.acknowledged,
+                "paused": inc.paused,
+                "escalation_level": inc.escalation_level,
+            }
 
     def evaluate_escalations(self, now: datetime | None = None) -> dict[str, Any]:
         current = now or datetime.now(timezone.utc)
@@ -97,7 +178,7 @@ class SLAEscalationEngine:
         breached_count = 0
         with self._lock:
             for inc in self._incidents.values():
-                if inc.assigned_officer != officer_id or inc.acknowledged:
+                if inc.assigned_officer != officer_id or inc.acknowledged or inc.paused:
                     continue
                 breached = current >= inc.due_at
                 if breached:

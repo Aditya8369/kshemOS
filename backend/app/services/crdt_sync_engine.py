@@ -31,6 +31,11 @@ class CRDTSyncEngine:
         self._incidents: dict[str, IncidentCRDTState] = {}
         self._processed_ops: set[str] = set()
 
+    def reset(self) -> None:
+        with self._lock:
+            self._incidents.clear()
+            self._processed_ops.clear()
+
     def apply_batch(self, operations: list[dict[str, Any]]) -> dict[str, Any]:
         """Apply a batch of offline field mutations idempotently and deterministically."""
         applied = 0

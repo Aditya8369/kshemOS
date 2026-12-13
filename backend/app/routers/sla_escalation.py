@@ -1,8 +1,9 @@
-"""API router for adaptive SLA escalation & shift handoff."""
+"""API router for adaptive SLA escalation, breach sweep broadcast & shift handoff."""
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.services import incident_event_bridge
 from app.services.sla_escalation import sla_engine
 
 router = APIRouter(prefix="/api/sla", tags=["sla-escalation"])
@@ -31,8 +32,8 @@ def acknowledge_sla_incident(incident_id: str) -> dict:
 
 @router.post("/evaluate")
 def evaluate_sla_breaches() -> dict:
-    """Evaluate active incidents and return any triggered escalations."""
-    return sla_engine.evaluate_escalations()
+    """Evaluate active incidents, broadcast newly triggered escalations, and return summary."""
+    return incident_event_bridge.evaluate_sla_and_broadcast()
 
 
 @router.get("/handoff/{officer_id}")

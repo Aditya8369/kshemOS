@@ -1,84 +1,132 @@
-from fastapi import APIRouter, HTTPException, Header
-from typing import List, Optional
-from datetime import datetime
-from app.models import TriageScoreRequest, SeverityOverrideRequest, IncidentTriageResponse
+from datetime import datetime, timezone
+from typing import Optional
+
+from fastapi import APIRouter, Header, HTTPException
+
+from app.models import SeverityOverrideRequest, TriageScoreRequest
+from app.services import incident_event_bridge, incidents
 
 router = APIRouter(prefix="/api/triage", tags=["Triage System"])
 
 triage_store = {}
+_SEVERITY_RANK = {"critical": 4, "high": 3, "medium": 2, "low": 1}
+
 
 def calculate_severity(payload: TriageScoreRequest) -> str:
-    if payload.incident_type == "digital_arrest" and payload.caller_claims_authority:
+    factors = payload.factors or {}
+    incident_type = str(factors.get("incident_type", "")).lower()
+    caller_claims_authority = bool(factors.get("caller_claims_authority", False))
+    financial_loss_imminent = bool(factors.get("financial_loss_imminent", False))
+    urgency_level = str(factors.get("urgency_level", "")).lower()
+
+    if incident_type == "digital_arrest" and caller_claims_authority:
         return "critical"
-    if payload.financial_loss_imminent or payload.urgency_level == "critical":
+    if financial_loss_imminent or urgency_level == "critical":
         return "critical"
-    if payload.incident_type == "fraud_ring" or payload.urgency_level == "high":
+    if incident_type == "fraud_ring" or urgency_level == "high":
         return "high"
-    if payload.urgency_level == "medium":
+    if urgency_level == "medium":
         return "medium"
     return "low"
 
-@router.post("/score", response_model=IncidentTriageResponse)
-def score_incident(payload: TriageScoreRequest):
-    now = datetime.utcnow().isoformat()
+
+@router.post("/score")
+def score_incident(payload: TriageScoreRequest) -> dict:
+    now = datetime.now(timezone.utc).isoformat()
     auto_sev = calculate_severity(payload)
-    
+    factors = payload.factors or {}
+    rationale = [
+        f"Evaluated incident type: {factors.get('incident_type', 'unspecified')}",
+        f"Urgency level: {factors.get('urgency_level', 'normal')}",
+    ]
+
     entry = {
         "timestamp": now,
         "previous_severity": None,
         "new_severity": auto_sev,
         "updated_by": "SYSTEM_TRIAGE_ENGINE",
         "action_type": "AUTOMATED_TRIAGE",
-        "reason": f"Evaluated incident type: {payload.incident_type}, urgency: {payload.urgency_level}"
+        "reason": "; ".join(rationale),
     }
-    
+
     triage_record = {
         "incident_id": payload.incident_id,
+        "calculated_severity": auto_sev,
         "current_severity": auto_sev,
         "auto_calculated_severity": auto_sev,
+        "confidence": 0.9 if auto_sev == "critical" else 0.78,
+        "priority_rank": _SEVERITY_RANK[auto_sev],
+        "rationale": rationale,
         "is_overridden": False,
-        "history": [entry]
+        "history": [entry],
     }
-    
+
     triage_store[payload.incident_id] = triage_record
     return triage_record
 
-@router.patch("/{incident_id}/override", response_model=IncidentTriageResponse)
+
+@router.patch("/{incident_id}/override")
 def override_severity(
-    incident_id: str, 
+    incident_id: str,
     payload: SeverityOverrideRequest,
-    x_user_role: Optional[str] = Header(None, alias="X-User-Role")
-):
+    x_user_role: Optional[str] = Header(None, alias="X-User-Role"),
+) -> dict:
     if x_user_role not in ["supervisor", "command_officer", "admin"]:
         raise HTTPException(
-            status_code=403, 
-            detail="Unauthorized: Severity overrides are restricted to supervisor and command roles."
+            status_code=403,
+            detail="Unauthorized: Severity overrides are restricted to supervisor and command roles.",
         )
-        
-    if incident_id not in triage_store:
-        raise HTTPException(status_code=404, detail="Incident record not found")
-        
-    record = triage_store[incident_id]
-    now = datetime.utcnow().isoformat()
+
+    record = triage_store.get(incident_id)
+    if record is None:
+        existing_inc = incidents.get_incident(incident_id)
+        if existing_inc is None:
+            raise HTTPException(status_code=404, detail="Incident record not found")
+        base_sev = existing_inc.get("severity", "medium")
+        record = {
+            "incident_id": incident_id,
+            "calculated_severity": base_sev,
+            "current_severity": base_sev,
+            "auto_calculated_severity": base_sev,
+            "confidence": 0.8,
+            "priority_rank": _SEVERITY_RANK.get(base_sev, 2),
+            "rationale": [f"Seeded from canonical incident {incident_id}"],
+            "is_overridden": False,
+            "history": [],
+        }
+        triage_store[incident_id] = record
+
+    now = datetime.now(timezone.utc).isoformat()
     prev_sev = record["current_severity"]
-    
+    bridge_result = incident_event_bridge.on_triage_overridden(
+        incident_id,
+        new_severity=payload.new_severity,
+        actor=payload.officer_id,
+        reason=payload.reason,
+    )
+
     history_entry = {
         "timestamp": now,
         "previous_severity": prev_sev,
         "new_severity": payload.new_severity,
-        "updated_by": payload.supervisor_id,
+        "updated_by": payload.officer_id,
         "action_type": "SUPERVISOR_OVERRIDE",
-        "reason": payload.reason
+        "reason": payload.reason,
     }
-    
+
     record["current_severity"] = payload.new_severity
+    record["calculated_severity"] = payload.new_severity
+    record["priority_rank"] = _SEVERITY_RANK[payload.new_severity]
     record["is_overridden"] = True
+    record["rationale"] = record["rationale"] + [f"Override ({payload.officer_id}): {payload.reason}"]
     record["history"].append(history_entry)
-    
+    record["sla"] = bridge_result.get("sla")
+
     return record
 
-@router.get("/{incident_id}", response_model=IncidentTriageResponse)
-def get_incident_triage(incident_id: str):
+
+@router.get("/{incident_id}")
+def get_incident_triage(incident_id: str) -> dict:
     if incident_id not in triage_store:
         raise HTTPException(status_code=404, detail="Incident record not found")
     return triage_store[incident_id]

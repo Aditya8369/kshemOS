@@ -1,9 +1,9 @@
-"""API router for deterministic offline CRDT batch sync."""
+"""API router for deterministic offline CRDT batch sync reconciled to canonical incidents."""
 
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from app.services.crdt_sync_engine import crdt_sync_engine
+from app.services import incident_event_bridge
 
 router = APIRouter(prefix="/api/incidents", tags=["crdt-sync"])
 
@@ -22,5 +22,5 @@ class CRDTBatchRequest(BaseModel):
 
 @router.post("/crdt-sync")
 def sync_crdt_batch(payload: CRDTBatchRequest) -> dict:
-    """Idempotently apply and merge offline incident mutations."""
-    return crdt_sync_engine.apply_batch([op.model_dump() for op in payload.operations])
+    """Idempotently apply, reconcile into persisted incidents, and broadcast offline mutations."""
+    return incident_event_bridge.reconcile_crdt_batch([op.model_dump() for op in payload.operations])
