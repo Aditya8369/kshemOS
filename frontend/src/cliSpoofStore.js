@@ -436,18 +436,79 @@ export function verifyTelephonyRouteLocally(req) {
 const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
 const API_BASE = `${BASE_URL}/api/cli-spoof`;
 
+const CALL_CHANNELS = ['pstn_gsm', 'whatsapp_voip', 'skype_voip', 'telegram_call', 'sip_trunk', 'unknown'];
+
+/* Frontend form names -> TelephonyRouteVerificationRequest (backend/app/models.py). */
+function toBackendVerifyPayload(payload) {
+  const channel = String(payload.call_channel || payload.signaling_protocol || '').toLowerCase();
+  return {
+    call_id: payload.call_id || undefined,
+    claimed_cli: payload.claimed_cli || payload.caller_cli || '',
+    claimed_entity: payload.claimed_entity || payload.stated_agency || undefined,
+    ...(CALL_CHANNELS.includes(channel) ? { call_channel: channel } : {}),
+    sip_headers: payload.sip_headers || {
+      from_header: payload.sip_from_header || '',
+      p_asserted_identity: payload.sip_p_asserted_identity || '',
+      user_agent: payload.sip_user_agent || '',
+    },
+    carrier_ingress_ip: payload.carrier_ingress_ip || payload.ingress_ip || undefined,
+    audio_latency_ms: payload.audio_latency_ms ?? payload.latency_ms ?? undefined,
+    packet_jitter_ms: payload.packet_jitter_ms ?? payload.jitter_ms ?? undefined,
+    packet_loss_pct: payload.packet_loss_pct ?? undefined,
+  };
+}
+
+/* TelephonyRouteVerificationResponse -> superset shape the view reads
+   (same fields verifyTelephonyRouteLocally emits for the offline path). */
+function toViewVerificationResult(backend) {
+  const telemetry = backend.route_telemetry || {};
+  const circle = backend.trai_circle_info || {};
+  return {
+    ...backend,
+    anomalies: (backend.anomaly_flags || []).map((a) => ({
+      flag_name: a.flag_type,
+      category: a.flag_type,
+      severity: a.severity,
+      description: a.description,
+      statutory_citation: a.statutory_reference,
+    })),
+    confidence_score: backend.spoof_confidence,
+    latency_ms: telemetry.audio_latency_ms,
+    jitter_ms: telemetry.packet_jitter_ms,
+    trai_circle_detected: {
+      circle_name: circle.circle_name,
+      std_code: circle.circle_code,
+      operator: circle.operator,
+    },
+    summary_verdict: backend.warning_banner,
+    investigative_recommendations: backend.recommended_action ? [backend.recommended_action] : [],
+    impersonated_agency: circle.verified_department
+      ? {
+          official_name: circle.verified_department,
+          expected_cli: backend.claimed_cli,
+          category: backend.claimed_entity,
+        }
+      : null,
+    ingress_classification: telemetry.is_simbox_gateway
+      ? 'UNAUTHORIZED_GSM_SIM_BOX'
+      : telemetry.is_international_ingress
+        ? 'OFFSHORE_VOIP_TRUNK'
+        : 'DOMESTIC_PSTN_FIXED',
+  };
+}
+
 export async function verifyCliRouteApi(payload) {
   try {
     const res = await fetch(`${API_BASE}/verify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(toBackendVerifyPayload(payload)),
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || `Server error: ${res.status}`);
     }
-    return await res.json();
+    return toViewVerificationResult(await res.json());
   } catch (err) {
     return verifyTelephonyRouteLocally(payload);
   }

@@ -736,8 +736,8 @@ export default function CliSpoofDetectorView() {
                       <th className="py-3 px-4">Triage ID</th>
                       <th className="py-3 px-4">Spoofed CLI</th>
                       <th className="py-3 px-4">Ingress IP / Type</th>
-                      <th className="py-3 px-4">Carrier Legitimacy</th>
-                      <th className="py-3 px-4">Threat Tier</th>
+                      <th className="py-3 px-4">Gateway Signature</th>
+                      <th className="py-3 px-4">Spoof Type</th>
                       <th className="py-3 px-4">Status</th>
                       <th className="py-3 px-4 text-right">Officer Actions</th>
                     </tr>
@@ -756,31 +756,25 @@ export default function CliSpoofDetectorView() {
                             {inc.triage_id}
                           </td>
                           <td className="py-3 px-4">
-                            <div className="font-mono font-bold text-white">{inc.caller_cli}</div>
-                            {inc.stated_agency && (
+                            <div className="font-mono font-bold text-white">{inc.claimed_cli}</div>
+                            {inc.target_agency_spoofed && (
                               <div className="text-[10px] text-[var(--mist)] truncate max-w-[160px]">
-                                {inc.stated_agency}
+                                {inc.target_agency_spoofed}
                               </div>
                             )}
                           </td>
                           <td className="py-3 px-4">
-                            <div className="font-mono text-xs">{inc.ingress_ip}</div>
+                            <div className="font-mono text-xs">{inc.carrier_ingress_ip}</div>
                             <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-[var(--mist)]">
-                              {inc.ingress_classification}
+                              {inc.ingress_country}
                             </span>
                           </td>
-                          <td className="py-3 px-4 font-mono font-bold">
-                            <span className={inc.carrier_legitimacy_score < 40 ? 'text-red-400' : 'text-amber-400'}>
-                              {inc.carrier_legitimacy_score}%
-                            </span>
+                          <td className="py-3 px-4 font-mono text-xs">
+                            {inc.gateway_signature}
                           </td>
                           <td className="py-3 px-4">
-                            <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold ${
-                              inc.threat_tier === 'CRITICAL'
-                                ? 'bg-red-950 text-red-300 border border-red-800'
-                                : 'bg-orange-950 text-orange-300 border border-orange-800'
-                            }`}>
-                              {inc.threat_tier}
+                            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-orange-950 text-orange-300 border border-orange-800">
+                              {inc.spoof_type}
                             </span>
                           </td>
                           <td className="py-3 px-4">
