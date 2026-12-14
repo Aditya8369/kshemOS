@@ -90,7 +90,12 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
     setCaseIntegrityLoading(true);
     try {
       const base = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
-      const res = await fetch(`${base}/api/evidence/cases/${encodeURIComponent(targetCase)}/verify-integrity`);
+      const officerToken =
+        globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
+      const authHeaders = officerToken ? { Authorization: `Bearer ${officerToken}` } : {};
+      const res = await fetch(`${base}/api/evidence/cases/${encodeURIComponent(targetCase)}/verify-integrity`, {
+        headers: { ...authHeaders },
+      });
       if (res.ok) {
         setCaseIntegrityResult(await res.json());
         setCaseIntegrityLoading(false);
@@ -116,7 +121,12 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
     setCourtBundleDownloading(true);
     try {
       const base = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
-      const res = await fetch(`${base}/api/evidence/cases/${encodeURIComponent(targetCase)}/court-bundle`);
+      const officerToken =
+        globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
+      const authHeaders = officerToken ? { Authorization: `Bearer ${officerToken}` } : {};
+      const res = await fetch(`${base}/api/evidence/cases/${encodeURIComponent(targetCase)}/court-bundle`, {
+        headers: { ...authHeaders },
+      });
       if (res.ok) {
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);

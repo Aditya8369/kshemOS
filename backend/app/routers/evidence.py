@@ -416,19 +416,27 @@ def bind_tsa_timestamp_endpoint(
 
 
 @router.get("/cases/{case_id}/verify-integrity")
-def verify_case_integrity_endpoint(case_id: str):
+def verify_case_integrity_endpoint(
+    case_id: str,
+    principal: Principal = Depends(get_current_principal),
+):
     """
     Recompute and validate every exhibit's SHA-256 hash against the immutable audit chain.
     """
+    _require_case_access(case_id, principal)
     return evidence_service.verify_case_evidence_integrity(case_id)
 
 
 @router.get("/cases/{case_id}/court-bundle")
-def download_case_court_bundle_endpoint(case_id: str):
+def download_case_court_bundle_endpoint(
+    case_id: str,
+    principal: Principal = Depends(get_current_principal),
+):
     """
     Assemble exhibits, JSON manifest, custody log, and Section 63 BSA certificate
     into a downloadable ZIP archive.
     """
+    _require_case_access(case_id, principal)
     zip_bytes = evidence_service.build_case_court_bundle_zip(case_id)
     return Response(
         content=zip_bytes,
