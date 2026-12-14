@@ -11,6 +11,10 @@ const drawer = readFileSync(
 );
 
 test('every drawer gateway fetch sends the officer bearer token', () => {
+  // The shared helper must construct a real Bearer credential.
+  assert.match(drawer, /Authorization: `Bearer \$\{token\}`/);
+  assert.match(drawer, /kshemos\.officer-api-token/);
+
   const callSites = [
     '/api/v1/1930/queue',
     '/api/cfcfrms/outbox',
@@ -25,9 +29,8 @@ test('every drawer gateway fetch sends the officer bearer token', () => {
     const window = drawer.slice(Math.max(0, idx - 600), idx + 500);
     assert.match(
       window,
-      /Authorization/,
-      `${marker} fetch must send Authorization`,
+      /authHeaders\(\)/,
+      `${marker} fetch must send authHeaders() (Bearer token)`,
     );
   }
-  assert.match(drawer, /kshemos\.officer-api-token/);
 });
