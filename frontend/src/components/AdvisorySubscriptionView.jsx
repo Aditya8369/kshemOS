@@ -63,7 +63,6 @@ export default function AdvisorySubscriptionView({ setActiveView }) {
 
   // Summary & Officer Directory State
   const [summary, setSummary] = useState(null);
-  const [officerBadge, setOfficerBadge] = useState('BADGE-CMD-701');
   const [restrictedSubscribers, setRestrictedSubscribers] = useState(null);
   const [officerAccessError, setOfficerAccessError] = useState(null);
   const [loadingOfficer, setLoadingOfficer] = useState(false);
@@ -208,7 +207,7 @@ export default function AdvisorySubscriptionView({ setActiveView }) {
     setOfficerAccessError(null);
     setLoadingOfficer(true);
     try {
-      const list = await fetchRestrictedSubscribersApi(officerBadge);
+      const list = await fetchRestrictedSubscribersApi();
       setRestrictedSubscribers(list);
     } catch (err) {
       setOfficerAccessError(err.message || 'Access restricted.');
@@ -887,13 +886,6 @@ export default function AdvisorySubscriptionView({ setActiveView }) {
             </div>
 
             <div className="flex items-center gap-2">
-              <input
-                type="text"
-                value={officerBadge}
-                onChange={(e) => setOfficerBadge(e.target.value)}
-                placeholder="Officer Badge (e.g. BADGE-CMD-701)"
-                className="px-3 py-1.5 text-xs font-mono rounded-xl border border-slate-300 text-slate-800"
-              />
               <button
                 type="button"
                 onClick={handleFetchOfficerSubscribers}

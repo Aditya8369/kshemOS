@@ -413,11 +413,10 @@ export async function fetchSubscriberSummaryApi() {
   }
 }
 
-export async function fetchRestrictedSubscribersApi(officerBadge) {
+export async function fetchRestrictedSubscribersApi() {
+  const token = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
   const res = await fetch(`${BASE_URL}/api/advisory-subscriptions/subscribers`, {
-    headers: {
-      'X-Officer-Badge': officerBadge || 'BADGE-CMD-701',
-    },
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
   if (!res.ok) {
     const errData = await res.json().catch(() => ({}));
@@ -427,9 +426,13 @@ export async function fetchRestrictedSubscribersApi(officerBadge) {
 }
 
 export async function dispatchAdvisoryToSubscribersApi(advisoryId, forceRetry = false) {
+  const token = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
   const res = await fetch(
     `${BASE_URL}/api/advisory-subscriptions/dispatch/${advisoryId}?force_retry=${forceRetry}`,
-    { method: 'POST' }
+    {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    }
   );
   if (!res.ok) {
     const errData = await res.json().catch(() => ({}));
