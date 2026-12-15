@@ -1,8 +1,9 @@
-﻿
+
 import { useState } from 'react';
 import { analyzeScamTranscript } from '../api';
 import RuleCoverageView from './RuleCoverageView';
 import { recordRuleAnalysis } from '../ruleCoverageStore';
+import { buildScamAnalysisSummary } from '../scamAnalysisSummary';
 
 const featureCards = [
   {
@@ -62,6 +63,7 @@ export default function ScamIntelligencePage({ setActiveView }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [expandedEvidence, setExpandedEvidence] = useState(null);
+  const [copyStatus, setCopyStatus] = useState('');
 
   async function runAnalysis() {
     setError(null);
@@ -74,6 +76,7 @@ export default function ScamIntelligencePage({ setActiveView }) {
         callerClaimsToBe: claim,
       });
       setResult(res);
+      setCopyStatus('');
       recordRuleAnalysis(res.rule_coverage?.matched_rule_ids || []);
     } catch (e) {
       setError(e.message);
@@ -84,6 +87,22 @@ export default function ScamIntelligencePage({ setActiveView }) {
   }
 
   const evidenceSpans = result?.evidence_spans || [];
+
+  async function copyAnalysisResults() {
+    setCopyStatus('');
+
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+
+      const summary = buildScamAnalysisSummary(result, evidenceSpans);
+      await navigator.clipboard.writeText(summary);
+      setCopyStatus('Analysis summary copied successfully.');
+    } catch {
+      setCopyStatus('Unable to copy results. Please check clipboard permissions.');
+    }
+  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8 sm:space-y-10 w-full">
@@ -151,6 +170,20 @@ export default function ScamIntelligencePage({ setActiveView }) {
           <h2 className="text-xs font-mono uppercase tracking-[0.25em] text-[var(--ink-text)]/70 mb-3 font-semibold">Intelligence Results</h2>
           {result ? (
             <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={copyAnalysisResults}
+                  className="rounded-xl border border-[var(--paper-line)] bg-white px-4 py-2 text-sm font-semibold text-[var(--ink)] transition hover:border-[var(--saffron)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--saffron)]"
+                >
+                  Copy analysis results
+                </button>
+                {copyStatus && (
+                  <p role="status" aria-live="polite" className="text-sm text-[var(--ink)]">
+                    {copyStatus}
+                  </p>
+                )}
+              </div>
               <div className="rounded-3xl bg-white p-4">
                 <div className="text-sm font-semibold text-[var(--ink)]">
                   Risk band
