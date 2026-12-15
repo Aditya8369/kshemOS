@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Loader2, CheckCircle2 } from 'lucide-react';
 
 import RiskGauge from './RiskGauge';
+import { validateCitizenReport } from '../citizenReportValidation.js';
 
 import { REGIONS } from '../incidentDashboard';
 import { loadJson, saveJson } from '../secureDraftStore.js';
@@ -528,6 +529,7 @@ function ReportForm({ addReport }) {
   const [error, setError] = useState(null);
   const [emailStatus, setEmailStatus] = useState(null);
   const [referenceStatus, setReferenceStatus] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
 
   function resetForm() {
     setName('');
@@ -540,15 +542,22 @@ function ReportForm({ addReport }) {
     setError(null);
     setEmailStatus(null);
     setReferenceStatus('');
+    setFieldErrors({});
   }
 
   async function submit() {
-    if (!name.trim() || !description.trim()) {
-      setError('Please enter your name and report description.');
-      return;
-    }
-    if (!region) {
-      setError('Please select your region so the report reaches the right cyber desk.');
+    const validationErrors = validateCitizenReport({
+      name,
+      email,
+      category,
+      region,
+      description,
+    });
+
+    setFieldErrors(validationErrors);
+
+    if (Object.keys(validationErrors).length > 0) {
+      setError('Please correct the highlighted fields before submitting.');
       return;
     }
 
@@ -624,8 +633,8 @@ function ReportForm({ addReport }) {
   return (
     <SectionCard eyebrow="Zero-Click Reporting" title="File a report">
       <div className="grid sm:grid-cols-2 gap-3 mb-2">
-        <input disabled={loading} className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed" placeholder="Your name" aria-label="Your full name" value={name} onChange={(e) => setName(e.target.value)} />
-        <input disabled={loading} className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed" placeholder="Your email for confirmation" aria-label="Your email address for confirmation" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <input disabled={loading} className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed" placeholder="Your name" aria-label="Your full name" value={name} maxLength={100} aria-invalid={Boolean(fieldErrors.name)} onChange={(e) => { setName(e.target.value); setFieldErrors((prev) => ({ ...prev, name: "" })); }} />{fieldErrors.name && <p role="alert" className="text-xs text-red-600">{fieldErrors.name}</p>}
+        <input disabled={loading} className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed" placeholder="Your email for confirmation" aria-label="Your email address for confirmation" type="email" value={email} aria-invalid={Boolean(fieldErrors.email)} onChange={(e) => { setEmail(e.target.value); setFieldErrors((prev) => ({ ...prev, email: "" })); }} />{fieldErrors.email && <p role="alert" className="text-xs text-red-600">{fieldErrors.email}</p>}
       </div>
 
       <label className="flex items-start gap-2 text-sm mt-2">
@@ -634,21 +643,24 @@ function ReportForm({ addReport }) {
       </label>
 
       <div className="grid sm:grid-cols-2 gap-3 mb-2 mt-3">
-        <select disabled={loading} value={category} onChange={(e) => setCategory(e.target.value)} aria-label="Incident category" className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed">
+        <select disabled={loading} value={category} onChange={(e) => { setCategory(e.target.value); setFieldErrors((prev) => ({ ...prev, category: "" })); }} aria-invalid={Boolean(fieldErrors.category)} aria-label="Incident category" className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed">
           <option value="scam_call">Digital arrest / scam call</option>
           <option value="counterfeit">Counterfeit currency</option>
           <option value="fraud_tx">Fraudulent transaction</option>
           <option value="other">Other</option>
         </select>
-        <select disabled={loading} value={region} onChange={(e) => setRegion(e.target.value)} aria-label="Your region" className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed">
+        {fieldErrors.category && <p role="alert" className="text-xs text-red-600">{fieldErrors.category}</p>}
+        <select disabled={loading} value={region} onChange={(e) => { setRegion(e.target.value); setFieldErrors((prev) => ({ ...prev, region: "" })); }} aria-invalid={Boolean(fieldErrors.region)} aria-label="Your region" className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed">
           <option value="">Select your region</option>
           {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
+        {fieldErrors.region && <p role="alert" className="text-xs text-red-600">{fieldErrors.region}</p>}
       </div>
 
-      <textarea disabled={loading} className="w-full h-20 rounded-lg border border-[var(--paper-line)] p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] disabled:opacity-50 disabled:cursor-not-allowed" placeholder="What happened?" aria-label="Describe what happened" value={description} onChange={(e) => setDescription(e.target.value)} />
+      <textarea disabled={loading} className="w-full h-20 rounded-lg border border-[var(--paper-line)] p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] disabled:opacity-50 disabled:cursor-not-allowed" placeholder="What happened?" aria-label="Describe what happened" aria-invalid={Boolean(fieldErrors.description)} minLength={20} maxLength={2000} value={description} onChange={(e) => { setDescription(e.target.value); setFieldErrors((prev) => ({ ...prev, description: "" })); }} />{fieldErrors.description && <p role="alert" className="text-xs text-red-600 mt-1">{fieldErrors.description}</p>}
 
-      <button type="button" onClick={submit} disabled={loading} aria-busy={loading} aria-label={loading ? 'Submitting citizen report...' : 'Submit citizen report'} className="mt-2 bg-[var(--saffron)] hover:opacity-90 text-white rounded-full px-5 py-2.5 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer min-h-[44px] inline-flex items-center justify-center gap-2 focus-visible:ring-2 focus-visible:ring-[var(--ink)] transition-all">
+      
+     <button type="button" onClick={submit} disabled={loading} aria-busy={loading} aria-label={loading ? 'Submitting citizen report...' : 'Submit citizen report'} className="mt-2 bg-[var(--saffron)] hover:opacity-90 text-white rounded-full px-5 py-2.5 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer min-h-[44px] inline-flex items-center justify-center gap-2 focus-visible:ring-2 focus-visible:ring-[var(--ink)] transition-all">
         {loading ? <><Loader2 className="w-4 h-4 animate-spin text-white" aria-hidden="true" /><span>Submitting…</span></> : <span>Submit report</span>}
       </button>
 
