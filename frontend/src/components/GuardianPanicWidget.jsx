@@ -3,6 +3,7 @@ import {
     addGuardianContact,
     deleteGuardianContact,
     dispatchSilentSosAlert,
+    exchangeCitizenToken,
     fetchGuardians,
     fetchSosHistory,
     getGuardianToken,
@@ -54,9 +55,20 @@ export default function GuardianPanicWidget({
         };
     }, [connected]);
 
-    function changeConnection(token) {
-        setGuardianToken(token);
-        setConnected(Boolean(token));
+    async function changeConnection(token) {
+        const entered = String(token || "").trim();
+        if (entered) {
+            try {
+                // Prefer a minted citizen JWT; fall back to the pasted
+                // credential itself (valid if it already is a citizen token).
+                await exchangeCitizenToken(entered);
+            } catch {
+                setGuardianToken(entered);
+            }
+        } else {
+            setGuardianToken("");
+        }
+        setConnected(Boolean(getGuardianToken()));
         setTokenInput("");
         setGuardians([]);
         setAlerts([]);
