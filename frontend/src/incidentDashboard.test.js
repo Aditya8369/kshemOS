@@ -165,6 +165,40 @@ test('filters the drill-down list without losing active-only scope', () => {
   assert.deepEqual(filterIncidents(incidents, { region: 'South', query: 'electricity' }, NOW), [], 'returns empty array when filters match no incidents');
 });
 
+test('searches incidents by report ID and description case-insensitively', () => {
+  const incidents = [
+    incident({
+      id: 'INC-101',
+      report_id: 'RPT-ABC-123',
+      description: 'Online banking fraud complaint',
+    }),
+    incident({
+      id: 'INC-102',
+      report_id: 'RPT-XYZ-456',
+      description: 'Fake investment scheme',
+    }),
+  ];
+
+  assert.deepEqual(
+    filterIncidents(incidents, { query: 'rpt-abc-123' }, NOW).map((i) => i.id),
+    ['INC-101']
+  );
+
+  assert.deepEqual(
+    filterIncidents(incidents, { query: '  RPT-XYZ-456  ' }, NOW).map((i) => i.id),
+    ['INC-102']
+  );
+
+  assert.deepEqual(
+    filterIncidents(incidents, { query: 'ONLINE BANKING FRAUD' }, NOW).map((i) => i.id),
+    ['INC-101']
+  );
+
+  assert.deepEqual(
+    filterIncidents(incidents, { query: '   ' }, NOW).map((i) => i.id),
+    ['INC-101', 'INC-102']
+  );
+});
 test('creates new incidents from citizen reports with no response yet', () => {
   const created = createIncident(
     { category: 'scam_call', description: 'CBI caller says I am under digital arrest. He wants money.', region: 'West Zone', report_id: 'RPT-1' },
