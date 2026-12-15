@@ -356,3 +356,32 @@ export function formatDuration(minutes) {
   const m = minutes % 60;
   return m ? `${h}h ${m}m` : `${h}h`;
 }
+
+const CSV_HEADERS = ['Report ID', 'Incident Type', 'Severity', 'Status', 'Timestamp'];
+
+function escapeCsvValue(value) {
+  return `"${String(value ?? '').replace(/"/g, '""')}"`;
+}
+
+export function incidentsToCsv(incidents = []) {
+  const rows = incidents.map((incident) => {
+    const timestamp = incident.opened_at == null
+      ? ''
+      : (() => {
+          const date = new Date(incident.opened_at);
+          return Number.isNaN(date.getTime()) ? String(incident.opened_at) : date.toISOString();
+        })();
+
+    return [
+      incident.report_id,
+      incident.category,
+      incident.severity,
+      incident.status,
+      timestamp,
+    ];
+  });
+
+  return [CSV_HEADERS, ...rows]
+    .map((row) => row.map(escapeCsvValue).join(','))
+    .join('\r\n');
+}
