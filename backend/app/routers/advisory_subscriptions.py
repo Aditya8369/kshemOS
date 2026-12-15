@@ -7,8 +7,10 @@ Implements Issue #43:
 - Restricted subscriber directory for DPDP privacy compliance.
 - Idempotent notification dispatch for published advisories.
 """
-from fastapi import APIRouter, HTTPException, Header, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from typing import List, Optional, Dict, Any
+
+from app.security import Principal, get_current_principal, require_principal_roles
 
 from app.models import (
     AdvisorySubscriptionCreate,
@@ -104,19 +106,17 @@ def get_subscriber_summary():
 
 @router.get("/subscribers", response_model=List[AdvisorySubscriptionResponse])
 def list_subscribers(
-    x_officer_badge: Optional[str] = Header(None, alias="X-Officer-Badge"),
-    authorization: Optional[str] = Header(None),
+    principal: Principal = Depends(get_current_principal),
 ):
     """
     Restricted directory of citizen subscribers.
-    Access is strictly limited to authorized officers and commanders to prevent PII harvesting.
+    Access requires a verified principal (officer token); badge headers
+    are not credentials.
     """
-    officer_badge = x_officer_badge or (authorization if authorization and "Bearer" not in authorization else None)
-    if not officer_badge and authorization and "Bearer " in authorization:
-        officer_badge = "OFF-AUTH-BEARER"
-
     try:
-        subscribers = sub_service.list_subscribers(officer_badge=officer_badge)
+        subscribers = sub_service.list_subscribers(
+            officer_badge=principal.subject or principal.officer_id or "officer"
+        )
         return [AdvisorySubscriptionResponse(**s) for s in subscribers]
     except PermissionError as err:
         raise HTTPException(status_code=403, detail=str(err))
@@ -126,6 +126,9 @@ def list_subscribers(
 def dispatch_advisory_to_subscribers(
     advisory_id: str,
     force_retry: bool = Query(False, description="Force retry failed or prior deliveries"),
+    principal: Principal = Depends(
+        require_principal_roles("supervisor", "commander", "command_officer", "admin")
+    ),
 ):
     """
     Dispatches a verified published advisory to matching email subscribers.

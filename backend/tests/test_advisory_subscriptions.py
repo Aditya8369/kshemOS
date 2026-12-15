@@ -17,6 +17,18 @@ from app.main import app
 from app.services import advisory_subscriptions as sub_service
 from app.services.emergency_broadcast import default_broadcast_engine
 
+SUPERVISOR_TOKEN = "advisory-legacy-supervisor-token-0123"
+SUP_HEADERS = {"Authorization": f"Bearer {SUPERVISOR_TOKEN}"}
+
+
+@pytest.fixture(autouse=True)
+def auth_env(monkeypatch):
+    monkeypatch.setenv(
+        "KSHEMOS_ACCESS_TOKENS",
+        '{"%s":{"subject":"sup-legacy","role":"supervisor","jurisdictions":["*"]}}' % SUPERVISOR_TOKEN,
+    )
+
+
 @pytest.fixture
 def client():
     with TestClient(app) as c:
@@ -122,7 +134,7 @@ def test_draft_advisories_never_sent_publicly(client):
     assert adv["status"] == "draft"
 
     # Attempt to dispatch draft advisory to public subscribers
-    dispatch_res = client.post(f"/api/advisory-subscriptions/dispatch/{adv_id}")
+    dispatch_res = client.post(f"/api/advisory-subscriptions/dispatch/{adv_id}", headers=SUP_HEADERS)
     assert dispatch_res.status_code == 403
     assert "Draft or unapproved advisory cannot be dispatched" in dispatch_res.json()["detail"]
 
@@ -162,7 +174,7 @@ def test_expired_advisories_marked_and_excluded(client):
     }
 
     # Attempt to dispatch expired advisory
-    dispatch_res = client.post(f"/api/advisory-subscriptions/dispatch/{expired_adv_id}")
+    dispatch_res = client.post(f"/api/advisory-subscriptions/dispatch/{expired_adv_id}", headers=SUP_HEADERS)
     assert dispatch_res.status_code == 400
     assert "has expired" in dispatch_res.json()["detail"]
 
@@ -189,14 +201,14 @@ def test_retries_do_not_create_duplicate_notifications(client):
     adv["expires_at"] = (datetime.now(timezone.utc) + timedelta(hours=48)).isoformat()
 
     # First dispatch
-    res1 = client.post(f"/api/advisory-subscriptions/dispatch/{adv_id}")
+    res1 = client.post(f"/api/advisory-subscriptions/dispatch/{adv_id}", headers=SUP_HEADERS)
     assert res1.status_code == 200
     data1 = res1.json()
     assert data1["sent_count"] >= 1
     assert data1["duplicate_prevented_count"] == 0
 
     # Second dispatch (retry scenario)
-    res2 = client.post(f"/api/advisory-subscriptions/dispatch/{adv_id}")
+    res2 = client.post(f"/api/advisory-subscriptions/dispatch/{adv_id}", headers=SUP_HEADERS)
     assert res2.status_code == 200
     data2 = res2.json()
     # No new sends, previous sends counted as duplicate prevented
@@ -210,7 +222,7 @@ def test_email_payload_contains_links_and_metadata(client):
     adv = default_broadcast_engine.advisories[adv_id]
     adv["status"] = "published"
 
-    res = client.post(f"/api/advisory-subscriptions/dispatch/{adv_id}")
+    res = client.post(f"/api/advisory-subscriptions/dispatch/{adv_id}", headers=SUP_HEADERS)
     assert res.status_code == 200
     dispatches = res.json()["dispatches"]
     assert len(dispatches) > 0
@@ -228,16 +240,22 @@ def test_email_payload_contains_links_and_metadata(client):
 
 
 def test_restricted_subscriber_list_access(client):
-    """Subscriber list is restricted to authorized officers; unauthenticated access returns 403."""
-    # Unauthenticated / citizen query
+    """Subscriber list requires a verified principal; badge headers are not credentials."""
+    # Unauthenticated query
     res = client.get("/api/advisory-subscriptions/subscribers")
-    assert res.status_code == 403
-    assert "Access Restricted" in res.json()["detail"]
+    assert res.status_code == 401
 
-    # Authorized officer query
-    res_auth = client.get(
+    # Fake badge header no longer unlocks the directory
+    res_fake = client.get(
         "/api/advisory-subscriptions/subscribers",
         headers={"X-Officer-Badge": "BADGE-CMD-701"},
+    )
+    assert res_fake.status_code == 401
+
+    # Authorized officer query (bearer principal)
+    res_auth = client.get(
+        "/api/advisory-subscriptions/subscribers",
+        headers=SUP_HEADERS,
     )
     assert res_auth.status_code == 200
     subscribers = res_auth.json()
