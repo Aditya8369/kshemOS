@@ -13,9 +13,19 @@ export function analyzeOTPRequest({ message = '', sender = '' } = {}) {
     signals.push({ type: 'otp_request', detail: 'The message asks for an OTP or verification code', severity: 'critical' });
   }
 
+  if (/mpin|upi\s*pin|cvv|atm\s*pin/i.test(lowered)) {
+    score += 30;
+    signals.push({ type: 'pin_request', detail: 'The message asks for a secret PIN or CVV', severity: 'critical' });
+  }
+
   if (/sim swap|swap|port out|porting/i.test(lowered)) {
     score += 20;
     signals.push({ type: 'sim_swap', detail: 'The message mentions SIM swap or number porting', severity: 'high' });
+  }
+
+  if (/kyc|account\s*(blocked|suspended)|customer\s*care|telecom/i.test(lowered)) {
+    score += 15;
+    signals.push({ type: 'impersonation', detail: 'The message uses bank or telecom impersonation cues', severity: 'high' });
   }
 
   if (/urgent|immediately|now|today/i.test(lowered)) {
