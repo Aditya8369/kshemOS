@@ -307,6 +307,7 @@ export function filterIncidents(incidents, filters = {}, now = Date.now()) {
       return (
         i.title?.toLowerCase().includes(q) ||
         i.id?.toLowerCase().includes(q) ||
+        String(i.report_id || '').toLowerCase().includes(q) ||
         i.description?.toLowerCase().includes(q) ||
         i.region?.toLowerCase().includes(q) ||
         i.severity?.toLowerCase().includes(q) ||

@@ -166,6 +166,41 @@ test('filters the drill-down list without losing active-only scope', () => {
   assert.deepEqual(filterIncidents(incidents, { region: 'South', query: 'electricity' }, NOW), [], 'returns empty array when filters match no incidents');
 });
 
+test('searches incidents by report ID and description case-insensitively', () => {
+  const incidents = [
+    incident({
+      id: 'INC-101',
+      report_id: 'RPT-ABC-123',
+      description: 'Online banking fraud complaint',
+    }),
+    incident({
+      id: 'INC-102',
+      report_id: 'RPT-XYZ-456',
+      description: 'Fake investment scheme',
+    }),
+  ];
+
+  assert.deepEqual(
+    filterIncidents(incidents, { query: 'rpt-abc-123' }, NOW).map((i) => i.id),
+    ['INC-101']
+  );
+
+  assert.deepEqual(
+    filterIncidents(incidents, { query: '  RPT-XYZ-456  ' }, NOW).map((i) => i.id),
+    ['INC-102']
+  );
+
+  assert.deepEqual(
+    filterIncidents(incidents, { query: 'ONLINE BANKING FRAUD' }, NOW).map((i) => i.id),
+    ['INC-101']
+  );
+
+  assert.deepEqual(
+    filterIncidents(incidents, { query: '   ' }, NOW).map((i) => i.id),
+    ['INC-101', 'INC-102']
+  );
+});
+
 test('creates new incidents from citizen reports with no response yet', () => {
   const created = createIncident(
     { category: 'scam_call', description: 'CBI caller says I am under digital arrest. He wants money.', region: 'West Zone', report_id: 'RPT-1' },
@@ -306,6 +341,7 @@ test('sorts active incidents by newest, oldest and priority', () => {
     ['critical', 'old', 'new']
   );
 });
+
 test('exports incident records as correctly escaped CSV', () => {
   const incidents = [
     incident({
@@ -337,5 +373,60 @@ test('returns CSV headers when there are no incidents', () => {
   assert.equal(
     incidentsToCsv([]),
     '"Report ID","Incident Type","Severity","Status","Timestamp"'
+  );
+});
+
+// Issue #327: explicit severity and status filter coverage.
+test('filters independently by every severity level', () => {
+  const severities = ['critical', 'high', 'medium', 'low'];
+  const incidents = severities.map((severity) =>
+    incident({ id: severity, severity })
+  );
+
+  for (const severity of severities) {
+    assert.deepEqual(
+      filterIncidents(incidents, { severity }, NOW).map((i) => i.id),
+      [severity],
+      `only ${severity} incidents should be returned`
+    );
+  }
+});
+
+test('filters independently by every active incident status', () => {
+  const statuses = ['new', 'triaged', 'in_progress', 'escalated'];
+  const incidents = [
+    ...statuses.map((status) => incident({ id: status, status })),
+    incident({ id: 'resolved', status: 'resolved', resolved_at: NOW }),
+  ];
+
+  for (const status of statuses) {
+    assert.deepEqual(
+      filterIncidents(incidents, { status }, NOW).map((i) => i.id),
+      [status],
+      `only ${status} incidents should be returned`
+    );
+  }
+
+  assert.deepEqual(
+    filterIncidents(incidents, { status: 'resolved' }, NOW),
+    [],
+    'resolved incidents must remain outside the active incident feed'
+  );
+});
+
+test('combines severity and status filters using AND logic', () => {
+  const incidents = [
+    incident({ id: 'a', severity: 'critical', status: 'new' }),
+    incident({ id: 'b', severity: 'critical', status: 'triaged' }),
+    incident({ id: 'c', severity: 'low', status: 'new' }),
+    incident({ id: 'd', severity: 'high', status: 'escalated' }),
+  ];
+
+  assert.deepEqual(
+    filterIncidents(incidents, {
+      severity: 'critical',
+      status: 'new',
+    }, NOW).map((i) => i.id),
+    ['a']
   );
 });
