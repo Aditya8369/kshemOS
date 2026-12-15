@@ -56,6 +56,8 @@ const KNOWN_SHORTCODES = {
 const PHISHING_URL_PATTERNS = [
   /(?:tinyurl|bit\.ly|t\.co|rb\.gy|shorturl|is\.gd|ow\.ly|short\.link|cli\.gs|u\.to|short\.to|shorten\.link|tiny\.cc|qr\.ae|adf\.ly|shorte\.st|bc\.vc)\/[a-zA-Z0-9]+/gi,
   /https?:\/\/\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\/[^\s]+/gi,
+  /https?:\/\/[^\s]*xn--[^\s]*/gi,
+  /https?:\/\/[^\s]+\.apk(?:\?[^\s]*)?/gi,
   /https?:\/\/[^\s]*\.(xyz|top|club|online|site|live|work|download|review|date|win|bid|trade|webcam|science|party|racing|gdn|loan|click|link|download|country|men|mom|rest|space|site|website|press|host|fun|store|cloud)/gi,
 ];
 
