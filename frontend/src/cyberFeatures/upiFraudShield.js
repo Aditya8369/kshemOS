@@ -47,12 +47,15 @@ function normalize(text) {
 }
 
 function parseUPIId(upiId) {
-  if (!upiId) return null;
-  const parts = upiId.split('@');
+  if (!upiId || typeof upiId !== 'string') return null;
+  const trimmed = upiId.trim();
+  const parts = trimmed.split('@');
+  const isValidFormat = parts.length === 2 && parts[0].length > 0 && parts[1].length > 0;
   return {
-    username: parts[0],
-    handle: parts[1] || 'unknown',
-    full: upiId,
+    username: parts[0] || '',
+    handle: parts.length === 2 ? parts[1] : 'unknown',
+    full: trimmed,
+    isValidFormat,
   };
 }
 

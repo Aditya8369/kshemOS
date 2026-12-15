@@ -94,7 +94,15 @@ def mask_pan(raw: str) -> str:
     clean = raw.strip().upper()
     if len(clean) == 10:
         return f"{clean[:5]}****{clean[-1]}"
-    return "ABCDE****X"
+    return "XXXXX****X"
+
+
+def mask_ifsc(raw: str) -> str:
+    """Mask 11-character IFSC code, preserving bank prefix and last 2 characters."""
+    clean = raw.strip().upper()
+    if len(clean) == 11 and re.match(r"^[A-Z]{4}0[A-Z0-9]{6}$", clean):
+        return f"{clean[:5]}****{clean[-2:]}"
+    return "XXXX0****XX"
 
 
 def mask_bank_account(raw: str) -> str:

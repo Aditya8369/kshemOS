@@ -307,6 +307,7 @@ export function filterIncidents(incidents, filters = {}, now = Date.now()) {
       return (
         i.title?.toLowerCase().includes(q) ||
         i.id?.toLowerCase().includes(q) ||
+        String(i.report_id || '').toLowerCase().includes(q) ||
         i.description?.toLowerCase().includes(q) ||
         i.region?.toLowerCase().includes(q) ||
         i.severity?.toLowerCase().includes(q) ||
@@ -354,4 +355,33 @@ export function formatDuration(minutes) {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return m ? `${h}h ${m}m` : `${h}h`;
+}
+
+const CSV_HEADERS = ['Report ID', 'Incident Type', 'Severity', 'Status', 'Timestamp'];
+
+function escapeCsvValue(value) {
+  return `"${String(value ?? '').replace(/"/g, '""')}"`;
+}
+
+export function incidentsToCsv(incidents = []) {
+  const rows = incidents.map((incident) => {
+    const timestamp = incident.opened_at == null
+      ? ''
+      : (() => {
+          const date = new Date(incident.opened_at);
+          return Number.isNaN(date.getTime()) ? String(incident.opened_at) : date.toISOString();
+        })();
+
+    return [
+      incident.report_id,
+      incident.category,
+      incident.severity,
+      incident.status,
+      timestamp,
+    ];
+  });
+
+  return [CSV_HEADERS, ...rows]
+    .map((row) => row.map(escapeCsvValue).join(','))
+    .join('\r\n');
 }
