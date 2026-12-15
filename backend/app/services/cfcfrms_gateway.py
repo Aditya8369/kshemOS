@@ -9,10 +9,11 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 
+from app.security import Principal, get_current_principal, require_principal_roles
 from app.services.persistence import CFCFRMSOutboxRecord, get_session
 
 
@@ -406,7 +407,10 @@ async def preview_normalized_payload(incident: KshemOSIncidentPayload) -> CFCFRM
 
 
 @cfcfrms_router.post("/complaints", response_model=TicketLifecycleRecord, status_code=status.HTTP_201_CREATED)
-async def register_1930_complaint(incident: KshemOSIncidentPayload) -> TicketLifecycleRecord:
+async def register_1930_complaint(
+    incident: KshemOSIncidentPayload,
+    principal: Principal = Depends(get_current_principal),
+) -> TicketLifecycleRecord:
     """Normalizes a kshemOS incident and dispatches it to the 1930 CFCFRMS gateway."""
     return await gateway_client.submit_normalized_complaint(incident)
 
@@ -414,19 +418,25 @@ async def register_1930_complaint(incident: KshemOSIncidentPayload) -> TicketLif
 @cfcfrms_router.get("/queue", response_model=List[TicketLifecycleRecord])
 async def get_live_1930_queue(
     ticket_status: Optional[CFCFRMSTicketStatus] = Query(default=None, alias="status"),
+    principal: Principal = Depends(get_current_principal),
 ) -> List[TicketLifecycleRecord]:
     """Lists active 1930 complaint tickets and their latest bank liaison freeze status."""
     return gateway_client.list_queue(status_filter=ticket_status)
 
 
 @cfcfrms_router.get("/complaints/{acknowledgement_no}/poll", response_model=TicketLifecycleRecord)
-async def poll_complaint_id(acknowledgement_no: str) -> TicketLifecycleRecord:
+async def poll_complaint_id(
+    acknowledgement_no: str,
+    principal: Principal = Depends(get_current_principal),
+) -> TicketLifecycleRecord:
     """Polls CFCFRMS for updated ticket lifecycle and bank nodal officer freeze confirmation."""
     return await gateway_client.poll_complaint_status(acknowledgement_no)
 
 
 @cfcfrms_router.post("/sync-liaison-logs")
-async def trigger_liaison_auto_sync() -> Dict[str, Any]:
+async def trigger_liaison_auto_sync(
+    principal: Principal = Depends(get_current_principal),
+) -> Dict[str, Any]:
     """Auto-syncs all active complaint IDs and aggregates bank liaison response logs."""
     return await gateway_client.sync_all_bank_liaison_logs()
 
@@ -610,18 +620,30 @@ cfcfrms_outbox_api_router = APIRouter(prefix="/api/cfcfrms", tags=["CFCFRMS Outb
 
 
 @cfcfrms_outbox_api_router.get("/outbox")
-async def get_cfcfrms_outbox(status_filter: Optional[str] = Query(default=None, alias="status")) -> List[Dict[str, Any]]:
+async def get_cfcfrms_outbox(
+    status_filter: Optional[str] = Query(default=None, alias="status"),
+    principal: Principal = Depends(get_current_principal),
+) -> List[Dict[str, Any]]:
     """List persisted CFCFRMS outbox dispatch jobs and bank liaison acknowledgments."""
     return list_outbox_jobs(status_filter=status_filter)
 
 
 @cfcfrms_outbox_api_router.post("/outbox/process-retries")
-async def run_cfcfrms_retry_worker() -> Dict[str, Any]:
+async def run_cfcfrms_retry_worker(
+    principal: Principal = Depends(
+        require_principal_roles("supervisor", "commander", "command_officer", "admin")
+    ),
+) -> Dict[str, Any]:
     """Trigger the exponential-backoff retry worker for pending/retrying outbox jobs."""
     return process_cfcfrms_outbox_retries()
 
 
 @cfcfrms_outbox_api_router.post("/outbox/{job_id}/replay")
-async def replay_cfcfrms_outbox_job(job_id: str) -> Dict[str, Any]:
+async def replay_cfcfrms_outbox_job(
+    job_id: str,
+    principal: Principal = Depends(
+        require_principal_roles("supervisor", "commander", "command_officer", "admin")
+    ),
+) -> Dict[str, Any]:
     """Manually replay a failed or DLQ freeze mandate job."""
     return replay_outbox_job(job_id)

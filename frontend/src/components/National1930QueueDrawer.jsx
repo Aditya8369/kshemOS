@@ -2,6 +2,12 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 
+function authHeaders() {
+    const token =
+        globalThis.sessionStorage?.getItem("kshemos.officer-api-token")?.trim() || "";
+    return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
 const STATUS_BADGE_STYLES = {
     FUNDS_FROZEN: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40",
     LIEN_MARKED: "bg-amber-500/15 text-amber-300 border-amber-500/40",
@@ -75,7 +81,9 @@ export default function National1930QueueDrawer({ isOpen, onClose, onQueueCountC
             if (!silent) setLoading(true);
             setError("");
             try {
-                const res = await fetch(`${API_BASE}/api/v1/1930/queue`);
+                const res = await fetch(`${API_BASE}/api/v1/1930/queue`, {
+                    headers: { ...authHeaders() },
+                });
                 if (!res.ok) throw new Error(`Queue fetch failed (${res.status})`);
                 const data = await res.json();
                 setTickets(data);
@@ -97,7 +105,9 @@ export default function National1930QueueDrawer({ isOpen, onClose, onQueueCountC
 
     const fetchOutboxJobs = useCallback(async () => {
         try {
-            const res = await fetch(`${API_BASE}/api/cfcfrms/outbox`);
+            const res = await fetch(`${API_BASE}/api/cfcfrms/outbox`, {
+                headers: { ...authHeaders() },
+            });
             if (res.ok) {
                 setOutboxJobs(await res.json());
                 return;
@@ -158,6 +168,7 @@ export default function National1930QueueDrawer({ isOpen, onClose, onQueueCountC
         try {
             const res = await fetch(`${API_BASE}/api/cfcfrms/outbox/${jobId}/replay`, {
                 method: "POST",
+                headers: { ...authHeaders() },
             });
             if (res.ok) {
                 const updated = await res.json();
@@ -203,6 +214,7 @@ const handleSyncAll = async () => {
     try {
         const res = await fetch(`${API_BASE}/api/v1/1930/sync-liaison-logs`, {
             method: "POST",
+            headers: { ...authHeaders() },
         });
         if (!res.ok) throw new Error(`Sync failed (${res.status})`);
         const payload = await res.json();
@@ -221,7 +233,9 @@ const handlePollSingle = async (acknowledgementNo) => {
     setPollingAck(acknowledgementNo);
     setError("");
     try {
-        const res = await fetch(`${API_BASE}/api/v1/1930/complaints/${acknowledgementNo}/poll`);
+        const res = await fetch(`${API_BASE}/api/v1/1930/complaints/${acknowledgementNo}/poll`, {
+            headers: { ...authHeaders() },
+        });
         if (!res.ok) throw new Error(`Poll failed for ${acknowledgementNo}`);
         await fetchQueueAndLogs(true);
     } catch (err) {
@@ -238,7 +252,7 @@ const handleDispatchSubmit = async (e) => {
     try {
         const res = await fetch(`${API_BASE}/api/v1/1930/complaints`, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", ...authHeaders() },
             body: JSON.stringify({
                 ...dispatchForm,
                 disputed_amount_inr: parseFloat(dispatchForm.disputed_amount_inr),
