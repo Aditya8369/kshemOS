@@ -14,6 +14,7 @@ import {
   filterIncidents,
   findEscalations,
   getDashboardSnapshot,
+  incidentsToCsv,
   summarizeBySeverityAndRegion,
 } from './incidentDashboard.js';
 import { createLocalIncidentStore } from './incidentStore.js';
@@ -184,7 +185,7 @@ test('creates new incidents from citizen reports with no response yet', () => {
 test('truncates long titles', () => {
   const title = deriveTitle('word '.repeat(40));
   assert.equal(title.length, 80);
-  assert.ok(title.endsWith('…'));
+  assert.ok(title.endsWith(String.fromCharCode(0x2026)));
 });
 
 test('applies officer updates: first response, raised severity, resolve and reopen', () => {
@@ -303,5 +304,38 @@ test('sorts active incidents by newest, oldest and priority', () => {
   assert.deepEqual(
     filterIncidents(incidents, { sortBy: 'priority' }, NOW).map((i) => i.id),
     ['critical', 'old', 'new']
+  );
+});
+test('exports incident records as correctly escaped CSV', () => {
+  const incidents = [
+    incident({
+      report_id: 'RPT-001',
+      category: 'scam_call',
+      severity: 'critical',
+      status: 'triaged',
+      opened_at: NOW,
+    }),
+    incident({
+      report_id: 'RPT-"002", extra',
+      category: 'other\nfraud',
+      severity: 'high',
+      status: 'new',
+      opened_at: NOW - MIN,
+    }),
+  ];
+
+  const csv = incidentsToCsv(incidents);
+
+  assert.ok(csv.startsWith('"Report ID","Incident Type","Severity","Status","Timestamp"'));
+  assert.ok(csv.includes('"RPT-001","scam_call","critical","triaged"'));
+  assert.ok(csv.includes('"RPT-""002"", extra"'));
+  assert.ok(csv.includes('"other\nfraud"'));
+  assert.ok(csv.includes(new Date(NOW).toISOString()));
+});
+
+test('returns CSV headers when there are no incidents', () => {
+  assert.equal(
+    incidentsToCsv([]),
+    '"Report ID","Incident Type","Severity","Status","Timestamp"'
   );
 });
