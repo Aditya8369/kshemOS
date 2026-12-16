@@ -1,4 +1,6 @@
-"""Fictional training scenarios only; caller IDs must remain non-dialable test tokens."""\n\nSIMULATOR_SCENARIOS = {
+"""Fictional training scenarios only; caller IDs must remain non-dialable test tokens."""
+
+SIMULATOR_SCENARIOS = {
     "cbi_customs_parcel": {
         "scenario_id": "cbi_customs_parcel",
         "title": "FedEx / Mumbai Customs & Fake CBI Digital Arrest",
