@@ -13,4 +13,7 @@ backend/response_teams.db*
 backend/venv/
 
 # Chrome extension generated metadata
-_metadata/\n# Generated local synthetic datasets\n.local-synthetic/\nbackend/.local-synthetic/\n
+_metadata/
+# Generated local synthetic datasets
+.local-synthetic/
+backend/.local-synthetic/
