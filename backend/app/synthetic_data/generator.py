@@ -133,7 +133,7 @@ def generate_dataset(config: FixtureConfig | dict) -> dict:
             id=citizen_id,
             name=f"{rng.choice(FIRST_NAMES)} {rng.choice(LAST_NAMES)}-{suffix}",
             email=f"citizen-{suffix}@example.invalid",
-            phone=f"+1-202-555-{1000 + index:04d}",
+            phone=f"+1-202-555-{100 + index:04d}",
             address=f"{100 + index} Example Lane, Test District, {cfg.region}",
             language=cfg.language,
         )
