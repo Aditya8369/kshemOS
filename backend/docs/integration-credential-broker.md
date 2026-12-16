@@ -14,7 +14,7 @@ Set `KSHEMOS_CREDENTIAL_FERNET_KEY` in the backend process environment and run t
 
 ## Production
 
-The current Fernet envelope provider is a local deployment adapter, not a managed KMS integration. Production rollout must replace `get_secret_provider()` with an adapter backed by the organization's approved secret manager/KMS, with key rotation, access policies, and service identity binding. Set `KSHEMOS_CREDENTIAL_SECRET_PROVIDER` to a configured provider only after that adapter is installed; unknown providers fail closed. Never put the encryption key in the database, frontend build variables, or source control.
+The current Fernet envelope provider is a local development adapter, not a managed KMS integration. Production mode explicitly rejects it. Production rollout must replace `get_secret_provider()` with an adapter backed by the organization's approved secret manager/KMS, with key rotation, access policies, and service identity binding. Set `KSHEMOS_CREDENTIAL_SECRET_PROVIDER` to a configured provider only after that adapter is installed; unknown providers fail closed. Never put the encryption key in the database, frontend build variables, or source control.
 
 ## Authentication and authorization
 
