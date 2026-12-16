@@ -46,6 +46,16 @@ jobs:
           if [ -f requirements-dev.txt ]; then pip install -r requirements-dev.txt; fi
           pip install pytest pytest-cov httpx
 
+      - name: Generate and scan governed synthetic fixtures
+        env:
+          KSHEMOS_ENVIRONMENT: test
+          KSHEMOS_ALLOW_SYNTHETIC_DATA: "1"
+        run: |
+          python -c "from pathlib import Path; from app.synthetic_data.privacy import validate_fixture_tree; validate_fixture_tree(Path('tests/fixtures/synthetic'))"
+          python -m app.synthetic_data.cli generate --config tests/fixtures/synthetic/baseline-config.json --output .local-synthetic/ci
+          python -m app.synthetic_data.cli validate .local-synthetic/ci
+          python -m pytest -q tests/test_synthetic_data.py
+
       - name: Run pytest with 70% coverage threshold
         env:
           ANTHROPIC_API_KEY: ""
