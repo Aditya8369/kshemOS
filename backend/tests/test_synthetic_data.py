@@ -23,8 +23,8 @@ def test_records_are_schema_valid_and_relationships_are_consistent():
 def test_generated_contacts_and_account_references_are_reserved():
     data = generate_dataset({"size": 8})["data"]
     assert all(item["email"].endswith("@example.invalid") for item in data["citizens"])
-    assert all(item["phone"].startswith("+1-202-555-01") for item in data["citizens"])
-    assert all(item["account_reference"].startswith("TEST-ACCT-") for item in data["transactions"])
+    assert all(item["phone"].startswith("TEST-PHONE-") for item in data["citizens"])
+    assert all(item["account_reference"].startswith("TEST-ACCT-") for item in data["transactions"])\n\n\ndef test_generated_payloads_validate_against_real_backend_models():\n    bundle = generate_dataset({"seed": 19, "size": 4})\n    payloads = bundle["application_payloads"]\n    assert len(payloads["citizen_reports"]) == 4\n    assert len(payloads["incident_creates"]) == 4\n    assert len(payloads["incidents"]) == 4\n    assert len(payloads["transactions"]) >= 4\n    assert len(payloads["evidence_items"]) == 4\n    assert len(payloads["analyst_actions"]) >= 8\n    assert all(item["beneficiary_account"].startswith("TEST-ACCT-") for item in payloads["transactions"])
 
 
 def test_privacy_scanner_rejects_non_reserved_email_and_identity_patterns():
