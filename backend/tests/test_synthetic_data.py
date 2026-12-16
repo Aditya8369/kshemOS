@@ -1,7 +1,7 @@
 import pytest
 
-from app.synthetic_data.generator import FixtureConfig, generate_dataset, validate_relationships
-from app.synthetic_data.privacy import validate_dataset
+from app.synthetic_data.generator import (\n    FixtureConfig, generate_dataset, load_dataset, validate_relationships, write_dataset,\n)
+from app.synthetic_data.privacy import validate_dataset, validate_fixture_tree
 from app.synthetic_data.cli import _development_only
 
 
@@ -45,7 +45,7 @@ def test_generated_payloads_validate_against_real_backend_models():
     assert len(payloads["incidents"]) == 4
     assert len(payloads["transactions"]) >= 4
     assert len(payloads["evidence_items"]) == 4
-    assert len(payloads["analyst_actions"]) >= 8
+    assert len(payloads["analyst_actions"]) >= 8\n    assert payloads["graph_edges"]
     assert all(item["beneficiary_account"].startswith("TEST-ACCT-") for item in payloads["transactions"])
 
 
@@ -66,7 +66,7 @@ def test_privacy_scanner_rejects_blocklisted_production_identifier():
 def test_scenarios_create_duplicates_and_incomplete_evidence():
     data = generate_dataset({"seed": 1, "size": 12})["data"]
     assert any(report["is_duplicate"] for report in data["reports"])
-    assert any(not item["metadata_complete"] for item in data["evidence"])
+    assert any(not item["metadata_complete"] for item in data["evidence"])\n    assert any(item["status"] == "delayed" for item in data["notifications"])\n    assert data["graph_edges"]\n    node_ids = {item["id"] for item in data["graph_nodes"]}\n    assert all(edge["source"] in node_ids and edge["target"] in node_ids for edge in data["graph_edges"])
 
 
 def test_invalid_distribution_is_rejected():
@@ -86,3 +86,19 @@ def test_cli_rejects_production_environment(monkeypatch):
     monkeypatch.setenv("KSHEMOS_ALLOW_SYNTHETIC_DATA", "1")
     with pytest.raises(SystemExit, match="disabled"):
         _development_only()
+
+
+def test_generated_bundle_round_trips_and_validates_every_export(tmp_path):
+    bundle = generate_dataset({"seed": 448, "size": 5})
+    output = tmp_path / "synthetic"
+    write_dataset(bundle, output)
+    loaded = load_dataset(output / "dataset.json")
+    assert loaded == bundle["data"]
+    validate_fixture_tree(output)
+
+
+def test_generator_fails_closed_in_production(monkeypatch):
+    monkeypatch.setenv("KSHEMOS_ENVIRONMENT", "production")
+    monkeypatch.setenv("KSHEMOS_ALLOW_SYNTHETIC_DATA", "1")
+    with pytest.raises(RuntimeError, match="disabled"):
+        generate_dataset({"size": 1})
