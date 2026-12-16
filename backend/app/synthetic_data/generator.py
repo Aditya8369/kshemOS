@@ -199,12 +199,16 @@ def _validate_application_contracts(dataset: dict) -> dict:
         "analyst_actions": [],
         "graph_edges": [],
     }
-    for citizen in dataset["citizens"]:
+    citizens_by_id = {item["id"]: item for item in dataset["citizens"]}
+    incidents_by_id = {item["id"]: item for item in dataset["incidents"]}
+    for report_record in dataset["reports"]:
+        citizen = citizens_by_id[report_record["citizen_id"]]
+        incident = incidents_by_id[report_record["incident_id"]]
         report = CitizenReportRequest.model_validate({
             "reporter_name": citizen["name"],
             "language": citizen["language"],
-            "category": "other",
-            "description": "Synthetic fixture report; not a real complaint.",
+            "category": incident["category"],
+            "description": incident["description"],
             "region": citizen["address"].split(",")[-1].strip(),
         })
         payloads["citizen_reports"].append(report.model_dump(mode="json"))
@@ -459,7 +463,8 @@ def generate_dataset(config: FixtureConfig | dict) -> dict:
     ):
         dataset[collection] = [schema.model_validate(item).model_dump(mode="json") for item in dataset[collection]]
     validate_relationships(dataset)
-    validate_dataset(dataset)
+    blocked_identifiers = set(filter(None, os.getenv("KSHEMOS_SYNTHETIC_BLOCKLIST", "").splitlines()))
+    validate_dataset(dataset, blocked_identifiers)
     application_payloads = _validate_application_contracts(dataset)
     manifest = {
         "generator_version": GENERATOR_VERSION,
