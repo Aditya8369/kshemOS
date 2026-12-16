@@ -41,6 +41,7 @@ def main(argv=None) -> int:
         print(f"Generated {sum(bundle['manifest']['record_counts'].values())} records at {args.output}")
     elif args.command == "validate":
         if args.path.is_dir():
+            load_dataset(args.path / "dataset.json")
             validate_fixture_tree(args.path)
         else:
             load_dataset(args.path)
