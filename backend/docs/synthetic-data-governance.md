@@ -5,7 +5,7 @@ KshemOS development and test workflows must not use copied citizen, incident, fi
 ## Safety boundary
 
 - Generation and CLI operations require `KSHEMOS_ALLOW_SYNTHETIC_DATA=1` and an environment of `development`, `dev`, `test`, or `local`; production and unknown environments fail closed.
-- Contacts use `example.invalid` and the reserved fictional NANP 202-555-0100..0199 range. Account references begin `TEST-ACCT-`; no identity or payment credentials are generated.
+- Contacts use `example.invalid` and non-dialable `TEST-PHONE-xxxxx` identifiers rather than usable phone numbers. Account references begin `TEST-ACCT-`; generated API transaction payloads use the non-routable `TEST0000000` IFSC placeholder. No identity or payment credentials are generated.
 - Use `KSHEMOS_SYNTHETIC_BLOCKLIST` (newline-separated) to provide known production identifiers to reject. Never place real identifiers in a committed blocklist.
 - Fixture exports are JSON only. Keep generated exports in ignored local directories and outside production workflows.
 - Synthetic evidence metadata is illustrative and must never be represented as evidence, a real complaint, or a verified threat report.
@@ -26,7 +26,7 @@ The CLI also accepts `--config` with a JSON configuration. Supported languages a
 
 ## Privacy validation and CI
 
-The validator rejects non-reserved email addresses, Aadhaar/PAN/payment-card-like patterns, secret assignments, and identifiers supplied through the local blocklist. CI runs the deterministic fixture test suite. Do not use real data as a seed, template, or source distribution. This generator is deliberately separate from application database and production credential configuration.
+The validator rejects non-reserved email addresses, Aadhaar/PAN/payment-card-like patterns, Indian mobile-number patterns, secret assignments, and identifiers supplied through the local blocklist. Every generated collection is also checked against the real backend Pydantic contracts (`CitizenReportRequest`, `IncidentCreateRequest`, `Incident`, `UtrTransactionItem`, `EvidenceIngestRequest`, `EvidenceItem`, and `CustodialActionRequest`). CI runs the deterministic fixture test suite. Do not use real data as a seed, template, or source distribution. This generator is deliberately separate from application database and production credential configuration.
 
 ## Limitations
 
