@@ -5,6 +5,12 @@ from app.synthetic_data.privacy import validate_dataset
 from app.synthetic_data.cli import _development_only
 
 
+@pytest.fixture(autouse=True)
+def synthetic_test_environment(monkeypatch):
+    monkeypatch.setenv("KSHEMOS_ENVIRONMENT", "test")
+    monkeypatch.setenv("KSHEMOS_ALLOW_SYNTHETIC_DATA", "1")
+
+
 def test_same_seed_and_configuration_are_reproducible():
     config = FixtureConfig(seed=448, size=20)
     assert generate_dataset(config) == generate_dataset(config)
@@ -17,14 +23,30 @@ def test_records_are_schema_valid_and_relationships_are_consistent():
     citizen_ids = {item["id"] for item in data["citizens"]}
     incident_ids = {item["id"] for item in data["incidents"]}
     assert all(item["citizen_id"] in citizen_ids for item in data["incidents"])
-    assert all(item["incident_id"] in incident_ids for key in ("transactions", "reports", "evidence", "analyst_actions") for item in data[key])
+    assert all(
+        item["incident_id"] in incident_ids
+        for key in ("transactions", "reports", "evidence", "analyst_actions")
+        for item in data[key]
+    )
 
 
 def test_generated_contacts_and_account_references_are_reserved():
     data = generate_dataset({"size": 8})["data"]
     assert all(item["email"].endswith("@example.invalid") for item in data["citizens"])
     assert all(item["phone"].startswith("TEST-PHONE-") for item in data["citizens"])
-    assert all(item["account_reference"].startswith("TEST-ACCT-") for item in data["transactions"])\n\n\ndef test_generated_payloads_validate_against_real_backend_models():\n    bundle = generate_dataset({"seed": 19, "size": 4})\n    payloads = bundle["application_payloads"]\n    assert len(payloads["citizen_reports"]) == 4\n    assert len(payloads["incident_creates"]) == 4\n    assert len(payloads["incidents"]) == 4\n    assert len(payloads["transactions"]) >= 4\n    assert len(payloads["evidence_items"]) == 4\n    assert len(payloads["analyst_actions"]) >= 8\n    assert all(item["beneficiary_account"].startswith("TEST-ACCT-") for item in payloads["transactions"])
+    assert all(item["account_reference"].startswith("TEST-ACCT-") for item in data["transactions"])
+
+
+def test_generated_payloads_validate_against_real_backend_models():
+    bundle = generate_dataset({"seed": 19, "size": 4})
+    payloads = bundle["application_payloads"]
+    assert len(payloads["citizen_reports"]) == 4
+    assert len(payloads["incident_creates"]) == 4
+    assert len(payloads["incidents"]) == 4
+    assert len(payloads["transactions"]) >= 4
+    assert len(payloads["evidence_items"]) == 4
+    assert len(payloads["analyst_actions"]) >= 8
+    assert all(item["beneficiary_account"].startswith("TEST-ACCT-") for item in payloads["transactions"])
 
 
 def test_privacy_scanner_rejects_non_reserved_email_and_identity_patterns():
@@ -32,6 +54,8 @@ def test_privacy_scanner_rejects_non_reserved_email_and_identity_patterns():
         validate_dataset({"note": "contact person@example.com"})
     with pytest.raises(ValueError, match="privacy validation"):
         validate_dataset({"note": "1234 5678 9012"})
+    with pytest.raises(ValueError, match="privacy validation"):
+        validate_dataset({"note": "Call 9876543210"})
 
 
 def test_privacy_scanner_rejects_blocklisted_production_identifier():
