@@ -114,7 +114,14 @@ def validate_relationships(dataset: dict) -> None:
     for incident in dataset["incidents"]:
         if incident["citizen_id"] not in citizens:
             raise ValueError("Incident references an unknown citizen")
-    for collection in ("transactions", "reports", "evidence", "analyst_actions"):
+    for incident in dataset["incidents"]:
+        expected_reports = {item["id"] for item in dataset["reports"] if item["incident_id"] == incident["id"]}
+        if set(incident["report_ids"]) != expected_reports:
+            raise ValueError("Incident report references are inconsistent")
+    for item in dataset["reports"]:
+        if item["incident_id"] not in incidents or item["citizen_id"] not in citizens:
+            raise ValueError("Report contains an unknown incident or citizen reference")
+    for collection in ("transactions", "evidence", "analyst_actions"):
         for item in dataset[collection]:
             if item["incident_id"] not in incidents:
                 raise ValueError(f"{collection} contains an unknown incident reference")
@@ -213,5 +220,7 @@ def load_dataset(path: Path) -> dict:
     payload = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("Dataset root must be an object")
-    validate_dataset(payload)
+    blocked = set(filter(None, __import__("os").getenv("KSHEMOS_SYNTHETIC_BLOCKLIST", "").splitlines()))
+    validate_dataset(payload, blocked)
+    validate_relationships(payload)
     return payload
