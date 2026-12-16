@@ -22,6 +22,10 @@ DISALLOWED_PATTERNS = [
 SENSITIVE_KEY_PATTERN = re.compile(
     r"(?i)(password|secret|api[_-]?key|access[_-]?token|refresh[_-]?token|authorization|private[_-]?key)"
 )
+HASH_FIELD_NAMES = {
+    "checksum", "sha256_hash", "sha256_fingerprint", "digest_value",
+    "integrity_hash", "entry_hash", "event_hash", "master_sha256",
+}
 SCANNABLE_TEXT_SUFFIXES = {
     ".json", ".jsonl", ".csv", ".txt", ".md", ".yaml", ".yml", ".toml", ".ini",
     ".py", ".js", ".jsx", ".ts", ".tsx", ".env",
@@ -34,6 +38,12 @@ def _walk(value, location="$", found=None):
         for key, item in value.items():
             if SENSITIVE_KEY_PATTERN.search(str(key)):
                 found.append(f"{location}.{key}: disallowed sensitive field name")
+            if (
+                str(key).lower() in HASH_FIELD_NAMES
+                and isinstance(item, str)
+                and re.fullmatch(r"[0-9a-fA-F]{64}", item)
+            ):
+                continue
             _walk(item, f"{location}.{key}", found)
     elif isinstance(value, list):
         for index, item in enumerate(value):
