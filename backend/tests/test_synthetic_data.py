@@ -1,9 +1,8 @@
-import json
-
 import pytest
 
 from app.synthetic_data.generator import FixtureConfig, generate_dataset, validate_relationships
 from app.synthetic_data.privacy import validate_dataset
+from app.synthetic_data.cli import _development_only
 
 
 def test_same_seed_and_configuration_are_reproducible():
@@ -49,3 +48,17 @@ def test_scenarios_create_duplicates_and_incomplete_evidence():
 def test_invalid_distribution_is_rejected():
     with pytest.raises(ValueError, match="sum to 1.0"):
         FixtureConfig.model_validate({"severity_distribution": {"low": 0.2, "high": 0.2}})
+
+
+def test_cli_fails_closed_when_environment_is_not_explicitly_development(monkeypatch):
+    monkeypatch.delenv("KSHEMOS_ENVIRONMENT", raising=False)
+    monkeypatch.setenv("KSHEMOS_ALLOW_SYNTHETIC_DATA", "1")
+    with pytest.raises(SystemExit, match="disabled"):
+        _development_only()
+
+
+def test_cli_rejects_production_environment(monkeypatch):
+    monkeypatch.setenv("KSHEMOS_ENVIRONMENT", "production")
+    monkeypatch.setenv("KSHEMOS_ALLOW_SYNTHETIC_DATA", "1")
+    with pytest.raises(SystemExit, match="disabled"):
+        _development_only()
