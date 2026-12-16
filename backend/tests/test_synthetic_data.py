@@ -130,3 +130,18 @@ def test_demo_simulator_uses_non_dialable_test_caller_identifier():
     for source in (backend_scenarios, frontend_scenarios):
         assert "TEST-PHONE-SCENARIO-001" in source
         assert "+91-22-4890-7712" not in source
+
+
+def test_privacy_scanner_rejects_secret_fields_and_payment_handles():
+    with pytest.raises(ValueError, match="sensitive field name"):
+        validate_dataset({"api_key": "synthetic-placeholder"})
+    with pytest.raises(ValueError, match="UPI handle"):
+        validate_dataset({"payment_reference": "someone@oksbi"})
+    with pytest.raises(ValueError, match="IFSC-like identifier"):
+        validate_dataset({"ifsc": "ABCD0123456"})
+
+
+def test_fixture_tree_scans_text_and_json_files(tmp_path):
+    (tmp_path / "notes.md").write_text("api_key = do-not-commit-this", encoding="utf-8")
+    with pytest.raises(ValueError, match="Unsafe fixture content"):
+        validate_fixture_tree(tmp_path)
