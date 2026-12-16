@@ -9,7 +9,7 @@ from app.synthetic_data.generator import (
     write_dataset,
 )
 from app.synthetic_data.privacy import validate_dataset, validate_fixture_tree
-from app.synthetic_data.cli import _development_only
+from app.synthetic_data.cli import _development_only, main
 
 
 @pytest.fixture(autouse=True)
@@ -152,3 +152,19 @@ def test_privacy_scanner_does_not_flag_sha256_digests():
     import hashlib
 
     validate_dataset({"checksum": hashlib.sha256(b"synthetic").hexdigest()})
+
+
+def test_cli_removes_only_a_marked_generated_directory(tmp_path):
+    output = tmp_path / "synthetic"
+    write_dataset(generate_dataset({"seed": 4, "size": 2}), output)
+    assert main(["remove", str(output)]) == 0
+    assert not output.exists()
+
+
+def test_cli_refuses_to_remove_an_unmarked_directory(tmp_path):
+    output = tmp_path / "ordinary-data"
+    output.mkdir()
+    (output / "keep.txt").write_text("keep", encoding="utf-8")
+    with pytest.raises(SystemExit, match="valid synthetic-fixture marker"):
+        main(["remove", str(output)])
+    assert (output / "keep.txt").is_file()
