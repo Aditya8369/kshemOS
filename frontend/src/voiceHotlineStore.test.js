@@ -169,3 +169,28 @@ test('local IVR flow in Marathi via DTMF 7 delivers localized reassurance and SM
   assert.ok(turn3.nearest_cyber_desk.includes('BKC'));
 });
 
+test('backend sessions map to the dispatched-SMS tab shape', async () => {
+  const { getDispatchedSmsFromSessions } = await import('./voiceHotlineStore.js');
+  const mapped = getDispatchedSmsFromSessions([
+    {
+      session_id: 'HOTLINE-1',
+      caller_phone_masked: '+91 98XXX XX210',
+      sms_dispatched: true,
+      sms_text: 'Block your card now',
+      updated_at: 1734000000000,
+    },
+    {
+      session_id: 'HOTLINE-2',
+      caller_phone_masked: '+91 97XXX XX111',
+      sms_dispatched: false,
+      sms_text: null,
+      updated_at: 1734000000000,
+    },
+  ]);
+  assert.equal(mapped.length, 1);
+  assert.equal(mapped[0].session_id, 'HOTLINE-1');
+  assert.equal(mapped[0].recipient_phone, '+91 98XXX XX210');
+  assert.equal(mapped[0].sms_text, 'Block your card now');
+  assert.equal(mapped[0].dispatched_at, new Date(1734000000000).toISOString());
+});
+
