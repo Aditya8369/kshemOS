@@ -462,6 +462,53 @@ def update_incident(
     except Exception:
         pass
 
+    # Keep an existing automated assessment synchronized with incident changes.
+    try:
+        existing_triage = updated.get("triage")
+        if existing_triage:
+            from app.services import incident_risk_scoring
+
+            factors = existing_triage.get("factors") or {}
+            assessment = incident_risk_scoring.score_incident(
+                updated,
+                factors,
+                now_ms=now,
+            )
+            previous_severity = existing_triage.get("calculated_severity")
+            history = list(existing_triage.get("history", []))
+            history.append({
+                "timestamp": __import__("datetime").datetime.now(
+                    __import__("datetime").timezone.utc
+                ).isoformat(),
+                "previous_severity": previous_severity,
+                "new_severity": assessment["calculated_severity"],
+                "updated_by": "SYSTEM_AUTO_RECALCULATION",
+                "action_type": "AUTOMATED_RECALCULATION",
+                "reason": "; ".join(assessment["rationale"]),
+                "risk_score": assessment["risk_score"],
+            })
+
+            updated_triage = {
+                **existing_triage,
+                **assessment,
+                "auto_calculated_severity": assessment["calculated_severity"],
+                "calculated_severity": assessment["calculated_severity"],
+                "current_severity": (
+                    existing_triage.get("current_severity")
+                    if existing_triage.get("is_overridden")
+                    else assessment["calculated_severity"]
+                ),
+                "confidence": round(
+                    (4 - len(assessment["missing_factors"])) / 4, 2
+                ),
+                "history": history,
+            }
+            save_triage_record(incident_id, updated_triage)
+            updated["triage"] = updated_triage
+    except Exception:
+        # Scoring must not prevent an otherwise valid incident update.
+        pass
+
     return dict(updated)
 
 
@@ -901,3 +948,28 @@ def reset() -> None:
         _incidents.clear()
         _staffing.update({region: 0 for region in REGIONS})
         _incident_id_counter = itertools.count(1)
+
+def save_triage_record(incident_id: str, triage: dict[str, Any]) -> bool:
+    """Persist triage assessment and override history on the canonical incident."""
+    if _is_postgres():
+        with get_session() as session:
+            record = session.execute(
+                select(IncidentRecord)
+                .where(IncidentRecord.id == incident_id)
+                .with_for_update()
+            ).scalar_one_or_none()
+            if record is None:
+                return False
+
+            payload = dict(record.payload)
+            payload["triage"] = dict(triage)
+            record.payload = payload
+            session.commit()
+            return True
+
+    with _lock:
+        incident = _incidents.get(incident_id)
+        if incident is None:
+            return False
+        incident["triage"] = dict(triage)
+        return True
