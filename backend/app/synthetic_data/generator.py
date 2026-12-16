@@ -325,6 +325,8 @@ def _validate_application_contracts(dataset: dict) -> dict:
             "description": "Synthetic evidence metadata only; no source media is included.",
             "evidence_type": evidence["media_type"],
             "source": "synthetic_fixture",
+            "status": "synthetic_unverified",
+            "custodial_status": "synthetic_unverified",
             "statutory_retention_years": 1,
             "retention_expiration_at": captured_ms + 365 * 86400000,
             "retention_days": 365,
