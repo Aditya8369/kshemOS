@@ -24,10 +24,9 @@ def _walk(value, location="$", found=None):
         for index, item in enumerate(value):
             _walk(item, f"{location}[{index}]", found)
     elif isinstance(value, str):
-        if not ("@example.invalid" in value or value.startswith("+1-202-555-01")):
-            for label, pattern in DISALLOWED_PATTERNS:
-                if pattern.search(value):
-                    found.append(f"{location}: disallowed {label} pattern")
+        for label, pattern in DISALLOWED_PATTERNS:
+            if pattern.search(value):
+                found.append(f"{location}: disallowed {label} pattern")
     return found
 
 
