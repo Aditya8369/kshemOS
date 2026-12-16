@@ -491,8 +491,10 @@ def generate_dataset(config: FixtureConfig | dict) -> dict:
 def write_dataset(bundle: dict, destination: Path) -> None:
     _require_synthetic_environment()
     destination = destination.resolve()
-    if destination.exists() and any(destination.iterdir()) and not (destination / ".kshemos-synthetic-fixtures").is_file():
-        raise ValueError("Refusing to write into a non-empty directory not marked as synthetic fixtures")
+    if destination.exists() and any(destination.iterdir()):
+        marker = destination / ".kshemos-synthetic-fixtures"
+        if not marker.is_file() or marker.read_text(encoding="utf-8") != "synthetic-fixtures-v1\\n":
+            raise ValueError("Refusing to write into a non-empty directory not marked as synthetic fixtures")
     destination.mkdir(parents=True, exist_ok=True)
     (destination / ".kshemos-synthetic-fixtures").write_text("synthetic-fixtures-v1\n", encoding="utf-8")
     (destination / "manifest.json").write_text(json.dumps(bundle["manifest"], indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -526,5 +528,7 @@ def load_dataset(path: Path) -> dict:
         raise ValueError("Fixture manifest record counts do not match the dataset")
     if manifest.get("application_payload_counts") != {key: len(value) for key, value in expected_payloads.items()}:
         raise ValueError("Fixture manifest application payload counts do not match the export")
-    FixtureConfig.model_validate(manifest.get("configuration", {}))
+    manifest_config = FixtureConfig.model_validate(manifest.get("configuration", {}))
+    if manifest.get("seed") != manifest_config.seed or len(payload.get("citizens", [])) != manifest_config.size:
+        raise ValueError("Fixture manifest seed/size does not match the dataset configuration")
     return payload
