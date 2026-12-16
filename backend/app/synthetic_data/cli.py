@@ -49,7 +49,7 @@ def main(argv=None) -> int:
     elif args.command == "remove":
         target = args.path.resolve()
         marker = target / ".kshemos-synthetic-fixtures"
-        if not marker.is_file() or marker.read_text(encoding="utf-8") != "synthetic-fixtures-v1\\n":
+        if not marker.is_file() or marker.read_text(encoding="utf-8") != "synthetic-fixtures-v1\n":
             raise SystemExit("Refusing to remove directory without a valid synthetic-fixture marker")
         shutil.rmtree(target)
         print(f"Removed synthetic fixture directory: {target}")
