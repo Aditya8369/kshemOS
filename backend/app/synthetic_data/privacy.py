@@ -7,16 +7,16 @@ from pathlib import Path
 
 
 DISALLOWED_PATTERNS = [
-    ("non-reserved email", re.compile(r"[A-Z0-9._%+-]+@(?!example\\.invalid\\b)[A-Z0-9.-]+\\.[A-Z]{2,}", re.I)),
-    ("Aadhaar-like identifier", re.compile(r"(?<!\\d)(?:\\d[ -]?){11}\\d(?!\\d)")),
-    ("bank-account-like identifier", re.compile(r"(?<!\\d)\\d{9,18}(?!\\d)")),
-    ("payment-card-like identifier", re.compile(r"(?<!\\d)(?:\\d[ -]?){12,18}\\d(?!\\d)")),
-    ("secret/token assignment", re.compile(r"(?i)(api[_-]?key|secret|password|access[_-]?token|refresh[_-]?token|authorization)\\s*[:=]\\s*[^\\s,;]+")),
-    ("Indian PAN-like identifier", re.compile(r"(?i)\\b[A-Z]{5}[0-9]{4}[A-Z]\\b")),
-    ("Indian mobile number", re.compile(r"(?<!\\d)(?:\\+91[- ]?)?[6-9]\\d{9}(?!\\d)")),
-    ("international phone number", re.compile(r"(?<![A-Z0-9])\\+\\d{8,15}(?!\\d)", re.I)),
-    ("UPI handle", re.compile(r"(?i)\\b[A-Z0-9._-]{2,}@(okaxis|oksbi|ybl|ibl|paytm|upi|axl|sbi|hdfcbank|icici|apl|kotak)\\b")),
-    ("IFSC-like identifier", re.compile(r"(?i)\\b[A-Z]{4}0[A-Z0-9]{6}\\b")),
+    ("non-reserved email", re.compile(r"[A-Z0-9._%+-]+@(?!example\.invalid\b)[A-Z0-9.-]+\.[A-Z]{2,}", re.I)),
+    ("Aadhaar-like identifier", re.compile(r"(?<!\d)(?:\d[ -]?){11}\d(?!\d)")),
+    ("bank-account-like identifier", re.compile(r"(?<!\d)\d{9,18}(?!\d)")),
+    ("payment-card-like identifier", re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")),
+    ("secret/token assignment", re.compile(r"(?i)(api[_-]?key|secret|password|access[_-]?token|refresh[_-]?token|authorization)\s*[:=]\s*[^\s,;]+")),
+    ("Indian PAN-like identifier", re.compile(r"(?i)\b[A-Z]{5}[0-9]{4}[A-Z]\b")),
+    ("Indian mobile number", re.compile(r"(?<!\d)(?:\+91[- ]?)?[6-9]\d{9}(?!\d)")),
+    ("international phone number", re.compile(r"(?<![A-Z0-9])\+\d{8,15}(?!\d)", re.I)),
+    ("UPI handle", re.compile(r"(?i)\b[A-Z0-9._-]{2,}@(okaxis|oksbi|ybl|ibl|paytm|upi|axl|sbi|hdfcbank|icici|apl|kotak)\b")),
+    ("IFSC-like identifier", re.compile(r"(?i)\b[A-Z]{4}0[A-Z0-9]{6}\b")),
 ]
 
 SENSITIVE_KEY_PATTERN = re.compile(
@@ -66,7 +66,7 @@ def validate_dataset(dataset: dict, production_identifiers: set[str] | None = No
     for citizen in dataset.get("citizens", []):
         if not citizen.get("email", "").endswith("@example.invalid"):
             errors.append("Citizen email must use the reserved example.invalid domain")
-        if not re.fullmatch(r"TEST-PHONE-\\d{5}", citizen.get("phone", "")):
+        if not re.fullmatch(r"TEST-PHONE-\d{5}", citizen.get("phone", "")):
             errors.append("Citizen phone must be a non-dialable TEST-PHONE identifier")
     if errors:
         raise ValueError("Synthetic-data privacy validation failed: " + "; ".join(errors))
