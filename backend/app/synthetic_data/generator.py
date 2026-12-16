@@ -115,6 +115,7 @@ FIRST_NAMES = ("Aarav", "Mira", "Ishaan", "Tara", "Kabir", "Anaya", "Dev", "Ira"
 LAST_NAMES = ("Example", "Sample", "Fiction", "Demo", "Test", "Mock")
 CATEGORIES = ("scam_call", "counterfeit", "fraud_tx", "other")
 LANGUAGE_NAMES = {"en": "English", "hi": "Hindi", "bn": "Bengali", "ta": "Tamil"}
+CITY_TO_OPERATIONAL_REGION = {"Delhi": "Central Zone", "Mumbai": "West Zone", "Kolkata": "East Zone", "Chennai": "South Zone", "Pune": "West Zone"}
 
 
 def _epoch_ms(value: datetime) -> int:
@@ -315,7 +316,7 @@ def generate_dataset(config: FixtureConfig | dict) -> dict:
         incident = SyntheticIncident(
             id=incident_id, citizen_id=citizen_id, category=rng.choice(CATEGORIES),
             description=f"Synthetic training scenario {suffix}; not a real complaint or threat report.",
-            region=cfg.region, severity=severity, status=status, opened_at=created, report_ids=report_ids,
+            region=CITY_TO_OPERATIONAL_REGION[cfg.region], severity=severity, status=status, opened_at=created, report_ids=report_ids,
         )
         citizens.append(citizen.model_dump(mode="json"))
         incidents.append(incident.model_dump(mode="json"))
