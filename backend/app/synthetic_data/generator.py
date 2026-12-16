@@ -493,7 +493,7 @@ def write_dataset(bundle: dict, destination: Path) -> None:
     destination = destination.resolve()
     if destination.exists() and any(destination.iterdir()):
         marker = destination / ".kshemos-synthetic-fixtures"
-        if not marker.is_file() or marker.read_text(encoding="utf-8") != "synthetic-fixtures-v1\\n":
+        if not marker.is_file() or marker.read_text(encoding="utf-8") != "synthetic-fixtures-v1\n":
             raise ValueError("Refusing to write into a non-empty directory not marked as synthetic fixtures")
     destination.mkdir(parents=True, exist_ok=True)
     (destination / ".kshemos-synthetic-fixtures").write_text("synthetic-fixtures-v1\n", encoding="utf-8")
