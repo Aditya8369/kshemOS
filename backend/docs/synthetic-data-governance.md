@@ -5,7 +5,7 @@ KshemOS development and test workflows must not use copied citizen, incident, fi
 ## Safety boundary
 
 - Generation and CLI operations require `KSHEMOS_ALLOW_SYNTHETIC_DATA=1` and an environment of `development`, `dev`, `test`, or `local`; production and unknown environments fail closed.
-- Contacts use `example.invalid` and non-dialable `TEST-PHONE-xxxxx` identifiers rather than usable phone numbers. Account references begin `TEST-ACCT-`; generated API transaction payloads use the non-routable `TEST0000000` IFSC placeholder. No identity or payment credentials are generated.
+- Contacts use `example.invalid` and non-dialable `TEST-PHONE-xxxxx` identifiers rather than usable phone numbers. Account references begin `TEST-ACCT-`; generated API transaction payloads use the non-routable `TEST-IFSC-NOT-VALID` IFSC placeholder. No identity or payment credentials are generated.
 - Use `KSHEMOS_SYNTHETIC_BLOCKLIST` (newline-separated) to provide known production identifiers to reject. Never place real identifiers in a committed blocklist.
 - Fixture exports are JSON only. Keep generated exports in ignored local directories and outside production workflows.
 - Synthetic evidence metadata is illustrative and must never be represented as evidence, a real complaint, or a verified threat report.
