@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from typing import Optional
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.services import threat_pipeline
+from app.services.security_event_correlation import SecurityEventCreate, ingest_event
 from app.services.entity_resolution import entity_registry
 
 router = APIRouter(prefix="/api/pipeline", tags=["Correlated Threat Pipeline"])
@@ -38,8 +40,44 @@ class ProposalApproveRequest(BaseModel):
 
 @router.post("/correlate")
 def correlate_threat_endpoint(payload: CorrelateThreatRequest) -> dict:
-    """Correlate multi-modal signals, resolve entities, ingest OCC graph edges, and stage safeguards."""
-    return threat_pipeline.correlate_threat(payload.model_dump())
+    """Correlate multi-modal signals and register normalized security events."""
+    result = threat_pipeline.correlate_threat(payload.model_dump())
+
+    iocs = result.get("iocs") or {}
+    indicators = {
+        "domain": list(iocs.get("domains") or [])[:50],
+        "sender": (
+            list(iocs.get("phones") or [])[:25]
+            + list(iocs.get("vpas") or [])[:25]
+        )[:50],
+    }
+    indicators = {key: values for key, values in indicators.items() if values}
+
+    if indicators:
+        event = SecurityEventCreate(
+            source="threat_pipeline",
+            event_type="threat_correlation",
+            occurred_at=int(datetime.now(timezone.utc).timestamp() * 1000),
+            incident_id=result["incident_id"],
+            indicators=indicators,
+            metadata={
+                "jurisdiction": result.get("jurisdiction"),
+                "risk_band": (result.get("fusion") or {}).get("risk_band"),
+                "fused_probability": (result.get("fusion") or {}).get(
+                    "fused_probability"
+                ),
+                "signal_types": sorted((result.get("signals") or {}).keys()),
+            },
+        )
+        result["security_correlation"] = ingest_event(event)
+    else:
+        result["security_correlation"] = {
+            "event_id": None,
+            "duplicate": False,
+            "campaigns": [],
+        }
+
+    return result
 
 
 @router.get("/clusters/{cluster_id}")

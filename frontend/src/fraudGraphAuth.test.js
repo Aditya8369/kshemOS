@@ -8,7 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const read = (name) => readFileSync(join(here, name), 'utf8');
 
 test('lookupFraudRing sends the analyst bearer token (no unauthenticated fetch)', () => {
-  const api = read('api.js');
+  const api = read('api.js').replace(/\r\n/g, '\n');
   const fn = api.slice(api.indexOf('export async function lookupFraudRing'));
   const body = fn.slice(0, fn.indexOf('\n}\n') + 3);
 
