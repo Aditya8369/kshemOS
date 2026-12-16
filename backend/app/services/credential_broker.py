@@ -65,6 +65,8 @@ def get_secret_provider() -> SecretProvider:
     # Production deployments should replace this factory with their KMS/secret-manager
     # adapter. This local envelope provider is intentionally fail-closed without a key.
     provider = os.getenv("KSHEMOS_CREDENTIAL_SECRET_PROVIDER", "fernet")
+    if os.getenv("KSHEMOS_ENVIRONMENT", "development").lower() == "production" and provider == "fernet":
+        raise RuntimeError("Production requires an approved external secret-manager adapter")
     if provider != "fernet":
         raise RuntimeError("Configured credential secret provider is unavailable")
     return FernetEnvelopeProvider()
