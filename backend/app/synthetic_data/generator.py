@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from . import GENERATOR_VERSION, SCHEMA_VERSION
 from .privacy import validate_dataset
@@ -37,12 +37,12 @@ class FixtureConfig(BaseModel):
             raise ValueError("Distribution weights must sum to 1.0")
         return value
 
-    @classmethod
-    def model_validate(cls, obj, **kwargs):
-        instance = super().model_validate(obj, **kwargs)
-        cls._check_distribution(instance.severity_distribution, {"low", "medium", "high", "critical"})
-        cls._check_distribution(instance.workflow_distribution, {"new", "under_review", "in_progress", "resolved"})
-        return instance
+    @model_validator(mode="after")
+    def validate_distributions(self):
+        self._check_distribution(self.severity_distribution, {"low", "medium", "high", "critical"})
+        self._check_distribution(self.workflow_distribution, {"new", "under_review", "in_progress", "resolved"})
+        return self
+
 
 
 class SyntheticCitizen(BaseModel):
@@ -104,6 +104,20 @@ class SyntheticAnalystAction(BaseModel):
 FIRST_NAMES = ("Aarav", "Mira", "Ishaan", "Tara", "Kabir", "Anaya", "Dev", "Ira")
 LAST_NAMES = ("Example", "Sample", "Fiction", "Demo", "Test", "Mock")
 CATEGORIES = ("scam_call", "fraud_transaction", "identity_phishing", "other")
+
+
+def validate_relationships(dataset: dict) -> None:
+    citizens = {item["id"] for item in dataset["citizens"]}
+    incidents = {item["id"] for item in dataset["incidents"]}
+    if len(citizens) != len(dataset["citizens"]) or len(incidents) != len(dataset["incidents"]):
+        raise ValueError("Duplicate citizen or incident identifiers")
+    for incident in dataset["incidents"]:
+        if incident["citizen_id"] not in citizens:
+            raise ValueError("Incident references an unknown citizen")
+    for collection in ("transactions", "reports", "evidence", "analyst_actions"):
+        for item in dataset[collection]:
+            if item["incident_id"] not in incidents:
+                raise ValueError(f"{collection} contains an unknown incident reference")
 
 
 def generate_dataset(config: FixtureConfig | dict) -> dict:
@@ -170,6 +184,11 @@ def generate_dataset(config: FixtureConfig | dict) -> dict:
         "citizens": citizens, "incidents": incidents, "transactions": transactions,
         "reports": reports, "evidence": evidence, "analyst_actions": actions,
     }
+    for collection, schema in (("citizens", SyntheticCitizen), ("incidents", SyntheticIncident),
+                               ("transactions", SyntheticTransaction), ("reports", SyntheticReport),
+                               ("evidence", SyntheticEvidence), ("analyst_actions", SyntheticAnalystAction)):
+        dataset[collection] = [schema.model_validate(item).model_dump(mode="json") for item in dataset[collection]]
+    validate_relationships(dataset)
     validate_dataset(dataset)
     manifest = {
         "generator_version": GENERATOR_VERSION, "seed": cfg.seed,
