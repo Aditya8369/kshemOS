@@ -265,7 +265,7 @@ def _validate_application_contracts(dataset: dict) -> dict:
             "amount_inr": amount,
             "timestamp_ist": timestamp,
             "remitter_account": transaction["account_reference"],
-            "beneficiary_ifsc": "TEST0000000",
+            "beneficiary_ifsc": "TEST-IFSC-NOT-VALID",
             "beneficiary_account": transaction["account_reference"],
             "beneficiary_bank_name": "Synthetic Test Bank",
         })
