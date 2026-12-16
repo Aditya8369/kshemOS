@@ -11,7 +11,7 @@ from .privacy import validate_fixture_tree
 
 
 def _development_only() -> None:
-    environment = os.getenv("KSHEMOS_ENVIRONMENT", "development").lower()
+    environment = os.getenv("KSHEMOS_ENVIRONMENT", "").lower()
     if environment not in {"development", "dev", "test", "local"}:
         raise SystemExit("Synthetic fixtures are disabled outside development/test environments")
     if os.getenv("KSHEMOS_ALLOW_SYNTHETIC_DATA", "").lower() not in {"1", "true", "yes"}:
