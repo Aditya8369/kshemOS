@@ -190,7 +190,7 @@ def validate_relationships(dataset: dict) -> None:
             raise ValueError("Transaction sequence numbers must be contiguous from one")
         if any(history[index]["occurred_at"] > history[index + 1]["occurred_at"] for index in range(len(history) - 1)):
             raise ValueError("Transaction history timestamps must be chronological")
-    graph_node_ids = {item["id"] for item in dataset["graph_nodes"]}
+    graph_node_ids = account_refs
     for edge in dataset["graph_edges"]:
         if edge["source"] not in graph_node_ids or edge["target"] not in graph_node_ids or edge["source"] == edge["target"]:
             raise ValueError("Graph edge contains an invalid node reference")
@@ -447,8 +447,8 @@ def generate_dataset(config: FixtureConfig | dict) -> dict:
     ]
     graph_edges = []
     for index in range(0, cfg.size - 1, 3):
-        left = f"SYN-NODE-{index + 1:05d}"
-        right = f"SYN-NODE-{index + 2:05d}"
+        left = f"TEST-ACCT-{index + 1:05d}"
+        right = f"TEST-ACCT-{index + 2:05d}"
         relationship = "SHARED_DEVICE" if index % 2 == 0 else "TRANSACTED_WITH"
         graph_edges.append(SyntheticGraphEdge(
             id=f"SYN-EDGE-{index + 1:05d}",
