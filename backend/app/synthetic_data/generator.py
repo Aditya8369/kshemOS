@@ -179,8 +179,17 @@ def validate_relationships(dataset: dict) -> None:
             raise ValueError(f"{collection} contains duplicate identifiers")
     account_refs = {item["account_reference"] for item in dataset["graph_nodes"]}
     transaction_refs = {item["account_reference"] for item in dataset["transactions"]}
-    if account_refs != transaction_refs:
+    if account_refs != transaction_refs or len(account_refs) != len(dataset["graph_nodes"]):
         raise ValueError("Graph nodes and transaction account references are inconsistent")
+    transactions_by_incident = {}
+    for transaction in dataset["transactions"]:
+        transactions_by_incident.setdefault(transaction["incident_id"], []).append(transaction)
+    for history in transactions_by_incident.values():
+        history.sort(key=lambda item: item["sequence"])
+        if [item["sequence"] for item in history] != list(range(1, len(history) + 1)):
+            raise ValueError("Transaction sequence numbers must be contiguous from one")
+        if any(history[index]["occurred_at"] > history[index + 1]["occurred_at"] for index in range(len(history) - 1)):
+            raise ValueError("Transaction history timestamps must be chronological")
     graph_node_ids = {item["id"] for item in dataset["graph_nodes"]}
     for edge in dataset["graph_edges"]:
         if edge["source"] not in graph_node_ids or edge["target"] not in graph_node_ids or edge["source"] == edge["target"]:
@@ -250,7 +259,7 @@ def _validate_application_contracts(dataset: dict) -> dict:
 
     for transaction in dataset["transactions"]:
         amount = transaction["amount_minor"] / 100
-        timestamp = datetime.fromisoformat(transaction["occurred_at"]).isoformat()
+        timestamp = datetime.fromisoformat(transaction["occurred_at"]).astimezone(timezone(timedelta(hours=5, minutes=30))).isoformat()
         validated = UtrTransactionItem.model_validate({
             "utr_number": transaction["id"],
             "amount_inr": amount,
