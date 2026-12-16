@@ -18,6 +18,7 @@ from app.models import (
     EvidenceItem,
     Incident,
     IncidentCreateRequest,
+    GraphEdgeExplanation,
     RFC3161Token,
     UtrTransactionItem,
 )
@@ -113,6 +114,33 @@ class SyntheticAnalystAction(BaseModel):
     occurred_at: datetime
 
 
+class SyntheticNotification(BaseModel):
+    id: str
+    incident_id: str
+    channel: Literal["in_app", "email"]
+    status: Literal["delivered", "delayed"]
+    scheduled_at: datetime
+    delivered_at: datetime
+    delay_minutes: int = Field(ge=0)
+
+
+class SyntheticGraphNode(BaseModel):
+    id: str
+    account_reference: str
+
+
+class SyntheticGraphEdge(BaseModel):
+    id: str
+    source: str
+    target: str
+    relationship_type: Literal["SHARED_DEVICE", "TRANSACTED_WITH"]
+    source_signal: str
+    observed_at: datetime
+    confidence: float = Field(ge=0, le=1)
+    provenance: Literal["synthetic"] = "synthetic"
+    annotation: str
+
+
 FIRST_NAMES = ("Aarav", "Mira", "Ishaan", "Tara", "Kabir", "Anaya", "Dev", "Ira")
 LAST_NAMES = ("Example", "Sample", "Fiction", "Demo", "Test", "Mock")
 CATEGORIES = ("scam_call", "counterfeit", "fraud_tx", "other")
@@ -125,7 +153,7 @@ def _epoch_ms(value: datetime) -> int:
 
 
 def validate_relationships(dataset: dict) -> None:
-    required = {"citizens", "incidents", "transactions", "reports", "evidence", "analyst_actions"}
+    required = {"citizens", "incidents", "transactions", "reports", "evidence", "analyst_actions", "notifications", "graph_nodes", "graph_edges"}
     if not required.issubset(dataset):
         raise ValueError("Dataset is missing one or more required collections")
     citizens = {item["id"] for item in dataset["citizens"]}
@@ -141,10 +169,22 @@ def validate_relationships(dataset: dict) -> None:
     for item in dataset["reports"]:
         if item["incident_id"] not in incidents or item["citizen_id"] not in citizens:
             raise ValueError("Report contains an unknown incident or citizen reference")
-    for collection in ("transactions", "evidence", "analyst_actions"):
+    for collection in ("transactions", "evidence", "analyst_actions", "notifications"):
         for item in dataset[collection]:
             if item["incident_id"] not in incidents:
                 raise ValueError(f"{collection} contains an unknown incident reference")
+    for collection in ("transactions", "reports", "evidence", "analyst_actions", "notifications", "graph_nodes", "graph_edges"):
+        ids = [item["id"] for item in dataset[collection]]
+        if len(ids) != len(set(ids)):
+            raise ValueError(f"{collection} contains duplicate identifiers")
+    account_refs = {item["account_reference"] for item in dataset["graph_nodes"]}
+    transaction_refs = {item["account_reference"] for item in dataset["transactions"]}
+    if account_refs != transaction_refs:
+        raise ValueError("Graph nodes and transaction account references are inconsistent")
+    graph_node_ids = {item["id"] for item in dataset["graph_nodes"]}
+    for edge in dataset["graph_edges"]:
+        if edge["source"] not in graph_node_ids or edge["target"] not in graph_node_ids or edge["source"] == edge["target"]:
+            raise ValueError("Graph edge contains an invalid node reference")
 
 
 def _validate_application_contracts(dataset: dict) -> dict:
@@ -157,6 +197,7 @@ def _validate_application_contracts(dataset: dict) -> dict:
         "evidence_ingests": [],
         "evidence_items": [],
         "analyst_actions": [],
+        "graph_edges": [],
     }
     citizen_by_id = {item["id"]: item for item in dataset["citizens"]}
     for citizen in dataset["citizens"]:
@@ -281,6 +322,20 @@ def _validate_application_contracts(dataset: dict) -> dict:
         })
         payloads["evidence_items"].append(item.model_dump(mode="json"))
 
+    for edge in dataset["graph_edges"]:
+        validated_edge = GraphEdgeExplanation.model_validate({
+            "edge_id": edge["id"],
+            "source": edge["source"],
+            "target": edge["target"],
+            "relationship_type": edge["relationship_type"],
+            "source_signal": edge["source_signal"],
+            "observed_at": edge["observed_at"],
+            "confidence": edge["confidence"],
+            "provenance": edge["provenance"],
+            "annotation": edge["annotation"],
+        })
+        payloads["graph_edges"].append(validated_edge.model_dump(mode="json"))
+
     for action in dataset["analyst_actions"]:
         validated = CustodialActionRequest.model_validate({
             "action": action["action"].upper(),
@@ -305,7 +360,7 @@ def generate_dataset(config: FixtureConfig | dict) -> dict:
     cfg = config if isinstance(config, FixtureConfig) else FixtureConfig.model_validate(config)
     rng = random.Random(cfg.seed)
     base_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    citizens, incidents, transactions, reports, evidence, actions = [], [], [], [], [], []
+    citizens, incidents, transactions, reports, evidence, actions, notifications = [], [], [], [], [], [], []
     for index in range(cfg.size):
         suffix = f"{index + 1:05d}"
         citizen_id, incident_id = f"SYN-CIT-{suffix}", f"SYN-INC-{suffix}"
@@ -342,6 +397,15 @@ def generate_dataset(config: FixtureConfig | dict) -> dict:
                 account_reference=f"TEST-ACCT-{suffix}", amount_minor=rng.randint(5000, 250000),
                 occurred_at=created + timedelta(minutes=sequence * 2), sequence=sequence + 1,
             ).model_dump(mode="json"))
+        notification_scheduled = created + timedelta(minutes=5)
+        notification_delay = 90 if "delayed_notifications" in cfg.scenarios and index % 3 == 0 else 1
+        notifications.append(SyntheticNotification(
+            id=f"SYN-NOT-{suffix}", incident_id=incident_id, channel="in_app",
+            status="delayed" if notification_delay > 1 else "delivered",
+            scheduled_at=notification_scheduled,
+            delivered_at=notification_scheduled + timedelta(minutes=notification_delay),
+            delay_minutes=notification_delay,
+        ).model_dump(mode="json"))
         evidence.append(SyntheticEvidence(
             id=f"SYN-EVD-{suffix}", incident_id=incident_id,
             media_type=rng.choice(["image", "document", "audio"]),
@@ -363,14 +427,36 @@ def generate_dataset(config: FixtureConfig | dict) -> dict:
                 occurred_at=action_time,
             ).model_dump(mode="json"))
 
+    graph_nodes = [
+        SyntheticGraphNode(id=f"SYN-NODE-{index + 1:05d}", account_reference=f"TEST-ACCT-{index + 1:05d}").model_dump(mode="json")
+        for index in range(cfg.size)
+    ]
+    graph_edges = []
+    for index in range(0, cfg.size - 1, 3):
+        left = f"SYN-NODE-{index + 1:05d}"
+        right = f"SYN-NODE-{index + 2:05d}"
+        relationship = "SHARED_DEVICE" if index % 2 == 0 else "TRANSACTED_WITH"
+        graph_edges.append(SyntheticGraphEdge(
+            id=f"SYN-EDGE-{index + 1:05d}",
+            source=left,
+            target=right,
+            relationship_type=relationship,
+            source_signal="synthetic_device_link" if relationship == "SHARED_DEVICE" else "synthetic_transaction_link",
+            observed_at=base_time + timedelta(minutes=index * 17 + 6),
+            confidence=round(rng.uniform(0.55, 0.95), 3),
+            annotation="Synthetic graph relationship for testing only; not an investigative finding.",
+        ).model_dump(mode="json"))
     dataset = {
         "citizens": citizens, "incidents": incidents, "transactions": transactions,
         "reports": reports, "evidence": evidence, "analyst_actions": actions,
+        "notifications": notifications, "graph_nodes": graph_nodes, "graph_edges": graph_edges,
     }
     for collection, schema in (
         ("citizens", SyntheticCitizen), ("incidents", SyntheticIncident),
         ("transactions", SyntheticTransaction), ("reports", SyntheticReport),
         ("evidence", SyntheticEvidence), ("analyst_actions", SyntheticAnalystAction),
+        ("notifications", SyntheticNotification), ("graph_nodes", SyntheticGraphNode),
+        ("graph_edges", SyntheticGraphEdge),
     ):
         dataset[collection] = [schema.model_validate(item).model_dump(mode="json") for item in dataset[collection]]
     validate_relationships(dataset)
