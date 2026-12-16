@@ -24,13 +24,10 @@ def upgrade():
         sa.Column("created_by", sa.String(128), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
+        sa.UniqueConstraint("tenant_id", "provider", "environment", "purpose", "version", name="uq_integration_credential_identity_version"),
     )
     op.create_index("ix_integration_credentials_tenant_id", "integration_credentials", ["tenant_id"])
     op.create_index("ix_integration_credentials_tenant_status", "integration_credentials", ["tenant_id", "status"])
-    op.create_unique_constraint(
-        "uq_integration_credential_identity_version", "integration_credentials",
-        ["tenant_id", "provider", "environment", "purpose", "version"],
-    )
     op.create_table(
         "credential_secret_envelopes",
         sa.Column("secret_ref", sa.String(128), primary_key=True),
@@ -56,7 +53,6 @@ def downgrade():
     op.drop_index("ix_credential_audit_tenant_created", table_name="credential_audit_events")
     op.drop_table("credential_audit_events")
     op.drop_table("credential_secret_envelopes")
-    op.drop_constraint("uq_integration_credential_identity_version", "integration_credentials", type_="unique")
     op.drop_index("ix_integration_credentials_tenant_status", table_name="integration_credentials")
     op.drop_index("ix_integration_credentials_tenant_id", table_name="integration_credentials")
     op.drop_table("integration_credentials")
