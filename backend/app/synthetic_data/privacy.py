@@ -7,11 +7,11 @@ from pathlib import Path
 
 
 DISALLOWED_PATTERNS = [
-    ("email", re.compile(r"[A-Z0-9._%+-]+@(?!example\\.invalid\\b)[A-Z0-9.-]+\\.[A-Z]{2,}", re.I)),
-    ("aadhaar-like identifier", re.compile(r"(?<!\\d)(?:\\d[ -]?){11}\\d(?!\\d)")),
-    ("payment-card-like identifier", re.compile(r"(?<!\\d)(?:\\d[ -]?){12,18}\\d(?!\\d)")),
-    ("secret/token", re.compile(r"(?i)(api[_-]?key|secret|password|access[_-]?token)\\s*[:=]\\s*[^\\s,;]+")),
-    ("Indian PAN-like identifier", re.compile(r"(?i)\\b[A-Z]{5}[0-9]{4}[A-Z]\\b")),
+    ("email", re.compile(r"[A-Z0-9._%+-]+@(?!example\.invalid\b)[A-Z0-9.-]+\.[A-Z]{2,}", re.I)),
+    ("aadhaar-like identifier", re.compile(r"(?<!\d)(?:\d[ -]?){11}\d(?!\d)")),
+    ("payment-card-like identifier", re.compile(r"(?<!\d)(?:\d[ -]?){12,18}\d(?!\d)")),
+    ("secret/token", re.compile(r"(?i)(api[_-]?key|secret|password|access[_-]?token)\s*[:=]\s*[^\s,;]+")),
+    ("Indian PAN-like identifier", re.compile(r"(?i)\b[A-Z]{5}[0-9]{4}[A-Z]\b")),
 ]
 
 
@@ -42,7 +42,7 @@ def validate_dataset(dataset: dict, production_identifiers: set[str] | None = No
     for citizen in dataset.get("citizens", []):
         if not citizen.get("email", "").endswith("@example.invalid"):
             errors.append("Citizen email must use the reserved example.invalid domain")
-        if not re.fullmatch(r"\\+1-202-555-01\\d{2}", citizen.get("phone", "")):
+        if not re.fullmatch(r"\+1-202-555-01\d{2}", citizen.get("phone", "")):
             errors.append("Citizen phone must use the reserved 202-555-0100..0199 range")
     if errors:
         raise ValueError("Synthetic-data privacy validation failed: " + "; ".join(errors))
