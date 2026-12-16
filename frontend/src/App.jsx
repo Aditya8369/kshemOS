@@ -35,7 +35,7 @@ import ClipboardHijackView from './components/ClipboardHijackView';
 import ScreenSharingSafetyView from './components/ScreenSharingSafetyView';
 import WebcamMicAuditorView from './components/WebcamMicAuditorView';
 import ExtensionTrustAnalyzerView from './components/ExtensionTrustAnalyzerView';
-import FakeDocumentVerifierView from './components/FakeDocumentVerifierView';
+import WarrantVerifierView from './components/WarrantVerifierView';
 import InvoiceFraudDetectorView from './components/InvoiceFraudDetectorView';
 import DigitalIdentityExposureView from './components/DigitalIdentityExposureView';
 import ScamPsychologyAnalyzerView from './components/ScamPsychologyAnalyzerView';
@@ -152,7 +152,7 @@ export default function App() {
     if (activeView === 'screen-sharing-safety') return <ScreenSharingSafetyView />;
     if (activeView === 'webcam-mic-auditor') return <WebcamMicAuditorView />;
     if (activeView === 'extension-trust-analyzer') return <ExtensionTrustAnalyzerView />;
-    if (activeView === 'fake-document-verifier') return <FakeDocumentVerifierView />;
+    if (activeView === 'fake-document-verifier') return <WarrantVerifierView />;
     if (activeView === 'invoice-fraud-detector') return <InvoiceFraudDetectorView />;
     if (activeView === 'digital-identity-exposure') return <DigitalIdentityExposureView />;
     if (activeView === 'scam-psychology-analyzer') return <ScamPsychologyAnalyzerView />;
