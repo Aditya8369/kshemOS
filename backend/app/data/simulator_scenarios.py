@@ -4,7 +4,7 @@ SIMULATOR_SCENARIOS = {
         "title": "FedEx / Mumbai Customs & Fake CBI Digital Arrest",
         "difficulty": "High",
         "caller_persona": "Inspector Vikram Rathore (Spoofed Mumbai Crime Branch)",
-        "caller_number": "+91-22-4890-7712",
+        "caller_number": "TEST-PHONE-SCENARIO-001",
         "briefing": "You receive an automated IVR call claiming a parcel linked to your ID was intercepted at Mumbai Airport with illegal items, followed by a transfer to an alleged officer.",
         "start_node_id": "node_1",
         "nodes": {
