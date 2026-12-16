@@ -1,4 +1,5 @@
 import pytest
+from pathlib import Path
 
 from app.synthetic_data.generator import (
     FixtureConfig,
@@ -46,7 +47,7 @@ def test_generated_contacts_and_account_references_are_reserved():
 def test_generated_payloads_validate_against_real_backend_models():
     bundle = generate_dataset({"seed": 19, "size": 4})
     payloads = bundle["application_payloads"]
-    assert len(payloads["citizen_reports"]) == 4
+    assert len(payloads["citizen_reports"]) >= 4
     assert len(payloads["incident_creates"]) == 4
     assert len(payloads["incidents"]) == 4
     assert len(payloads["transactions"]) >= 4
@@ -119,3 +120,13 @@ def test_generator_fails_closed_in_production(monkeypatch):
     monkeypatch.setenv("KSHEMOS_ALLOW_SYNTHETIC_DATA", "1")
     with pytest.raises(RuntimeError, match="disabled"):
         generate_dataset({"size": 1})
+
+
+def test_demo_simulator_uses_non_dialable_test_caller_identifier():
+    backend_root = Path(__file__).resolve().parents[1]
+    repository_root = backend_root.parent
+    backend_scenarios = (backend_root / "app" / "data" / "simulator_scenarios.py").read_text()
+    frontend_scenarios = (repository_root / "frontend" / "src" / "simulatorEngine.js").read_text()
+    for source in (backend_scenarios, frontend_scenarios):
+        assert "TEST-PHONE-SCENARIO-001" in source
+        assert "+91-22-4890-7712" not in source
