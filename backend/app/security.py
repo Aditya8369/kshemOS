@@ -193,6 +193,11 @@ def _jwt_principal(token: str) -> Principal:
             headers={"Retry-After": str(retry_after), "X-RateLimit-Remaining": "0"},
         )
 
+    tenant_id = claims.get("tenant_id")
+    service_id = claims.get("service_id")
+    if (tenant_id is not None and (not isinstance(tenant_id, str) or not tenant_id.strip())) or (service_id is not None and (not isinstance(service_id, str) or not service_id.strip())):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid tenant or service identity claims", headers={"WWW-Authenticate": "Bearer"})
+
     jurisdictions = claims.get("jurisdictions") or []
     case_ids = claims.get("case_ids") or []
     if (
@@ -326,6 +331,11 @@ def _access_principal(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Configured access identity is invalid",
         )
+
+    tenant_id = matched.get("tenant_id")
+    service_id = matched.get("service_id")
+    if (tenant_id is not None and (not isinstance(tenant_id, str) or not tenant_id.strip())) or (service_id is not None and (not isinstance(service_id, str) or not service_id.strip())):
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Configured tenant or service identity is invalid")
 
     jurisdictions = matched.get("jurisdictions", [])
     case_ids = matched.get("case_ids", [])
