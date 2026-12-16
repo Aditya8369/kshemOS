@@ -501,9 +501,21 @@ def load_dataset(path: Path) -> dict:
     validate_relationships(payload)
     expected_payloads = _validate_application_contracts(payload)
     payload_path = path.parent / "application-payloads.json"
-    if not payload_path.is_file():
-        raise ValueError("Generated fixture bundle is missing application-payloads.json")
+    manifest_path = path.parent / "manifest.json"
+    if not payload_path.is_file() or not manifest_path.is_file():
+        raise ValueError("Generated fixture bundle is missing its application payloads or manifest")
     stored_payloads = json.loads(payload_path.read_text(encoding="utf-8"))
     if stored_payloads != expected_payloads:
         raise ValueError("Application payload export does not match validated fixture records")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("generator_version") != GENERATOR_VERSION or manifest.get("schema_version") != SCHEMA_VERSION:
+        raise ValueError("Fixture manifest version does not match this generator/schema")
+    if manifest.get("synthetic_only") is not True:
+        raise ValueError("Fixture manifest is not marked synthetic-only")
+    expected_counts = {key: len(value) for key, value in payload.items()}
+    if manifest.get("record_counts") != expected_counts:
+        raise ValueError("Fixture manifest record counts do not match the dataset")
+    if manifest.get("application_payload_counts") != {key: len(value) for key, value in expected_payloads.items()}:
+        raise ValueError("Fixture manifest application payload counts do not match the export")
+    FixtureConfig.model_validate(manifest.get("configuration", {}))
     return payload
