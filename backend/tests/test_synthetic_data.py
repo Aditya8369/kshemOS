@@ -51,7 +51,8 @@ def test_generated_payloads_validate_against_real_backend_models():
     assert len(payloads["incident_creates"]) == 4
     assert len(payloads["incidents"]) == 4
     assert len(payloads["transactions"]) >= 4
-    assert len(payloads["evidence_items"]) == 4\n    assert all(item["status"] == "synthetic_unverified" for item in payloads["evidence_items"])
+    assert len(payloads["evidence_items"]) == 4
+    assert all(item["status"] == "synthetic_unverified" for item in payloads["evidence_items"])
     assert len(payloads["analyst_actions"]) >= 8
     assert payloads["graph_edges"]
     assert all(
