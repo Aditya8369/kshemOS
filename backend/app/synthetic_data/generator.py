@@ -199,7 +199,6 @@ def _validate_application_contracts(dataset: dict) -> dict:
         "analyst_actions": [],
         "graph_edges": [],
     }
-    citizen_by_id = {item["id"]: item for item in dataset["citizens"]}
     for citizen in dataset["citizens"]:
         report = CitizenReportRequest.model_validate({
             "reporter_name": citizen["name"],
@@ -264,7 +263,7 @@ def _validate_application_contracts(dataset: dict) -> dict:
         digest = evidence["checksum"]
         captured = datetime.fromisoformat(evidence["captured_at"])
         captured_ms = _epoch_ms(captured)
-        evidence_content = f"SYNTHETIC-EVIDENCE:{evidence['id']}:{digest}"
+        evidence_content = f"SYNTHETIC-EVIDENCE:{evidence['id']}"
         ingest = EvidenceIngestRequest.model_validate({
             "case_number": f"TEST-CASE-{incident['id'][-5:]}",
             "case_id": f"TEST-CASE-{incident['id'][-5:]}",
@@ -409,7 +408,7 @@ def generate_dataset(config: FixtureConfig | dict) -> dict:
         evidence.append(SyntheticEvidence(
             id=f"SYN-EVD-{suffix}", incident_id=incident_id,
             media_type=rng.choice(["image", "document", "audio"]),
-            checksum=hashlib.sha256(f"fixture:{cfg.seed}:{suffix}".encode()).hexdigest(),
+            checksum=hashlib.sha256(f"SYNTHETIC-EVIDENCE:SYN-EVD-{suffix}".encode()).hexdigest(),
             captured_at=created + timedelta(minutes=5),
             metadata_complete=not ("incomplete_evidence" in cfg.scenarios and index % 6 == 0),
         ).model_dump(mode="json"))
