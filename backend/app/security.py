@@ -153,6 +153,8 @@ class Principal:
     regions: tuple[str, ...] = ()
     jti: str | None = None
     auth_method: str = "token"
+    tenant_id: str | None = None
+    service_id: str | None = None
 
 
 def _looks_like_jwt(token: str) -> bool:
@@ -213,6 +215,8 @@ def _jwt_principal(token: str) -> Principal:
         officer_id=sub.strip() if role != "citizen" else None,
         jti=str(claims.get("jti")) if claims.get("jti") else None,
         auth_method="jwt",
+        tenant_id=claims.get("tenant_id") if isinstance(claims.get("tenant_id"), str) else None,
+        service_id=claims.get("service_id") if isinstance(claims.get("service_id"), str) else None,
     )
 
 
@@ -341,6 +345,8 @@ def _access_principal(
         role=role,
         jurisdictions=frozenset(jurisdictions),
         case_ids=frozenset(case_ids),
+        tenant_id=matched.get("tenant_id") if isinstance(matched.get("tenant_id"), str) else None,
+        service_id=matched.get("service_id") if isinstance(matched.get("service_id"), str) else None,
     )
 
 
