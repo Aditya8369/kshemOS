@@ -18,11 +18,11 @@ From `backend/`:
 export KSHEMOS_ENVIRONMENT=test
 export KSHEMOS_ALLOW_SYNTHETIC_DATA=1
 python -m app.synthetic_data.cli generate --seed 448 --size 100 --language hi --region Delhi --output .local-synthetic/demo
-python -m app.synthetic_data.cli validate .local-synthetic/demo/dataset.json
+python -m app.synthetic_data.cli validate .local-synthetic/demo
 python -m app.synthetic_data.cli remove .local-synthetic/demo
 ```
 
-The CLI also accepts `--config` with a JSON configuration. Supported languages are `en`, `hi`, `bn`, and `ta`; supported regions are Delhi, Mumbai, Kolkata, Chennai, and Pune. Size is bounded to 1–10,000. Scenario switches cover duplicate reports, delayed analyst activity/notifications, suspicious transaction sequences, and incomplete evidence metadata. The manifest records generator/schema versions, seed, configuration, record counts, and a synthetic-only warning.
+The CLI also accepts `--config` with a JSON configuration. Supported languages are `en`, `hi`, `bn`, and `ta`; supported regions are Delhi, Mumbai, Kolkata, Chennai, and Pune. Size is bounded to 1–10,000. Scenario switches cover duplicate reports, delayed analyst activity/notifications, suspicious transaction sequences, and incomplete evidence metadata. The bundle includes `dataset.json`, `application-payloads.json`, and `manifest.json`. The manifest records generator/schema versions, seed, configuration, record counts, and a synthetic-only warning. Application payloads are revalidated on load and must match the source dataset. Graph nodes/edges use `TEST-ACCT-` references and are validated against the application graph-edge schema; notifications include explicit scheduled/delivered timestamps.
 
 ## Privacy validation and CI
 
