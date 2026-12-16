@@ -26,7 +26,7 @@ The CLI also accepts `--config` with a JSON configuration. Supported languages a
 
 ## Privacy validation and CI
 
-The validator rejects non-reserved email addresses, Aadhaar/PAN/payment-card-like patterns, Indian mobile-number patterns, secret assignments, and identifiers supplied through the local blocklist. Every generated collection is also checked against the real backend Pydantic contracts (`CitizenReportRequest`, `IncidentCreateRequest`, `Incident`, `UtrTransactionItem`, `EvidenceIngestRequest`, `EvidenceItem`, and `CustodialActionRequest`). CI runs the deterministic fixture test suite. Do not use real data as a seed, template, or source distribution. This generator is deliberately separate from application database and production credential configuration.
+The validator rejects non-reserved email addresses, Aadhaar/PAN, bank-account, payment-card, phone, UPI, and IFSC-like patterns; secret assignments and sensitive field names; and identifiers supplied through the local blocklist. Every generated collection is also checked against the real backend Pydantic contracts (`CitizenReportRequest`, `IncidentCreateRequest`, `Incident`, `UtrTransactionItem`, `EvidenceIngestRequest`, `EvidenceItem`, and `CustodialActionRequest`). CI runs the deterministic fixture test suite. Do not use real data as a seed, template, or source distribution. This generator is deliberately separate from application database and production credential configuration.
 
 ## Limitations
 
