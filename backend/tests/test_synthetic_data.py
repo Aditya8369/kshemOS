@@ -56,6 +56,7 @@ def test_generated_payloads_validate_against_real_backend_models():
     assert payloads["graph_edges"]
     assert all(
         item["beneficiary_account"].startswith("TEST-ACCT-")
+        and item["beneficiary_ifsc"] == "TEST-IFSC-NOT-VALID"
         for item in payloads["transactions"]
     )
 
@@ -145,3 +146,9 @@ def test_fixture_tree_scans_text_and_json_files(tmp_path):
     (tmp_path / "notes.md").write_text("api_key = do-not-commit-this", encoding="utf-8")
     with pytest.raises(ValueError, match="Unsafe fixture content"):
         validate_fixture_tree(tmp_path)
+
+
+def test_privacy_scanner_does_not_flag_sha256_digests():
+    import hashlib
+
+    validate_dataset({"checksum": hashlib.sha256(b"synthetic").hexdigest()})
