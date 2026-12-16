@@ -209,6 +209,8 @@ def generate_dataset(config: FixtureConfig | dict) -> dict:
 
 def write_dataset(bundle: dict, destination: Path) -> None:
     destination = destination.resolve()
+    if destination.exists() and any(destination.iterdir()) and not (destination / ".kshemos-synthetic-fixtures").is_file():
+        raise ValueError("Refusing to write into a non-empty directory not marked as synthetic fixtures")
     destination.mkdir(parents=True, exist_ok=True)
     marker = destination / ".kshemos-synthetic-fixtures"
     marker.write_text("synthetic-fixtures-v1\\n", encoding="utf-8")
