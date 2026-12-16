@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
+import os
 import random
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -41,7 +43,7 @@ class FixtureConfig(BaseModel):
 
     @staticmethod
     def _check_distribution(value: dict[str, float], allowed: set[str]) -> None:
-        if not value or set(value) - allowed or any(v < 0 for v in value.values()):
+        if not value or set(value) - allowed or any(not math.isfinite(v) or v < 0 for v in value.values()):
             raise ValueError("Distribution contains unsupported keys or negative weights")
         if abs(sum(value.values()) - 1.0) > 1e-6:
             raise ValueError("Distribution weights must sum to 1.0")
@@ -291,7 +293,15 @@ def _validate_application_contracts(dataset: dict) -> dict:
     return payloads
 
 
+def _require_synthetic_environment() -> None:
+    environment = os.getenv("KSHEMOS_ENVIRONMENT", "").lower()
+    enabled = os.getenv("KSHEMOS_ALLOW_SYNTHETIC_DATA", "").lower() in {"1", "true", "yes"}
+    if environment not in {"development", "dev", "test", "local"} or not enabled:
+        raise RuntimeError("Synthetic fixture generation/loading is disabled outside explicitly enabled development/test environments")
+
+
 def generate_dataset(config: FixtureConfig | dict) -> dict:
+    _require_synthetic_environment()
     cfg = config if isinstance(config, FixtureConfig) else FixtureConfig.model_validate(config)
     rng = random.Random(cfg.seed)
     base_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
@@ -380,6 +390,7 @@ def generate_dataset(config: FixtureConfig | dict) -> dict:
 
 
 def write_dataset(bundle: dict, destination: Path) -> None:
+    _require_synthetic_environment()
     destination = destination.resolve()
     if destination.exists() and any(destination.iterdir()) and not (destination / ".kshemos-synthetic-fixtures").is_file():
         raise ValueError("Refusing to write into a non-empty directory not marked as synthetic fixtures")
@@ -391,12 +402,18 @@ def write_dataset(bundle: dict, destination: Path) -> None:
 
 
 def load_dataset(path: Path) -> dict:
+    _require_synthetic_environment()
     payload = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(payload, dict):
         raise ValueError("Dataset root must be an object")
-    import os
     blocked = set(filter(None, os.getenv("KSHEMOS_SYNTHETIC_BLOCKLIST", "").splitlines()))
     validate_dataset(payload, blocked)
     validate_relationships(payload)
-    _validate_application_contracts(payload)
+    expected_payloads = _validate_application_contracts(payload)
+    payload_path = path.parent / "application-payloads.json"
+    if not payload_path.is_file():
+        raise ValueError("Generated fixture bundle is missing application-payloads.json")
+    stored_payloads = json.loads(payload_path.read_text(encoding="utf-8"))
+    if stored_payloads != expected_payloads:
+        raise ValueError("Application payload export does not match validated fixture records")
     return payload
