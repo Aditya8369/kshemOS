@@ -87,6 +87,7 @@ from app.routers import (
     upi_inspector,
     vernacular_alerts,
     threat_pipeline,
+    credential_broker,
 )
 
 app = FastAPI(
@@ -111,6 +112,7 @@ app.add_middleware(
 
 # Register National Cyber Crime Reporting Portal (1930) Bi-directional Gateway
 app.include_router(cfcfrms_router)
+app.include_router(credential_broker.router)
 app.include_router(cfcfrms_outbox_api_router)
 app.include_router(money_trail_router)
 
