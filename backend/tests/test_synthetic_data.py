@@ -1,0 +1,51 @@
+import json
+
+import pytest
+
+from app.synthetic_data.generator import FixtureConfig, generate_dataset, validate_relationships
+from app.synthetic_data.privacy import validate_dataset
+
+
+def test_same_seed_and_configuration_are_reproducible():
+    config = FixtureConfig(seed=448, size=20)
+    assert generate_dataset(config) == generate_dataset(config)
+
+
+def test_records_are_schema_valid_and_relationships_are_consistent():
+    bundle = generate_dataset({"seed": 7, "size": 15})
+    data = bundle["data"]
+    validate_relationships(data)
+    citizen_ids = {item["id"] for item in data["citizens"]}
+    incident_ids = {item["id"] for item in data["incidents"]}
+    assert all(item["citizen_id"] in citizen_ids for item in data["incidents"])
+    assert all(item["incident_id"] in incident_ids for key in ("transactions", "reports", "evidence", "analyst_actions") for item in data[key])
+
+
+def test_generated_contacts_and_account_references_are_reserved():
+    data = generate_dataset({"size": 8})["data"]
+    assert all(item["email"].endswith("@example.invalid") for item in data["citizens"])
+    assert all(item["phone"].startswith("+1-202-555-01") for item in data["citizens"])
+    assert all(item["account_reference"].startswith("TEST-ACCT-") for item in data["transactions"])
+
+
+def test_privacy_scanner_rejects_non_reserved_email_and_identity_patterns():
+    with pytest.raises(ValueError, match="privacy validation"):
+        validate_dataset({"note": "contact person@example.com"})
+    with pytest.raises(ValueError, match="privacy validation"):
+        validate_dataset({"note": "1234 5678 9012"})
+
+
+def test_privacy_scanner_rejects_blocklisted_production_identifier():
+    with pytest.raises(ValueError, match="production identifier"):
+        validate_dataset({"reference": "CASE-REAL-123"}, {"CASE-REAL-123"})
+
+
+def test_scenarios_create_duplicates_and_incomplete_evidence():
+    data = generate_dataset({"seed": 1, "size": 12})["data"]
+    assert any(report["is_duplicate"] for report in data["reports"])
+    assert any(not item["metadata_complete"] for item in data["evidence"])
+
+
+def test_invalid_distribution_is_rejected():
+    with pytest.raises(ValueError, match="sum to 1.0"):
+        FixtureConfig.model_validate({"severity_distribution": {"low": 0.2, "high": 0.2}})
