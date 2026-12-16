@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -33,10 +33,13 @@ class CredentialRotate(BaseModel):
 
 
 def _metadata(row: IntegrationCredential) -> dict:
+    display_status = row.status
+    if row.status == "active" and row.expires_at and row.expires_at <= datetime.now(timezone.utc) + timedelta(days=7):
+        display_status = "rotation-due"
     return {
         "id": row.id, "provider": row.provider, "environment": row.environment,
         "purpose": row.purpose, "calling_service": row.calling_service,
-        "version": row.version, "status": row.status,
+        "version": row.version, "status": display_status,
         "expires_at": row.expires_at.isoformat() if row.expires_at else None,
         "created_at": row.created_at.isoformat(),
     }
@@ -95,10 +98,31 @@ def get_credential(credential_id: str, principal: Principal = Depends(get_curren
         return _metadata(row)
 
 
+@router.get("/audit/events")
+def list_audit_events(principal: Principal = Depends(get_current_principal)):
+    tenant_id = require_tenant(principal)
+    if principal.role not in {"admin", "supervisor", "commander"}:
+        raise HTTPException(status_code=403, detail="Audit access forbidden")
+    from app.services.credential_broker_models import CredentialAuditEvent
+    with get_session() as session:
+        rows = session.execute(
+            select(CredentialAuditEvent).where(CredentialAuditEvent.tenant_id == tenant_id)
+            .order_by(CredentialAuditEvent.created_at.desc()).limit(200)
+        ).scalars().all()
+        return [{
+            "id": row.id, "credential_id": row.credential_id, "actor": row.actor,
+            "calling_service": row.calling_service, "action": row.action,
+            "outcome": row.outcome, "reason_code": row.reason_code,
+            "created_at": row.created_at.isoformat(),
+        } for row in rows]
+
+
 @router.post("/{credential_id}/resolve")
 def resolve_credential(credential_id: str, principal: Principal = Depends(get_current_principal)):
     tenant_id = require_tenant(principal)
     service = require_service(principal)
+    if principal.role == "citizen":
+        raise HTTPException(status_code=403, detail="Backend service identity required")
     now = datetime.now(timezone.utc)
     with get_session() as session:
         row = session.execute(select(IntegrationCredential).where(
@@ -106,14 +130,15 @@ def resolve_credential(credential_id: str, principal: Principal = Depends(get_cu
             IntegrationCredential.tenant_id == tenant_id,
             IntegrationCredential.calling_service == service,
         )).scalar_one_or_none()
-        if row is None or row.status != "active" or (row.expires_at and row.expires_at <= now):
+        if row is not None and row.status == "active" and row.expires_at and row.expires_at <= now:
+            row.status = "expired"
+        if row is None or row.status != "active":
             audit(session, tenant_id=tenant_id, actor=principal.subject, action="resolve",
                   outcome="denied", credential_id=credential_id, calling_service=service,
                   reason_code="not_active_or_out_of_scope")
             session.commit()
             raise HTTPException(status_code=404, detail="Credential unavailable")
         secret_ref = row.secret_ref
-        row.status = "expired" if row.expires_at and row.expires_at <= now else row.status
         audit(session, tenant_id=tenant_id, actor=principal.subject, action="resolve",
               outcome="success", credential_id=credential_id, calling_service=service)
         session.commit()
