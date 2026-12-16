@@ -82,9 +82,9 @@ def test_scenarios_create_duplicates_and_incomplete_evidence():
     assert any(not item["metadata_complete"] for item in data["evidence"])
     assert any(item["status"] == "delayed" for item in data["notifications"])
     assert data["graph_edges"]
-    node_ids = {item["id"] for item in data["graph_nodes"]}
+    account_refs = {item["account_reference"] for item in data["graph_nodes"]}
     assert all(
-        edge["source"] in node_ids and edge["target"] in node_ids
+        edge["source"] in account_refs and edge["target"] in account_refs
         for edge in data["graph_edges"]
     )
 
