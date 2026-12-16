@@ -4,6 +4,6 @@
   "language": "en",
   "region": "Delhi",
   "severity_distribution": {"low": 0.25, "medium": 0.4, "high": 0.25, "critical": 0.1},
-  "workflow_distribution": {"new": 0.3, "under_review": 0.3, "in_progress": 0.25, "resolved": 0.15},
+  "workflow_distribution": {"new": 0.3, "triaged": 0.2, "in_progress": 0.25, "escalated": 0.1, "resolved": 0.15},
   "scenarios": ["duplicate_reports", "delayed_notifications", "suspicious_transactions", "incomplete_evidence"]
 }
