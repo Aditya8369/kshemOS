@@ -14,6 +14,7 @@ from app.services.credential_broker_models import (
     CredentialAuditEvent, CredentialSecretEnvelope, IntegrationCredential,
 )
 from app.services.persistence import get_session
+from app.services.jwt_auth_ratelimit import SlidingWindowRateLimiter
 
 
 class SecretProvider(Protocol):
@@ -72,6 +73,8 @@ def get_secret_provider() -> SecretProvider:
     return FernetEnvelopeProvider()
 
 
+_credential_rate_limiter = SlidingWindowRateLimiter(max_requests=30, window_seconds=60.0)
+
 _VALIDATORS: dict[str, Callable[[str], bool]] = {
     "mock": lambda secret: bool(secret.strip()),
 }
@@ -118,4 +121,8 @@ def require_service(principal, requested_service: str | None = None) -> str:
         raise HTTPException(status_code=403, detail="Calling service identity is required")
     if requested_service and requested_service != service:
         raise HTTPException(status_code=403, detail="Calling service scope mismatch")
+    tenant_id = getattr(principal, "tenant_id", "")
+    allowed, _, retry_after = _credential_rate_limiter.check(f"{tenant_id}:{service}")
+    if not allowed:
+        raise HTTPException(status_code=429, detail="Credential broker rate limit exceeded", headers={"Retry-After": str(retry_after)})
     return service
