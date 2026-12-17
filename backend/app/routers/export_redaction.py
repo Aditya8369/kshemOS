@@ -1,7 +1,8 @@
 """API router for configurable evidence export redaction profiles and preflight review."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from app.security import Principal, get_current_principal
 from pydantic import BaseModel, Field
 
 from app.services.export_redaction import export_redaction_service
@@ -20,9 +21,14 @@ class GenerateExportRequest(PreflightRequest):
 
 
 @router.post("/preflight")
-def preflight_export(body: PreflightRequest):
+def preflight_export(
+    body: PreflightRequest,
+    principal: Principal = Depends(get_current_principal),
+):
     try:
-        return export_redaction_service.preflight(**body.model_dump())
+        return export_redaction_service.preflight_authorized(
+            principal=principal, **body.model_dump()
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -30,9 +36,14 @@ def preflight_export(body: PreflightRequest):
 
 
 @router.post("/generate")
-def generate_export(body: GenerateExportRequest, x_actor_id: str = Header(...)):
+def generate_export(
+    body: GenerateExportRequest,
+    principal: Principal = Depends(get_current_principal),
+):
     try:
-        return export_redaction_service.generate_redacted_export(actor_id=x_actor_id, **body.model_dump())
+        return export_redaction_service.generate_redacted_export_authorized(
+            principal=principal, **body.model_dump()
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:

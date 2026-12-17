@@ -66,6 +66,7 @@ from app.routers import (
     auth_security,
     chunked_evidence,
     webhook_security,
+    export_redaction,
     rule_versioning,
     dpdp_retention,
     ws_pubsub,
@@ -91,7 +92,9 @@ from app.routers import (
     security_event_correlation,
     detection_performance,
     credential_broker,
+    policy_admin,
 )
+
 
 app = FastAPI(
     title="KshemOS API",
@@ -330,3 +333,8 @@ app.include_router(audit_router)
 app.include_router(audit_export.router)
 
 app.include_router(threat_intelligence.router)
+
+# Fine-grained authorized evidence export endpoints.
+app.include_router(export_redaction.router)
+
+app.include_router(policy_admin.router)

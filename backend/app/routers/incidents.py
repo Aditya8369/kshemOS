@@ -155,7 +155,8 @@ def update(
     force = payload.force
     _validate_update(changes, current, principal, force)
 
-    result = incidents.update_incident_idempotent(
+    result = incidents.update_incident_idempotent_authorized(
+        principal,
         incident_id,
         changes,
         subject=principal.subject,
