@@ -973,3 +973,49 @@ def save_triage_record(incident_id: str, triage: dict[str, Any]) -> bool:
             return False
         incident["triage"] = dict(triage)
         return True
+
+
+def update_incident_idempotent_authorized(
+    principal,
+    incident_id: str,
+    changes: dict[str, Any],
+    subject: str | None = None,
+    operation_id: str | None = None,
+    expected_version: int | None = None,
+    force: bool = False,
+    now: int | None = None,
+) -> dict[str, Any]:
+    """Authorize an incident update before applying its idempotent mutation."""
+    from fastapi import HTTPException
+    from app.security import has_permission, require_incident_scope
+
+    if not has_permission(principal, "incidents", "update"):
+        raise HTTPException(status_code=403, detail="Access forbidden")
+
+    current = next(
+        (item for item in get_feed().get("incidents", []) if item.get("id") == incident_id),
+        None,
+    )
+    if current is None:
+        return {
+            "status": "failed",
+            "incident": None,
+            "server_incident": None,
+            "conflicting_fields": None,
+            "error": f"Incident {incident_id} not found on server",
+            "replayed": False,
+        }
+
+    require_incident_scope(principal, current)
+    if force and principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Forced version overrides are not permitted")
+
+    return update_incident_idempotent(
+        incident_id,
+        changes,
+        subject=subject or principal.subject,
+        operation_id=operation_id,
+        expected_version=expected_version,
+        force=force,
+        now=now,
+    )
