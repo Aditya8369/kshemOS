@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
+import time
 import uuid
 from datetime import datetime, timezone
 from typing import Any
@@ -22,6 +23,7 @@ from app.services.graph_occ_store import graph_occ_store
 from app.services.privacy_threat_bloom import k_anon_index, regional_bloom
 from app.services.scam_detection import analyze_transcript
 from app.services.velocity_smurf_detector import analyze_velocity_splits
+from app.services.detection_performance import detection_monitor
 
 _PHONE_RE = re.compile(r"(?:\+?91[-.\s]?)?([6-9]\d{4}[-.\s]?\d{5})")
 _VPA_RE = re.compile(r"\b([a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,32})\b")
@@ -211,7 +213,7 @@ def _ingest_to_graphs(
     }
 
 
-def correlate_threat(payload: dict[str, Any]) -> dict[str, Any]:
+def _correlate_threat_impl(payload: dict[str, Any]) -> dict[str, Any]:
     """Run full multi-engine correlation, entity blocking, OCC graph ingestion, and safeguard staging."""
     incident_id = str(payload.get("incident_id") or f"INC-PIPE-{uuid.uuid4().hex[:6].upper()}")
     jurisdiction = str(payload.get("jurisdiction") or "Central Zone")
@@ -324,6 +326,26 @@ def correlate_threat(payload: dict[str, Any]) -> dict[str, Any]:
         "bloom_indicators_published": bloom_published,
         "staged_proposal": staged_proposal,
     }
+
+
+
+def correlate_threat(payload: dict[str, Any]) -> dict[str, Any]:
+    """Run threat correlation while recording payload-free performance metrics."""
+    started = time.perf_counter()
+    success = False
+
+    try:
+        result = _correlate_threat_impl(payload)
+        success = True
+        return result
+    finally:
+        duration_ms = (time.perf_counter() - started) * 1000
+        detection_monitor.record(
+            "threat_pipeline",
+            duration_ms,
+            success=success,
+            available=True,
+        )
 
 
 def list_proposals(status_filter: str | None = None) -> list[dict[str, Any]]:

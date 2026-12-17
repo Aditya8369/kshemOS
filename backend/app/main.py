@@ -1,3 +1,4 @@
+﻿from app.routers import threat_intelligence
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.services.cfcfrms_gateway import cfcfrms_router, cfcfrms_outbox_api_router
@@ -88,12 +89,14 @@ from app.routers import (
     vernacular_alerts,
     threat_pipeline,
     security_event_correlation,
+    detection_performance,
+    credential_broker,
 )
 
 app = FastAPI(
     title="KshemOS API",
     description=(
-        "AI operating system for digital public safety — digital-arrest scam "
+        "AI operating system for digital public safety â€” digital-arrest scam "
         "detection, counterfeit currency scanning, fraud-graph intelligence, "
         "citizen assistant, and officer copilot, wired together as a set of "
         "collaborating agents."
@@ -101,7 +104,7 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# Permissive CORS for hackathon demo purposes — tighten before any real deployment.
+# Permissive CORS for hackathon demo purposes â€” tighten before any real deployment.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -112,6 +115,7 @@ app.add_middleware(
 
 # Register National Cyber Crime Reporting Portal (1930) Bi-directional Gateway
 app.include_router(cfcfrms_router)
+app.include_router(credential_broker.router)
 app.include_router(cfcfrms_outbox_api_router)
 app.include_router(money_trail_router)
 
@@ -201,6 +205,7 @@ app.include_router(upi_inspector.router)
 app.include_router(vernacular_alerts.router)
 app.include_router(threat_pipeline.router)
 app.include_router(security_event_correlation.router)
+app.include_router(detection_performance.router)
 
 
 @app.get("/", tags=["Health"])
@@ -323,3 +328,5 @@ app.include_router(audit_router)
 # Case audit-chain routes (/{incident_id}). Included AFTER audit_router so its
 # exact GET /events and GET /integrity routes win over the {incident_id} param.
 app.include_router(audit_export.router)
+
+app.include_router(threat_intelligence.router)

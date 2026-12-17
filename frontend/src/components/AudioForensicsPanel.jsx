@@ -2,7 +2,7 @@ import { useState } from "react";
 import {
     analyzeWavLocally,
     generateSyntheticSampleWavBuffer,
-} from "../audioWaveHelpers";
+} from "../audioWebHelpers";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 

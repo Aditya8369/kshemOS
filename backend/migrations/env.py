@@ -11,6 +11,8 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
+from app.services import credential_broker_models  # noqa: F401 - register broker tables
+
 target_metadata = Base.metadata
 
 database_url = os.getenv("DATABASE_URL")
