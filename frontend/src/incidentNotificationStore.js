@@ -5,6 +5,8 @@
  * sanitized email payload construction (strictly omitting citizen PII and evidence),
  * quiet hours enforcement with critical event override, and transient failure retry tracking.
  */
+import { officerAuthHeaders, promptForOfficerToken, clearOfficerToken } from './officerAuth.js';
+
 
 export const JURISDICTION_REGION_MAP = {
   "Central Zone": "JUR-DELHI-METRO",
@@ -596,7 +598,7 @@ export const defaultIncidentNotificationStore = new IncidentNotificationStore();
 const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
 
 async function requestBackend(path, options = {}) {
-  const token = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
+  const token = promptForOfficerToken();
   const res = await fetch(`${BASE_URL}${path}`, {
     ...options,
     headers: {
