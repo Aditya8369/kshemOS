@@ -1400,8 +1400,9 @@ export async function uploadChunkedEvidenceFile({
   const totalChunks = Math.max(1, Math.ceil(data.byteLength / size));
   const fullSha = await computeSha256Hex(data);
   const baseUrl = (import.meta?.env?.VITE_API_URL || '').replace(/\/+$/, '');
-  const token = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
-  const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+  // Use the shared credential lifecycle so this upload path never owns a token key.
+  promptForOfficerToken();
+  const authHeaders = officerAuthHeaders();
 
   let uploadId = resumeUploadId;
   let missingIndices = Array.from({ length: totalChunks }, (_, i) => i);
