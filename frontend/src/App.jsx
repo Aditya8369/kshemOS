@@ -35,7 +35,7 @@ import ClipboardHijackView from './components/ClipboardHijackView';
 import ScreenSharingSafetyView from './components/ScreenSharingSafetyView';
 import WebcamMicAuditorView from './components/WebcamMicAuditorView';
 import ExtensionTrustAnalyzerView from './components/ExtensionTrustAnalyzerView';
-import FakeDocumentVerifierView from './components/FakeDocumentVerifierView';
+import WarrantVerifierView from './components/WarrantVerifierView';
 import InvoiceFraudDetectorView from './components/InvoiceFraudDetectorView';
 import DigitalIdentityExposureView from './components/DigitalIdentityExposureView';
 import ScamPsychologyAnalyzerView from './components/ScamPsychologyAnalyzerView';
@@ -98,6 +98,7 @@ import TakedownNoticeGeneratorView from './components/TakedownNoticeGeneratorVie
 import FieldSeizureCompanionView from './components/evidence/FieldSeizureCompanionView';
 import EmergencyKillSwitchView from './components/EmergencyKillSwitchView';
 import VoiceDeepfakeDetectorView from './components/VoiceDeepfakeDetectorView';
+import AudioForensicsPanel from './components/AudioForensicsPanel';
 import AdvisorySubscriptionView from './components/AdvisorySubscriptionView';
 import StageUniformInspectorView from './components/StageUniformInspectorView';
 import ScamBaitHoneypotView from './components/ScamBaitHoneypotView';
@@ -152,7 +153,7 @@ export default function App() {
     if (activeView === 'screen-sharing-safety') return <ScreenSharingSafetyView />;
     if (activeView === 'webcam-mic-auditor') return <WebcamMicAuditorView />;
     if (activeView === 'extension-trust-analyzer') return <ExtensionTrustAnalyzerView />;
-    if (activeView === 'fake-document-verifier') return <FakeDocumentVerifierView />;
+    if (activeView === 'fake-document-verifier') return <WarrantVerifierView />;
     if (activeView === 'invoice-fraud-detector') return <InvoiceFraudDetectorView />;
     if (activeView === 'digital-identity-exposure') return <DigitalIdentityExposureView />;
     if (activeView === 'scam-psychology-analyzer') return <ScamPsychologyAnalyzerView />;
@@ -211,6 +212,7 @@ export default function App() {
     if (activeView === 'field-seizure') return <FieldSeizureCompanionView />;
     if (activeView === 'emergency-killswitch') return <EmergencyKillSwitchView />;
     if (activeView === 'voice-deepfake') return <VoiceDeepfakeDetectorView />;
+    if (activeView === 'audio-forensics') return <AudioForensicsPanel />;
     if (activeView === 'jurisdiction') return <JurisdictionConfigView />;
     if (activeView === 'dpdp-redaction') return <DpdpRedactionView />;
     if (activeView === 'stage-inspector') return <StageUniformInspectorView />;

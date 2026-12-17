@@ -93,6 +93,12 @@ export const VIEW_REGISTRY = {
     portal: PORTALS.CITIZEN,
     dropdown: 'citizen-tools',
   },
+  'audio-forensics': {
+    label: 'Audio Forensics',
+    section: SECTIONS.CITIZEN_TOOLS,
+    portal: PORTALS.CITIZEN,
+    dropdown: 'citizen-tools',
+  },
   'multilingual-speech': {
     label: 'Indic Speech ASR',
     section: SECTIONS.CITIZEN_TOOLS,
