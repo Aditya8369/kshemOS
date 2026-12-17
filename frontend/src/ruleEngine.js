@@ -44,11 +44,11 @@ const CARD_PATTERNS = [
 ];
 
 const AMOUNT_PATTERNS = [
-  /(?:rs\.?|inr\.?|₹)\s*\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})?/gi,
-  /\bamount\b\s*[:=]?\s*(?:rs\.?|inr\.?|₹)?\s*\d+/gi,
-  /\bfine\b\s*(?:rs\.?|inr\.?|₹)?\s*\d+/gi,
-  /\bpenalty\b\s*(?:rs\.?|inr\.?|₹)?\s*\d+/gi,
-  /\bsettlement\b\s*(?:rs\.?|inr\.?|₹)?\s*\d+/gi,
+  /(?:rs\.?|inr\.?|â‚¹)\s*\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})?/gi,
+  /\bamount\b\s*[:=]?\s*(?:rs\.?|inr\.?|â‚¹)?\s*\d+/gi,
+  /\bfine\b\s*(?:rs\.?|inr\.?|â‚¹)?\s*\d+/gi,
+  /\bpenalty\b\s*(?:rs\.?|inr\.?|â‚¹)?\s*\d+/gi,
+  /\bsettlement\b\s*(?:rs\.?|inr\.?|â‚¹)?\s*\d+/gi,
 ];
 
 const ORG_PATTERNS = [
@@ -132,11 +132,33 @@ function generateScenarioLibrary(size = 2200) {
 const SCENARIO_LIBRARY = generateScenarioLibrary();
 
 function normalize(text) {
-  return (text || '').toLowerCase();
+  let value = String(text || '')
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .toLowerCase()
+    .replace(/\b(?:[a-z]\s*\.\s*)+[a-z]\b/gi, (match) => match.replace(/[\s.]/g, ''));
+
+  const mappings = [
+    [/\u092c\u094d\u0932\u0949\u0915\s+\u0939\u094b\s+\u091c\u093e\u090f\u0917\u093e/gu, 'will be blocked'],
+    [/\u092c\u094d\u0932\u0949\u0915\s+\u0939\u094b\s+\u091c\u093e\u090f\u0917\u0940/gu, 'will be blocked'],
+    [/\u0906\u092a\u0915\u093e/gu, 'your'],
+    [/\u0905\u0915\u093e\u0909\u0902\u091f/gu, 'account'],
+    [/\u0905\u092a\u094d?\u0921\u0947\u091f/gu, 'update'],
+    [/\u092c\u0948\u0902\u0915/gu, 'bank'],
+    [/\u0916\u093e\u0924\u093e/gu, 'account'],
+    [/\u092c\u0902\u0926/gu, 'blocked'],
+    [/\u0913\u091f\u0940\u092a\u0940/gu, 'otp'],
+    [/\u0924\u0941\u0930\u0902\u0924/gu, 'immediately'],
+    [/\u0905\u092d\u0940/gu, 'now'],
+  ];
+
+  for (const [pattern, word] of mappings) value = value.replace(pattern, word);
+
+  return value.replace(/[^\p{L}\p{N}]+/gu, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function containsPhrase(text, phrase) {
-  return normalize(text).includes(phrase.toLowerCase());
+  return normalize(text).includes(normalize(phrase));
 }
 
 function _extractMatches(regexes, text) {
@@ -381,6 +403,39 @@ function detectScamTypes(text) {
 // Rule-based plugins (no backend/ML)
 import { runPlugins } from './scamRulePlugins.js';
 
+export function getRuleCoverageDefinitions() {
+  const groups = {
+    threat: THREAT_TERMS,
+    urgency: URGENCY_TERMS,
+    secrecy: SECRECY_TERMS,
+    payment: PAYMENT_TERMS,
+  };
+
+  const definitions = Object.entries(groups).flatMap(([category, terms]) =>
+    terms.map((term) => ({
+      id: `${category}:${term}`,
+      name: term,
+      category,
+    }))
+  );
+
+  const plugins = runPlugins('');
+
+  Object.entries(plugins).forEach(([group, signals]) => {
+    if (!signals || typeof signals !== 'object' || Array.isArray(signals)) return;
+
+    Object.keys(signals).forEach((name) => {
+      definitions.push({
+        id: `${group}:${name}`,
+        name: name.replaceAll('_', ' '),
+        category: group,
+      });
+    });
+  });
+
+  return definitions;
+}
+
 
 
 function detectScamMotive(text) {
@@ -419,6 +474,18 @@ export function analyzeScamTranscript(transcript, callerClaimsToBe) {
   const timeline = buildTimelineEvents(text);
   const evidenceSpans = buildEvidenceSpans(text);
   const plugins = runPlugins(text);
+  const matchedRuleIds = [];
+  threatHits.forEach((term) => matchedRuleIds.push(`threat:${term}`));
+  urgencyHits.forEach((term) => matchedRuleIds.push(`urgency:${term}`));
+  secrecyHits.forEach((term) => matchedRuleIds.push(`secrecy:${term}`));
+  paymentHits.forEach((term) => matchedRuleIds.push(`payment:${term}`));
+
+  Object.entries(plugins || {}).forEach(([group, signals]) => {
+    if (!signals || typeof signals !== 'object' || Array.isArray(signals)) return;
+    Object.entries(signals).forEach(([name, matched]) => {
+      if (matched === true) matchedRuleIds.push(`${group}:${name}`);
+    });
+  });
 
 
   const bucketScores = {
@@ -498,12 +565,48 @@ export function analyzeScamTranscript(transcript, callerClaimsToBe) {
     matchedPatterns.push(`Known scam patterns: ${languageSignals.slice(0, 6).join(', ')}`);
   }
 
+  const patternStrengthTerms = [
+    'digital arrest', 'do not disconnect', 'verification amount',
+    'share your otp', 'account will be frozen', 'court order',
+    'arrest warrant', 'asset freeze', 'pay the fine', 'avoid arrest',
+    'urgent compliance', 'immediate action',
+  ].filter((term) => containsPhrase(text, term));
+
+  const matchedGovernmentClaims = callerClaimsToBe
+    ? GOVERNMENT_CLAIMS.filter((term) => normalize(callerClaimsToBe).includes(term))
+    : [];
+
+  const ruleTrace = [
+    { id: 'threat', label: 'Threat / authority language', matched: threatHits.length > 0, matched_terms: threatHits, contribution: bucketScores.threat, explanation: threatHits.length ? `Matched authority or threat terms: ${threatHits.join(', ')}.` : 'No threat or authority terms were found.' },
+    { id: 'urgency', label: 'Urgency pressure', matched: urgencyHits.length > 0, matched_terms: urgencyHits, contribution: bucketScores.urgency, explanation: urgencyHits.length ? `Matched urgency terms: ${urgencyHits.join(', ')}.` : 'No urgency-pressure terms were found.' },
+    { id: 'secrecy', label: 'Secrecy / isolation', matched: secrecyHits.length > 0, matched_terms: secrecyHits, contribution: bucketScores.secrecy, explanation: secrecyHits.length ? `Matched secrecy terms: ${secrecyHits.join(', ')}.` : 'No secrecy or isolation requests were found.' },
+    { id: 'payment', label: 'Payment / OTP request', matched: paymentHits.length > 0, matched_terms: paymentHits, contribution: bucketScores.payment, explanation: paymentHits.length ? `Matched payment or OTP terms: ${paymentHits.join(', ')}.` : 'No payment or OTP request terms were found.' },
+    { id: 'language_phrases', label: 'Known scam phrases', matched: languageSignals.length > 0, matched_terms: languageSignals, contribution: bucketScores.phrases, explanation: languageSignals.length ? `Recognized scam phrases: ${languageSignals.join(', ')}.` : 'No known scam phrases were recognized.' },
+    { id: 'pattern_strength', label: 'Scam pattern strength', matched: patternStrength > 0, matched_terms: patternStrengthTerms, contribution: bucketScores.pattern_strength, explanation: patternStrength > 0 ? `Recognized weighted scam patterns: ${patternStrengthTerms.join(', ')}.` : 'No weighted scam patterns were recognized.' },
+    { id: 'strong_signal_bonus', label: 'Strong signal bonus', matched: strongSignalBonus > 0, matched_terms: strongSignalBonus > 0 ? languageSignals.filter((term) => ['digital arrest', 'do not disconnect', 'verification amount', 'share your otp', 'account will be frozen', 'court order', 'arrest warrant'].includes(term)) : [], contribution: strongSignalBonus, explanation: strongSignalBonus > 0 ? 'A high-confidence scam phrase triggered the strong-signal bonus.' : 'No high-confidence phrase triggered this bonus.' },
+    { id: 'authority_payment_bonus', label: 'Authority + payment combination', matched: authorityPaymentBonus > 0, matched_terms: authorityPaymentBonus > 0 ? [...threatHits, ...paymentHits] : [], contribution: authorityPaymentBonus, explanation: authorityPaymentBonus > 0 ? 'Authority or threat language appeared together with a payment request.' : 'The authority-and-payment combination was not present.' },
+    { id: 'urgency_secrecy_bonus', label: 'Urgency + secrecy combination', matched: urgencySecrecyBonus > 0, matched_terms: urgencySecrecyBonus > 0 ? [...urgencyHits, ...secrecyHits] : [], contribution: urgencySecrecyBonus, explanation: urgencySecrecyBonus > 0 ? 'Urgency pressure appeared together with secrecy or isolation language.' : 'The urgency-and-secrecy combination was not present.' },
+    { id: 'caller_government_bonus', label: 'Government impersonation claim', matched: callerGovernmentBonus > 0, matched_terms: callerGovernmentBonus > 0 ? matchedGovernmentClaims : [], contribution: callerGovernmentBonus, explanation: callerGovernmentBonus > 0 ? `The caller identity claim matched: ${matchedGovernmentClaims.join(', ')}.` : 'The caller identity claim did not match a recognized government authority.' },
+  ];
+
+  const riskSummary = {
+    score,
+    risk_band: riskBand,
+    triggered_rules: ruleTrace.filter((rule) => rule.matched).length,
+    total_rules: ruleTrace.length,
+    explanation: `The transcript received a ${riskBand} risk assessment (${score}/100) based on ${ruleTrace.filter((rule) => rule.matched).length} triggered detection rules.`,
+    recommendation,
+  };
   return {
+    original_transcript: text,
     risk_score: score,
+    rule_trace: ruleTrace,
+    risk_summary: riskSummary,
     risk_band: riskBand,
     scam_types: scamTypes,
     motive,
     matched_patterns: matchedPatterns,
+    rule_coverage: { matched_rule_ids: [...new Set(matchedRuleIds)] },
     matched_known_scam_similarity: 0,
     recommendation,
     explanation: `Frontend rule-based analysis detected ${threatHits.length} authority terms, ${urgencyHits.length} urgency terms, ${secrecyHits.length} secrecy terms, ${paymentHits.length} payment/OTP terms, and ${languageSignals.length} known scam phrases.`,
@@ -644,7 +747,7 @@ export function scanCurrencyImageLocally(file) {
           confidence = Math.max(confidence, 0.82);
         }
 
-        reasons.push(`Resolution estimate: ${Math.round(width)}×${Math.round(height)} px.`);
+        reasons.push(`Resolution estimate: ${Math.round(width)}Ã—${Math.round(height)} px.`);
         reasons.push(`Brightness and sharpness look ${mean > 0.55 ? 'bright' : 'moderate'} enough for a quick check.`);
 
         resolve({ verdict, confidence, reasons, suspicious_file_name: suspiciousFileName, screenshot_shape: screenshotShape, text_like_pattern: textLikePattern });
@@ -685,7 +788,7 @@ export function askCitizenAssistantLocally(question, language) {
     },
     {
       matcher: (value) => /hindi|bengali|tamil|telugu|marathi|kannada/i.test(value),
-      response: 'सावधानी से जांच करें, किसी भी OTP या पैसे की जानकारी को साझा नहीं करें, और केवल आधिकारिक चैनल से पुष्टि करें।',
+      response: 'à¤¸à¤¾à¤µà¤§à¤¾à¤¨à¥€ à¤¸à¥‡ à¤œà¤¾à¤‚à¤š à¤•à¤°à¥‡à¤‚, à¤•à¤¿à¤¸à¥€ à¤­à¥€ OTP à¤¯à¤¾ à¤ªà¥ˆà¤¸à¥‡ à¤•à¥€ à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€ à¤•à¥‹ à¤¸à¤¾à¤à¤¾ à¤¨à¤¹à¥€à¤‚ à¤•à¤°à¥‡à¤‚, à¤”à¤° à¤•à¥‡à¤µà¤² à¤†à¤§à¤¿à¤•à¤¾à¤°à¤¿à¤• à¤šà¥ˆà¤¨à¤² à¤¸à¥‡ à¤ªà¥à¤·à¥à¤Ÿà¤¿ à¤•à¤°à¥‡à¤‚à¥¤',
     },
   ];
 
@@ -693,7 +796,7 @@ export function askCitizenAssistantLocally(question, language) {
   if (matched) return matched.response;
 
   if (locale.includes('hindi') || locale.includes('bengali') || locale.includes('tamil') || locale.includes('telugu') || locale.includes('marathi') || locale.includes('kannada')) {
-    return 'सावधानी से जांच करें, किसी भी OTP या पैसे की जानकारी को साझा नहीं करें, और केवल आधिकारिक चैनल से पुष्टि करें.';
+    return 'à¤¸à¤¾à¤µà¤§à¤¾à¤¨à¥€ à¤¸à¥‡ à¤œà¤¾à¤‚à¤š à¤•à¤°à¥‡à¤‚, à¤•à¤¿à¤¸à¥€ à¤­à¥€ OTP à¤¯à¤¾ à¤ªà¥ˆà¤¸à¥‡ à¤•à¥€ à¤œà¤¾à¤¨à¤•à¤¾à¤°à¥€ à¤•à¥‹ à¤¸à¤¾à¤à¤¾ à¤¨à¤¹à¥€à¤‚ à¤•à¤°à¥‡à¤‚, à¤”à¤° à¤•à¥‡à¤µà¤² à¤†à¤§à¤¿à¤•à¤¾à¤°à¤¿à¤• à¤šà¥ˆà¤¨à¤² à¤¸à¥‡ à¤ªà¥à¤·à¥à¤Ÿà¤¿ à¤•à¤°à¥‡à¤‚.';
   }
 
   return 'A safe first step is to pause and verify through an official channel before sharing money, OTPs, or personal details.';
@@ -701,7 +804,7 @@ export function askCitizenAssistantLocally(question, language) {
 
 export function submitCitizenReportLocally(payload) {
   const category = payload?.category || 'other';
-  const reportId = `RPT-${Math.floor(1000 + Math.random() * 9000)}`;
+  const reportId = `RPT-${crypto.randomUUID().toUpperCase()}`;
   const description = payload?.description || 'No description supplied.';
   const reporter = payload?.reporter_name || 'Anonymous';
   const language = payload?.language || 'English';

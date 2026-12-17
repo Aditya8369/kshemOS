@@ -14,6 +14,7 @@ import {
   filterIncidents,
   findEscalations,
   getDashboardSnapshot,
+  incidentsToCsv,
   summarizeBySeverityAndRegion,
 } from './incidentDashboard.js';
 import { createLocalIncidentStore } from './incidentStore.js';
@@ -150,15 +151,54 @@ test('marks demand as rising only when recent intake clearly exceeds the prior w
 
 test('filters the drill-down list without losing active-only scope', () => {
   const incidents = [
-    incident({ id: 'a', region: 'North', severity: 'critical', assigned_to: null }),
-    incident({ id: 'b', region: 'North', severity: 'low' }),
-    incident({ id: 'c', region: 'South', severity: 'critical' }),
-    incident({ id: 'd', region: 'North', severity: 'critical', status: 'resolved' }),
+    incident({ id: 'a', title: 'Digital arrest coercion scam', region: 'North', severity: 'critical', assigned_to: null }),
+    incident({ id: 'b', title: 'Fake electricity bill SMS', region: 'North', severity: 'low', assigned_to: 'OFF-1' }),
+    incident({ id: 'c', title: 'Part-time job Ponzi lure', region: 'South', severity: 'critical', assigned_to: null }),
+    incident({ id: 'd', title: 'Phishing refund email', region: 'North', severity: 'critical', status: 'resolved' }),
   ];
 
   assert.deepEqual(filterIncidents(incidents, { region: 'North' }, NOW).map((i) => i.id), ['a', 'b']);
   assert.deepEqual(filterIncidents(incidents, { region: 'North', severity: 'critical' }, NOW).map((i) => i.id), ['a']);
-  assert.deepEqual(filterIncidents(incidents, { unassignedOnly: true }, NOW).map((i) => i.id), ['a']);
+  assert.deepEqual(filterIncidents(incidents, { unassignedOnly: true }, NOW).map((i) => i.id), ['a', 'c']);
+  assert.deepEqual(filterIncidents(incidents, { query: 'digital arrest' }, NOW).map((i) => i.id), ['a']);
+  assert.deepEqual(filterIncidents(incidents, { query: 'OFF-1' }, NOW).map((i) => i.id), ['b']);
+  assert.deepEqual(filterIncidents(incidents, { region: 'North', query: 'electricity' }, NOW).map((i) => i.id), ['b']);
+  assert.deepEqual(filterIncidents(incidents, { region: 'South', query: 'electricity' }, NOW), [], 'returns empty array when filters match no incidents');
+});
+
+test('searches incidents by report ID and description case-insensitively', () => {
+  const incidents = [
+    incident({
+      id: 'INC-101',
+      report_id: 'RPT-ABC-123',
+      description: 'Online banking fraud complaint',
+    }),
+    incident({
+      id: 'INC-102',
+      report_id: 'RPT-XYZ-456',
+      description: 'Fake investment scheme',
+    }),
+  ];
+
+  assert.deepEqual(
+    filterIncidents(incidents, { query: 'rpt-abc-123' }, NOW).map((i) => i.id),
+    ['INC-101']
+  );
+
+  assert.deepEqual(
+    filterIncidents(incidents, { query: '  RPT-XYZ-456  ' }, NOW).map((i) => i.id),
+    ['INC-102']
+  );
+
+  assert.deepEqual(
+    filterIncidents(incidents, { query: 'ONLINE BANKING FRAUD' }, NOW).map((i) => i.id),
+    ['INC-101']
+  );
+
+  assert.deepEqual(
+    filterIncidents(incidents, { query: '   ' }, NOW).map((i) => i.id),
+    ['INC-101', 'INC-102']
+  );
 });
 
 test('creates new incidents from citizen reports with no response yet', () => {
@@ -180,7 +220,7 @@ test('creates new incidents from citizen reports with no response yet', () => {
 test('truncates long titles', () => {
   const title = deriveTitle('word '.repeat(40));
   assert.equal(title.length, 80);
-  assert.ok(title.endsWith('…'));
+  assert.ok(title.endsWith(String.fromCharCode(0x2026)));
 });
 
 test('applies officer updates: first response, raised severity, resolve and reopen', () => {
@@ -258,4 +298,135 @@ test('headline counts match the breakdown and coverage for the same feed', () =>
   assert.equal(snapshot.headline.active, snapshot.coverage.reduce((sum, c) => sum + c.active_count, 0));
   assert.equal(snapshot.headline.unassigned, 1);
   assert.equal(snapshot.headline.regions_over_capacity, 2, 'open work with nobody on duty is over capacity');
+});
+
+test('combines status, category, severity and region filters', () => {
+  const incidents = [
+    incident({ id: 'a', region: 'North', severity: 'critical', status: 'new', category: 'scam_call' }),
+    incident({ id: 'b', region: 'North', severity: 'critical', status: 'triaged', category: 'scam_call' }),
+    incident({ id: 'c', region: 'South', severity: 'critical', status: 'new', category: 'scam_call' }),
+    incident({ id: 'd', region: 'North', severity: 'low', status: 'new', category: 'phishing' }),
+  ];
+
+  assert.deepEqual(
+    filterIncidents(incidents, {
+      region: 'North',
+      severity: 'critical',
+      status: 'new',
+      category: 'scam_call',
+    }, NOW).map((i) => i.id),
+    ['a']
+  );
+});
+
+test('sorts active incidents by newest, oldest and priority', () => {
+  const incidents = [
+    incident({ id: 'old', severity: 'low', opened_at: NOW - 5000 }),
+    incident({ id: 'new', severity: 'low', opened_at: NOW - 1000 }),
+    incident({ id: 'critical', severity: 'critical', opened_at: NOW - 3000 }),
+  ];
+
+  assert.deepEqual(
+    filterIncidents(incidents, { sortBy: 'newest' }, NOW).map((i) => i.id),
+    ['new', 'critical', 'old']
+  );
+
+  assert.deepEqual(
+    filterIncidents(incidents, { sortBy: 'oldest' }, NOW).map((i) => i.id),
+    ['old', 'critical', 'new']
+  );
+
+  assert.deepEqual(
+    filterIncidents(incidents, { sortBy: 'priority' }, NOW).map((i) => i.id),
+    ['critical', 'old', 'new']
+  );
+});
+
+test('exports incident records as correctly escaped CSV', () => {
+  const incidents = [
+    incident({
+      report_id: 'RPT-001',
+      category: 'scam_call',
+      severity: 'critical',
+      status: 'triaged',
+      opened_at: NOW,
+    }),
+    incident({
+      report_id: 'RPT-"002", extra',
+      category: 'other\nfraud',
+      severity: 'high',
+      status: 'new',
+      opened_at: NOW - MIN,
+    }),
+  ];
+
+  const csv = incidentsToCsv(incidents);
+
+  assert.ok(csv.startsWith('"Report ID","Incident Type","Severity","Status","Timestamp"'));
+  assert.ok(csv.includes('"RPT-001","scam_call","critical","triaged"'));
+  assert.ok(csv.includes('"RPT-""002"", extra"'));
+  assert.ok(csv.includes('"other\nfraud"'));
+  assert.ok(csv.includes(new Date(NOW).toISOString()));
+});
+
+test('returns CSV headers when there are no incidents', () => {
+  assert.equal(
+    incidentsToCsv([]),
+    '"Report ID","Incident Type","Severity","Status","Timestamp"'
+  );
+});
+
+// Issue #327: explicit severity and status filter coverage.
+test('filters independently by every severity level', () => {
+  const severities = ['critical', 'high', 'medium', 'low'];
+  const incidents = severities.map((severity) =>
+    incident({ id: severity, severity })
+  );
+
+  for (const severity of severities) {
+    assert.deepEqual(
+      filterIncidents(incidents, { severity }, NOW).map((i) => i.id),
+      [severity],
+      `only ${severity} incidents should be returned`
+    );
+  }
+});
+
+test('filters independently by every active incident status', () => {
+  const statuses = ['new', 'triaged', 'in_progress', 'escalated'];
+  const incidents = [
+    ...statuses.map((status) => incident({ id: status, status })),
+    incident({ id: 'resolved', status: 'resolved', resolved_at: NOW }),
+  ];
+
+  for (const status of statuses) {
+    assert.deepEqual(
+      filterIncidents(incidents, { status }, NOW).map((i) => i.id),
+      [status],
+      `only ${status} incidents should be returned`
+    );
+  }
+
+  assert.deepEqual(
+    filterIncidents(incidents, { status: 'resolved' }, NOW),
+    [],
+    'resolved incidents must remain outside the active incident feed'
+  );
+});
+
+test('combines severity and status filters using AND logic', () => {
+  const incidents = [
+    incident({ id: 'a', severity: 'critical', status: 'new' }),
+    incident({ id: 'b', severity: 'critical', status: 'triaged' }),
+    incident({ id: 'c', severity: 'low', status: 'new' }),
+    incident({ id: 'd', severity: 'high', status: 'escalated' }),
+  ];
+
+  assert.deepEqual(
+    filterIncidents(incidents, {
+      severity: 'critical',
+      status: 'new',
+    }, NOW).map((i) => i.id),
+    ['a']
+  );
 });

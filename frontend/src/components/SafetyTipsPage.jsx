@@ -27,8 +27,17 @@ import {
   TRUSTED_REPORTING_DIRECTORY,
   MAJOR_BANKS_HOTLINES
 } from '../safetyTipsData';
+import { translateEmergencyActions, translateSafetyCategories, translateReportingDirectory, getSafetyTipLabel } from '../safetyTipsTranslations';
 
 export default function SafetyTipsPage({ setActiveView }) {
+  const [language, setLanguage] = useState(() => {
+    try { return localStorage.getItem('safety-tips-language') === 'hi' ? 'hi' : 'en'; }
+    catch { return 'en'; }
+  });
+  const t = (key) => getSafetyTipLabel(key, language);
+  const emergencyActions = translateEmergencyActions(EMERGENCY_ACTIONS, language);
+  const translatedCategories = useMemo(() => translateSafetyCategories(SAFETY_CATEGORIES, language), [language]);
+  const reportingDirectory = useMemo(() => translateReportingDirectory(TRUSTED_REPORTING_DIRECTORY, language), [language]);
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [completedSteps, setCompletedSteps] = useState({});
@@ -42,7 +51,7 @@ export default function SafetyTipsPage({ setActiveView }) {
     }));
   }
 
-  const categoryList = useMemo(() => Object.values(SAFETY_CATEGORIES), []);
+  const categoryList = useMemo(() => Object.values(translatedCategories), [translatedCategories]);
 
   const filteredCategories = useMemo(() => {
     let cats = categoryList;
@@ -68,22 +77,29 @@ export default function SafetyTipsPage({ setActiveView }) {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-8">
+      <div className="flex justify-end items-center gap-3">
+        <label htmlFor="safety-language" className="text-sm font-semibold">Language / à¤­à¤¾à¤·à¤¾</label>
+        <select id="safety-language" value={language} onChange={(event) => { const next = event.target.value; setLanguage(next); try { localStorage.setItem('safety-tips-language', next); } catch {} }} className="rounded-xl border border-[var(--paper-line)] bg-white px-3 py-2 text-sm" aria-label="Select safety tips language">
+          <option value="en">English</option>
+          <option value="hi">à¤¹à¤¿à¤¨à¥à¤¦à¥€</option>
+        </select>
+      </div>
       {/* Emergency Distress Header */}
       <div className="rounded-3xl border border-red-200 bg-gradient-to-br from-red-50 via-rose-50/50 to-orange-50/40 p-6 sm:p-8 shadow-xs relative overflow-hidden">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-100 border border-red-200 text-xs font-mono font-bold tracking-wide uppercase text-red-800">
               <ShieldAlert className="w-3.5 h-3.5 text-red-600 animate-pulse" />
-              Emergency Response Guidance
+              {t('emergency')}
             </div>
 
             <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-red-950">
-              Quick Safety Action & Emergency Scanning
+              {t('heading')}
             </h1>
 
             <p className="text-sm sm:text-base text-red-900/80 leading-relaxed">
-              If you or someone nearby is currently on a suspicious call or noticed unauthorized transactions, 
-              <strong> stay calm and execute these immediate steps</strong>.
+              {language === 'hi' ? 'यदि आप या आपके आसपास कोई संदिग्ध कॉल या अनधिकृत लेनदेन देख रहा है,' : 'If you or someone nearby is currently on a suspicious call or noticed unauthorized transactions,'}
+              <strong>{language === 'hi' ? 'शांत रहें और तुरंत ये कदम उठाएं' : ' stay calm and execute these immediate steps'}</strong>.
             </p>
           </div>
 
@@ -94,14 +110,14 @@ export default function SafetyTipsPage({ setActiveView }) {
               className="inline-flex items-center justify-center gap-2.5 rounded-2xl bg-red-600 hover:bg-red-700 text-white px-6 py-3.5 text-sm font-bold shadow-md transition-all active:scale-95"
             >
               <PhoneCall className="w-4 h-4 animate-bounce" />
-              <span>Dial 1930 National Helpline</span>
+              <span>{language === 'hi' ? 'राष्ट्रीय हेल्पलाइन 1930 पर कॉल करें' : 'Dial 1930 National Helpline'}</span>
             </a>
             <button
               onClick={() => setActiveView('portal')}
               className="inline-flex items-center justify-center gap-2 rounded-2xl border border-red-300 bg-white hover:bg-red-50 text-red-950 px-5 py-2.5 text-xs font-semibold transition-all"
             >
               <FileText className="w-3.5 h-3.5 text-red-600" />
-              <span>File Guided Incident Report</span>
+              <span>{language === 'hi' ? 'निर्देशित शिकायत दर्ज करें' : 'File Guided Incident Report'}</span>
             </button>
           </div>
         </div>
@@ -116,22 +132,22 @@ export default function SafetyTipsPage({ setActiveView }) {
             </div>
             <div>
               <h2 className="font-display text-lg sm:text-xl font-bold text-[var(--ink)]">
-                Immediate Actions (If Under Active Threat Right Now)
+                {t('sos')}
               </h2>
               <p className="text-xs text-[var(--ink-text)]/65">
-                Execute these high-priority containment steps in order before dealing with paperwork.
+                {t('instructions')}
               </p>
             </div>
           </div>
 
           <span className="text-xs font-mono text-[var(--ink-text)]/60 bg-[var(--paper)] px-3 py-1 rounded-full border border-[var(--paper-line)] self-start sm:self-auto">
-            {Object.values(completedSteps).filter(Boolean).length} / {EMERGENCY_ACTIONS.length} Actions Completed
+            {Object.values(completedSteps).filter(Boolean).length} / {emergencyActions.length} {t('completed')}
           </span>
         </div>
 
         {/* Rapid Step Cards */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {EMERGENCY_ACTIONS.map((item) => {
+          {emergencyActions.map((item) => {
             const isDone = !!completedSteps[item.id];
             const isCritical = item.urgency === 'critical';
 
@@ -158,7 +174,7 @@ export default function SafetyTipsPage({ setActiveView }) {
                           : 'bg-amber-100 text-amber-900'
                       }`}
                     >
-                      STEP {item.stepNumber}
+                      {language === 'hi' ? 'चरण' : 'STEP'} {item.stepNumber}
                     </span>
 
                     <span
@@ -185,7 +201,7 @@ export default function SafetyTipsPage({ setActiveView }) {
                   </p>
 
                   <div className="mt-3 p-2.5 rounded-xl bg-[var(--paper)]/70 text-xs text-[var(--ink-text)]/80 italic border border-[var(--paper-line)]">
-                    💡 {item.actionGuidance}
+                    Ã°Å¸â€™Â¡ {item.actionGuidance}
                   </div>
                 </div>
 
@@ -201,12 +217,12 @@ export default function SafetyTipsPage({ setActiveView }) {
                     {isDone ? (
                       <>
                         <CheckSquare className="w-4 h-4 text-emerald-600" />
-                        <span className="text-emerald-700">Done</span>
+                        <span className="text-emerald-700">{language === 'hi' ? 'पूरा हुआ' : 'Done'}</span>
                       </>
                     ) : (
                       <>
                         <Square className="w-4 h-4 text-[var(--ink-text)]/40" />
-                        <span>Mark Done</span>
+                        <span>{getSafetyTipLabel('mark', language)}</span>
                       </>
                     )}
                   </button>
@@ -231,7 +247,7 @@ export default function SafetyTipsPage({ setActiveView }) {
                   : 'bg-white text-[var(--ink-text)]/70 border-transparent hover:bg-white'
               }`}
             >
-              All Categories
+              {t('all')}
             </button>
 
             {categoryList.map((cat) => (
@@ -257,7 +273,7 @@ export default function SafetyTipsPage({ setActiveView }) {
               }}
               className="px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap bg-amber-100 text-amber-900 border border-amber-200 hover:bg-amber-200 transition-all ml-1"
             >
-              📞 Trusted Directory
+              Ã°Å¸â€œÅ¾ {t('directory')}
             </button>
           </div>
 
@@ -268,7 +284,7 @@ export default function SafetyTipsPage({ setActiveView }) {
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search tips (e.g. UPI, SIM, OTP)..."
+              placeholder={t('search')}
               className="w-full bg-white border border-[var(--paper-line)] focus:border-[var(--saffron)] focus:ring-2 focus:ring-[var(--saffron)]/20 rounded-xl pl-9 pr-3 py-2 text-xs outline-none"
             />
           </div>
@@ -280,10 +296,10 @@ export default function SafetyTipsPage({ setActiveView }) {
         <div className="border-b border-[var(--paper-line)] pb-2 flex items-center justify-between">
           <div>
             <h2 className="font-display text-xl sm:text-2xl font-bold text-[var(--ink)]">
-              Domain Safety Guidance
+              {t('domain')}
             </h2>
             <p className="text-xs sm:text-sm text-[var(--ink-text)]/65">
-              Specific protocols for calls, messages, payments, accounts, and official reporting.
+              {t('domainDesc')}
             </p>
           </div>
         </div>
@@ -293,6 +309,7 @@ export default function SafetyTipsPage({ setActiveView }) {
             <CategorySafetyBlock
               key={cat.id}
               category={cat}
+              language={language}
               onNavigate={setActiveView}
             />
           ))}
@@ -304,19 +321,19 @@ export default function SafetyTipsPage({ setActiveView }) {
         <div className="border-b border-[var(--paper-line)] pb-3">
           <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-100 border border-emerald-200 text-xs font-mono font-semibold uppercase text-emerald-800 mb-2">
             <LifeBuoy className="w-3.5 h-3.5" />
-            Official Authority Routing
+            {language === 'hi' ? 'आधिकारिक सहायता केंद्र' : 'Official Authority Routing'}
           </div>
           <h2 className="font-display text-2xl font-bold text-[var(--ink)]">
-            Trusted Reporting Information & Hotlines
+            {language === 'hi' ? 'विश्वसनीय शिकायत और हेल्पलाइन जानकारी' : 'Trusted Reporting Information & Hotlines'}
           </h2>
           <p className="text-sm text-[var(--ink-text)]/70 max-w-3xl">
-            Never pay private recovery agents or online fixers. Only official Indian government portals and scheduled banks have legal standing to freeze fraud accounts and issue FIRs.
+            {language === 'hi' ? 'निजी रिकवरी एजेंटों या ऑनलाइन सहायता देने वालों को पैसे न दें। धोखाधड़ी वाले खातों को फ्रीज करने और FIR दर्ज कराने के लिए केवल आधिकारिक सरकारी पोर्टल और बैंक से संपर्क करें।' : 'Never pay private recovery agents or online fixers. Only official Indian government portals and scheduled banks have legal standing to freeze fraud accounts and issue FIRs.'}
           </p>
         </div>
 
         {/* Official Channels Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {TRUSTED_REPORTING_DIRECTORY.map((dir) => (
+          {reportingDirectory.map((dir) => (
             <div
               key={dir.id}
               className="rounded-2xl border border-[var(--paper-line)] bg-white p-5 shadow-xs flex flex-col justify-between hover:border-[var(--saffron)] transition-all"
@@ -372,10 +389,10 @@ export default function SafetyTipsPage({ setActiveView }) {
             <Building2 className="w-5 h-5 text-[var(--saffron)]" />
             <div>
               <h3 className="font-display text-base sm:text-lg font-bold text-[var(--ink)]">
-                Instant Bank Card & Account Blocking Hotlines
+                {language === 'hi' ? 'बैंक कार्ड और खाता ब्लॉक करने की हेल्पलाइन' : 'Instant Bank Card & Account Blocking Hotlines'}
               </h3>
               <p className="text-xs text-[var(--ink-text)]/65">
-                Save these emergency desk numbers to halt unauthorized debits immediately.
+                {language === 'hi' ? 'अनधिकृत लेनदेन रोकने के लिए इन आपातकालीन नंबरों को सुरक्षित रखें।' : 'Save these emergency desk numbers to halt unauthorized debits immediately.'}
               </p>
             </div>
           </div>
@@ -384,9 +401,9 @@ export default function SafetyTipsPage({ setActiveView }) {
             <table className="w-full text-left text-xs sm:text-sm">
               <thead className="bg-[var(--paper)] text-[var(--ink-text)]/70 font-mono uppercase text-[11px] border-b border-[var(--paper-line)]">
                 <tr>
-                  <th className="p-3 sm:p-3.5">Bank</th>
-                  <th className="p-3 sm:p-3.5">24/7 Fraud Emergency Line</th>
-                  <th className="p-3 sm:p-3.5">Emergency SMS Blocking</th>
+                  <th className="p-3 sm:p-3.5">{language === 'hi' ? 'बैंक' : 'Bank'}</th>
+                  <th className="p-3 sm:p-3.5">{language === 'hi' ? '24/7 धोखाधड़ी आपातकालीन नंबर' : '24/7 Fraud Emergency Line'}</th>
+                  <th className="p-3 sm:p-3.5">{language === 'hi' ? 'आपातकालीन SMS ब्लॉकिंग' : 'Emergency SMS Blocking'}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--paper-line)] bg-white">
@@ -414,7 +431,7 @@ export default function SafetyTipsPage({ setActiveView }) {
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-2 max-w-2xl">
             <h2 className="font-display text-2xl font-bold tracking-tight">
-              Ready to report or verify a suspicious event?
+              {language === 'hi' ? 'क्या आप संदिग्ध घटना की रिपोर्ट या पुष्टि करना चाहते हैं?' : 'Ready to report or verify a suspicious event?'}
             </h2>
             <p className="text-xs sm:text-sm text-[var(--mist)] leading-relaxed">
               KshemOS assists citizens in preparing draft FIR statements, verifying scam transcripts in real time, and depositing court-admissible evidence.
@@ -426,13 +443,13 @@ export default function SafetyTipsPage({ setActiveView }) {
               onClick={() => setActiveView('portal')}
               className="rounded-full bg-[var(--saffron)] hover:bg-[#e66c12] text-white px-5 py-2.5 text-xs sm:text-sm font-semibold transition-all shadow-sm"
             >
-              Open Citizen Verification Portal
+              {language === 'hi' ? 'नागरिक सत्यापन पोर्टल खोलें' : 'Open Citizen Verification Portal'}
             </button>
             <button
               onClick={() => setActiveView('scam-examples')}
               className="rounded-full bg-white/10 hover:bg-white/15 border border-white/20 text-white px-5 py-2.5 text-xs sm:text-sm font-semibold transition-all"
             >
-              Browse Scam Examples
+              {language === 'hi' ? 'धोखाधड़ी के उदाहरण देखें' : 'Browse Scam Examples'}
             </button>
           </div>
         </div>
@@ -445,7 +462,7 @@ export default function SafetyTipsPage({ setActiveView }) {
  * Category Safety Block
  * Explicitly separates Immediate Actions from General Prevention Tips
  */
-function CategorySafetyBlock({ category, onNavigate }) {
+function CategorySafetyBlock({ category, onNavigate, language }) {
   const [showAllTips, setShowAllTips] = useState(false);
 
   return (
@@ -467,7 +484,7 @@ function CategorySafetyBlock({ category, onNavigate }) {
         </div>
 
         <span className="text-[11px] font-mono uppercase tracking-wider text-[var(--saffron)] font-semibold">
-          {category.shortName} Checklist
+          {category.shortName} {getSafetyTipLabel('checklist', language)}
         </span>
       </div>
 
@@ -475,7 +492,7 @@ function CategorySafetyBlock({ category, onNavigate }) {
       <div className="rounded-xl bg-red-50/70 border border-red-200 p-4 space-y-2.5">
         <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-red-800">
           <AlertTriangle className="w-3.5 h-3.5 text-red-600" />
-          <span>Immediate Action Guardrails</span>
+          <span>{getSafetyTipLabel('guardrails', language)}</span>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -489,7 +506,7 @@ function CategorySafetyBlock({ category, onNavigate }) {
                 <span>{action.rule}</span>
               </div>
               <p className="text-xs text-red-900/75 pl-3 leading-relaxed">
-                <em>Why:</em> {action.why}
+                <em>{getSafetyTipLabel('why', language)}</em> {action.why}
               </p>
             </div>
           ))}
@@ -499,9 +516,9 @@ function CategorySafetyBlock({ category, onNavigate }) {
       {/* General Prevention Advice Checklist */}
       <div className="space-y-2 pt-1">
         <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-[var(--ink-text)]/60">
-          <span>General Prevention & Cyber Hygiene</span>
+          <span>{getSafetyTipLabel('prevention', language)}</span>
           <span className="text-[11px] font-mono lowercase text-[var(--ink-text)]/40">
-            {category.preventionTips.length} tips
+            {category.preventionTips.length} {getSafetyTipLabel('tips', language)}
           </span>
         </div>
 

@@ -9,6 +9,8 @@ import {
   evaluateMuleRisk,
   generateSection102NoticeText,
   generateCfcfrmsPayload,
+  normalizeParseResponse,
+  normalizeStatsResponse,
   MuleFreezeStore,
   DEFAULT_SAMPLE_FREEZE_REQUESTS,
 } from './muleFreezeStore.js';
@@ -161,4 +163,40 @@ test('MuleFreezeStore maintains full lifecycle: dispatch, acknowledgment, latenc
   );
   assert.equal(revoked.status, 'REVOKED');
   assert.equal(revoked.audit_events.length, 4);
+});
+
+test('backend parse response normalizes snake_case to the view shape', () => {
+  const normalized = normalizeParseResponse({
+    vpas: ['a@okhdfc'],
+    phone_linked_vpas: ['a@okhdfc'],
+    utrs: ['UTR1'],
+    ifsc_codes: ['SBIN0001234'],
+    account_numbers: ['919876543210'],
+    extracted_count: 3,
+  });
+  assert.deepEqual(normalized.ifscCodes, ['SBIN0001234']);
+  assert.deepEqual(normalized.accountNumbers, ['919876543210']);
+  assert.deepEqual(normalized.phoneLinkedVpas, ['a@okhdfc']);
+  assert.equal(normalized.extractedCount, 3);
+  // Backend fields preserved
+  assert.deepEqual(normalized.ifsc_codes, ['SBIN0001234']);
+});
+
+test('backend stats response normalizes snake_case to the view shape', () => {
+  const normalized = normalizeStatsResponse({
+    total_requests: 7,
+    dispatched: 3,
+    frozen: 2,
+    rejected: 1,
+    revoked: 1,
+    tier1_immediate_stop: 2,
+    tier2_provisional_freeze: 3,
+    tier3_monitor: 2,
+    average_bank_latency_ms: 1800,
+    total_amount_protected_inr: 250000,
+  });
+  assert.equal(normalized.totalRequests, 7);
+  assert.equal(normalized.totalAmountProtectedInr, 250000);
+  assert.equal(normalized.averageBankLatencyMs, 1800);
+  assert.equal(normalized.tier1ImmediateStop, 2);
 });

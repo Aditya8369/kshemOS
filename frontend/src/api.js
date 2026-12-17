@@ -1,5 +1,6 @@
 import emailjs from '@emailjs/browser';
 
+import { officerAuthHeaders } from './officerAuth.js';
 import {
   analyzeScamTranscript as analyzeLocally,
   askCitizenAssistantLocally,
@@ -8,7 +9,17 @@ import {
   getRuleLibrarySamplesLocally,
 } from './ruleEngine.js';
 
-import { recordIncident } from './incidentStore.js';
+import {
+  sealNfcHardwareTokenLocally,
+  verifyNfcHardwareTokenLocally,
+  recordCustodyHandoverLocally,
+  getCustodyLedgerLocally,
+} from './fieldSeizureStore.js';
+
+// Money-trail analysis and offline fallback store
+import { defaultMoneyTrailStore } from './moneyTrailStore.js';
+export { MONEY_TRAIL_CHANGED_EVENT } from './moneyTrailStore.js';
+export { defaultMoneyTrailStore } from './moneyTrailStore.js';
 
 import { scanQRCode } from './cyberFeatures/qrGuardian.js';
 import { inspectURL } from './cyberFeatures/linkShield.js';
@@ -91,6 +102,18 @@ const EMAILJS_TEMPLATE_ID =
 const EMAILJS_PUBLIC_KEY =
   import.meta.env.VITE_EMAILJS_PUBLIC_KEY || '';
 
+export function getOfficerAuthHeaders() {
+  return officerAuthHeaders();
+}
+
+export async function authorizedFetch(url, options = {}) {
+  const headers = {
+    ...getOfficerAuthHeaders(),
+    ...(options.headers || {}),
+  };
+  return fetch(url, { ...options, headers });
+}
+
 async function handle(res) {
   if (!res.ok) {
     let detail = res.statusText;
@@ -102,7 +125,17 @@ async function handle(res) {
       // Ignore JSON parsing errors.
     }
 
-    throw new Error(detail);
+    const retryAfter = res.headers?.get?.('Retry-After');
+    if (res.status === 429 && retryAfter) {
+      detail = `${detail} (Retry after ${retryAfter}s)`;
+    }
+
+    const error = new Error(detail);
+    error.status = res.status;
+    if (retryAfter) {
+      error.retryAfter = Number(retryAfter);
+    }
+    throw error;
   }
 
   return res.json();
@@ -140,18 +173,14 @@ export async function scanCurrencyImage(file) {
   return handle(response);
 }
 
-export async function lookupFraudRing(accountId) {
+export async function lookupFraudRing(accountId, analystToken) {
   const normalizedAccountId = String(accountId ?? '').trim();
 
   if (!normalizedAccountId) {
     throw new Error('Account ID is required');
   }
 
-  const response = await fetch(
-    `${BASE_URL.replace(/\/+$/, '')}/api/graph/ring/${encodeURIComponent(normalizedAccountId)}`
-  );
-
-  return handle(response);
+  return graphReviewRequest(`/ring/${encodeURIComponent(normalizedAccountId)}`, analystToken);
 }
 
 // ======================================================
@@ -276,25 +305,36 @@ export async function askCitizenAssistant({ question, language }) {
 // ======================================================
 
 export async function submitCitizenReport(payload) {
-  const report = submitCitizenReportLocally(payload);
+  const trackingToken = crypto.randomUUID();
+  const receipt = await syncCitizenReport({ trackingToken, pending: payload });
+  return {
+    ...receipt,
+    draft_fir: submitCitizenReportLocally(payload).draft_fir.replace(/^Report ID: .*\n/, ''),
+    trackingToken,
+    acknowledgement: receipt.pending
+      ? 'Saved on this device. Your report will sync when the service is available.'
+      : 'Your report was received by kshemOS.',
+  };
+}
 
-  try {
-    const { incident, source } = await recordIncident({
-      ...payload,
-      report_id: report.report_id,
-    });
-
-    return {
-      ...report,
-      incident_id: incident.id,
-      incident_source: source,
-    };
-  } catch (error) {
-    return {
-      ...report,
-      incident_error: error.message,
-    };
+export async function syncCitizenReport(report) {
+  const { trackingToken, pending } = report;
+  if (!trackingToken || globalThis.navigator?.onLine === false) {
+    return pending ? { ...report, status: 'pending' } : report;
   }
+  let response;
+  try {
+    response = await fetch(`${import.meta.env?.VITE_API_URL || ''}/api/citizen/tracked-reports${pending ? '' : '/receipt'}`, {
+      method: pending ? 'POST' : 'GET',
+      headers: { 'Content-Type': 'application/json', 'Tracking-Token': trackingToken },
+      body: pending ? JSON.stringify(pending) : undefined,
+    });
+  } catch {
+    return pending ? { ...report, status: 'pending' } : report;
+  }
+  if (response.status >= 500) return pending ? { ...report, status: 'pending' } : report;
+  if (!response.ok) throw new Error('The server could not confirm this report.');
+  return { ...await response.json(), trackingToken };
 }
 
 // ======================================================
@@ -330,6 +370,11 @@ export {
   clearSyncHistory,
   setSyncStorage,
   emitSyncChange,
+  hydrateSyncQueue,
+  clearOfflineData,
+  purgeExpiredLocalData,
+  createOperationId,
+  markQueueItemConflict,
   SYNC_QUEUE_KEY,
   SYNC_HISTORY_KEY,
   SIMULATED_OFFLINE_KEY,
@@ -342,11 +387,9 @@ export {
 
 export async function sendReportConfirmationEmail({
   reportId,
-  reporterName,
   recipientEmail,
   category,
-  description,
-  acknowledgement,
+  submittedAt,
 }) {
   if (
     !EMAILJS_SERVICE_ID ||
@@ -362,13 +405,13 @@ export async function sendReportConfirmationEmail({
 
   try {
     const templateParams = {
-      report_id: reportId,
-      reporter_name: reporterName,
-      recipient_email: recipientEmail,
-      report_category: category,
-      report_description: description,
-      acknowledgement,
-    };
+  report_id: reportId,
+  recipient_email: recipientEmail,
+  report_category: category,
+  submitted_at: submittedAt,
+  next_steps:
+    'Preserve relevant evidence. Do not share OTPs, passwords, or financial details. Contact the appropriate official authority if urgent assistance is needed.',
+};
 
     await emailjs.send(
       EMAILJS_SERVICE_ID,
@@ -584,6 +627,29 @@ export {
 } from './advisoryBroadcastStore.js';
 
 // ======================================================
+// PUBLIC INCIDENT ADVISORY SUBSCRIPTIONS & FEED APIs (ISSUE 43)
+// ======================================================
+
+export {
+  subscribeToAdvisoriesApi,
+  fetchSubscriptionPreferencesApi,
+  updateSubscriptionPreferencesApi,
+  unsubscribeAdvisoriesApi,
+  fetchInAppAdvisoryFeedApi,
+  fetchSubscriberSummaryApi,
+  fetchRestrictedSubscribersApi,
+  dispatchAdvisoryToSubscribersApi,
+  AVAILABLE_ZONES,
+  AVAILABLE_TOPICS,
+  DEFAULT_SEED_SUBSCRIBERS,
+  ADVISORY_SUBSCRIPTION_STORAGE_KEY,
+  ACTIVE_TOKEN_STORAGE_KEY,
+  SUBSCRIPTION_CHANGED_EVENT,
+  AdvisorySubscriptionStore,
+  defaultSubscriptionStore,
+} from './advisorySubscriptionStore.js';
+
+// ======================================================
 // AI TELEPHONY HONEYPOT & CALL-PATTERN TRIANGULATION APIs
 // ======================================================
 
@@ -636,6 +702,8 @@ export {
   logCustodialActionApi,
   toggleLegalHoldApi,
   verifyEvidenceIntegrityApi,
+  verifyTsaCertificateChainApi,
+  bindTsaTimestampApi,
   generateForensicBundleApi,
   fetchRetentionPoliciesApi,
   fetchUploadLinksApi,
@@ -667,41 +735,64 @@ export {
   JURISDICTION_REGION_MAP,
 } from './incidentNotificationStore.js';
 
-export async function fetchIncidentNotificationsApi() {
-  const state = defaultIncidentNotificationStore.getState();
+import {
+  fetchIncidentNotificationsBackend,
+  fetchNotificationDirectoryBackend,
+  updateOfficerPreferencesBackend,
+  retryIncidentNotificationBackend,
+  dispatchIncidentNotificationBackend,
+} from './incidentNotificationStore.js';
 
-  return {
-    notifications: state.notifications,
-    ...state.stats,
-  };
+export async function fetchIncidentNotificationsApi() {
+  try {
+    return await fetchIncidentNotificationsBackend();
+  } catch {
+    const state = defaultIncidentNotificationStore.getState();
+    return {
+      notifications: state.notifications,
+      ...state.stats,
+    };
+  }
 }
 
 export async function fetchNotificationDirectoryApi() {
-  return defaultIncidentNotificationStore.getState().officers;
+  try {
+    return await fetchNotificationDirectoryBackend();
+  } catch {
+    return defaultIncidentNotificationStore.getState().officers;
+  }
 }
 
 export async function updateOfficerPreferencesApi(officerId, preferences) {
-  return defaultIncidentNotificationStore.updateOfficerPreferences(
-    officerId,
-    preferences
-  );
+  try {
+    return await updateOfficerPreferencesBackend(officerId, preferences);
+  } catch {
+    return defaultIncidentNotificationStore.updateOfficerPreferences(
+      officerId,
+      preferences
+    );
+  }
 }
 
 export async function retryIncidentNotificationApi(notificationId) {
   try {
-    const notification =
-      defaultIncidentNotificationStore.retryNotification(notificationId);
+    return await retryIncidentNotificationBackend(notificationId);
+  } catch {
+    try {
+      const notification =
+        defaultIncidentNotificationStore.retryNotification(notificationId);
 
-    return {
-      success: notification.delivery_status === 'delivered',
-      notification,
-      message: notification.delivery_status,
-    };
-  } catch (error) {
-    return {
-      success: false,
-      message: error.message,
-    };
+      return {
+        success: notification.delivery_status === 'delivered',
+        notification,
+        message: notification.delivery_status,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: error.message,
+      };
+    }
   }
 }
 
@@ -712,20 +803,24 @@ export async function dispatchIncidentNotificationApi(
   actorId = null,
   nowMs = Date.now()
 ) {
-  const notifications =
-    defaultIncidentNotificationStore.dispatchNotifications(
-      incident,
-      eventType,
-      previousAssignedTo,
-      actorId,
-      nowMs
-    );
+  try {
+    return await dispatchIncidentNotificationBackend(incident.id, eventType);
+  } catch {
+    const notifications =
+      defaultIncidentNotificationStore.dispatchNotifications(
+        incident,
+        eventType,
+        previousAssignedTo,
+        actorId,
+        nowMs
+      );
 
-  return {
-    success: true,
-    notifications,
-    count: notifications.length,
-  };
+    return {
+      success: true,
+      notifications,
+      count: notifications.length,
+    };
+  }
 }
 
 // ======================================================
@@ -838,6 +933,10 @@ export {
   fetchSyndicateStatsApi,
   fetchSyndicateChatsApi,
   fetchSyndicateApksApi,
+  dispatchInboundWebhookApi,
+  DEFAULT_WEBHOOK_HMAC_SECRET,
+  SAMPLE_WEBHOOK_TELEGRAM_PAYLOAD,
+  SAMPLE_WEBHOOK_WHATSAPP_PAYLOAD,
   SAMPLE_CHAT_WHATSAPP,
   SAMPLE_CHAT_TELEGRAM,
   SAMPLE_APK_PAYLOAD,
@@ -868,6 +967,8 @@ import {
   defaultMuleFreezeStore,
   parseFinancialEntities as parseFinancialEntitiesLocal,
   evaluateMuleRisk as evaluateMuleRiskLocal,
+  normalizeParseResponse,
+  normalizeStatsResponse,
 } from './muleFreezeStore.js';
 
 export async function parseFinancialEntitiesApi(text) {
@@ -877,7 +978,7 @@ export async function parseFinancialEntitiesApi(text) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
     });
-    if (res.ok) return await res.json();
+    if (res.ok) return normalizeParseResponse(await res.json());
   } catch {
     // Fallback to local
   }
@@ -967,9 +1068,699 @@ export async function revokeMuleFreezeApi(freezeId, revokingOfficerBadgeId, revo
 export async function fetchMuleFreezeStatsApi() {
   try {
     const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/stats`);
-    if (res.ok) return await res.json();
+    if (res.ok) return normalizeStatsResponse(await res.json());
   } catch {
     // Fallback to local store
   }
   return defaultMuleFreezeStore.getStats();
+}
+
+// ============================================================
+// FIELD SEIZURE & DEVICE TRIAGE COMPANION APIS
+// ============================================================
+
+export async function fetchFieldSeizuresApi(filters = {}) {
+  try {
+    const params = new URLSearchParams();
+    if (filters.case_id) params.set('case_id', filters.case_id);
+    if (filters.sync_status) params.set('sync_status', filters.sync_status);
+    if (filters.tamper_flag !== undefined) params.set('tamper_flag', String(filters.tamper_flag));
+
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/records${params.toString() ? `?${params.toString()}` : ''}`;
+    const res = await fetch(url);
+    if (res.ok) return await res.json();
+  } catch {
+    // Fallback to local store
+  }
+  return null;
+}
+
+export async function fetchFieldSeizureByIdApi(seizureId) {
+  try {
+    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/records/${seizureId}`);
+    if (res.ok) return await res.json();
+  } catch {
+    // Fallback to local store
+  }
+  return null;
+}
+
+export async function createFieldSeizureApi(seizureData) {
+  try {
+    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/records`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(seizureData),
+    });
+    if (res.ok) return await res.json();
+  } catch {
+    // Fallback handled by store
+  }
+  return null;
+}
+
+export async function syncFieldSeizuresApi(records, syncedByBadge = 'OFF-FIELD-SYNC') {
+  try {
+    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/sync`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        records,
+        sync_source: 'kshemos_pwa_companion',
+        synced_by_badge: syncedByBadge,
+      }),
+    });
+    if (res.ok) return await res.json();
+  } catch {
+    // Fallback handled by store
+  }
+  return null;
+}
+
+export async function verifyCentralIntakeApi(intakeData) {
+  try {
+    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/verify-intake`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(intakeData),
+    });
+    if (res.ok) return await res.json();
+  } catch {
+    // Fallback handled by store
+  }
+  return null;
+}
+
+export async function fetchFieldSeizureStatsApi() {
+  try {
+    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/stats`);
+    if (res.ok) return await res.json();
+  } catch {
+    // Fallback handled by store
+  }
+  return null;
+}
+
+// -----------------------------------------------------------------------------
+// Peer-to-Peer WebRTC Mesh Synchronization Engine
+// -----------------------------------------------------------------------------
+export {
+  generateQRCodeSVG,
+  encodeSignalingPayload,
+  decodeSignalingPayload,
+  applyPeerMeshExchange,
+  P2PMeshSyncSession,
+  executeSimulatedPeerMeshSync,
+} from './p2pSyncEngine.js';
+
+// ============================================================
+// EMERGENCY FINANCIAL KILL-SWITCH & AADHAAR LOCK APIS
+// ============================================================
+
+export async function fetchEmergencyBanksApi() {
+  try {
+    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/emergency-killswitch/banks`);
+    if (res.ok) return await res.json();
+  } catch {
+    // Fallback to local store
+  }
+  return null;
+}
+
+export async function fetchEmergencyBankByIdApi(bankId) {
+  try {
+    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/emergency-killswitch/banks/${bankId}`);
+    if (res.ok) return await res.json();
+  } catch {
+    // Fallback to local store
+  }
+  return null;
+}
+
+export async function fetchAadhaarLockGuideApi() {
+  try {
+    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/emergency-killswitch/aadhaar-guide`);
+    if (res.ok) return await res.json();
+  } catch {
+    // Fallback to local store
+  }
+  return null;
+}
+
+export async function generateEmergencyMitigationReceiptApi(payload) {
+  try {
+    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/emergency-killswitch/generate-receipt`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) return await res.json();
+  } catch {
+    // Fallback handled by store
+  }
+  return null;
+}
+// -----------------------------------------------------------------------------
+// Automated Registrar & Hosting Abuse Takedown Notice Generator
+// -----------------------------------------------------------------------------
+
+export {
+  generateTakedownNoticeApi,
+  listTakedownNoticesApi,
+  getTakedownNoticeApi,
+  updateTakedownStatusApi,
+  checkDomainDnsStatusApi,
+  dispatchTakedownApi,
+  fetchTakedownStatsApi,
+  fetchRadarLiveFeedApi,
+  ingestCtLogEntryApi,
+  scrapePhishingDomainApi,
+  oneTapTakedownRequisitionApi,
+  fetchProtectedBrandsDirectoryApi,
+  DEFAULT_RADAR_DETECTIONS,
+} from './takedownStore.js';
+// -----------------------------------------------------------------------------
+// Privacy-Preserving Regional Threat Broadcast & Micro-Advisory Mesh
+// -----------------------------------------------------------------------------
+
+export {
+  fetchThreatClustersApi,
+  fetchMicroAdvisoriesApi,
+  commanderSignoffApi,
+  createBroadcastAdvisoryApi,
+  queryPortalMeshBannerApi,
+  fetchThreatMeshStatsApi,
+} from './regionalThreatMeshStore.js';
+
+// -----------------------------------------------------------------------------
+// Voice Deepfake & Synthetic Audio Impersonation Detector
+// -----------------------------------------------------------------------------
+
+export {
+  analyzeVoiceRecordingApi,
+  listVoiceDeepfakeInspectionsApi,
+  getVoiceDeepfakeInspectionApi,
+  fetchVoiceDeepfakeStatsApi,
+} from './voiceDeepfakeStore.js';
+
+// ======================================================
+// SYNDICATE MONEY-TRAIL VISUALIZER APIs
+// ======================================================
+
+export async function fetchMoneyTrailAnalysisApi(caseId = 'CASE-2026-DELHI-01') {
+  const params = new URLSearchParams();
+  if (caseId) params.set('case_id', caseId);
+
+  try {
+    const query = params.toString();
+    const response = await fetch(
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/analysis${query ? `?${query}` : ''}`
+    );
+    return await handle(response);
+  } catch {
+    // Keep the visualizer usable when the API is unavailable.
+    return defaultMoneyTrailStore.getAnalysis(caseId);
+  }
+}
+
+export async function ingestMoneyTrailTransactionsApi(payload = {}) {
+  const caseId = payload.case_id || 'CASE-2026-DELHI-01';
+
+  try {
+    const response = await fetch(
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/ingest`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          case_id: caseId,
+          raw_csv: payload.raw_csv || null,
+          transactions: payload.transactions || null,
+          format: payload.format || 'CSV',
+        }),
+      }
+    );
+    const result = await handle(response);
+
+    // Update the local cache and notify any other open views.
+    if (payload.raw_csv || payload.transactions?.length) {
+      defaultMoneyTrailStore.ingest(caseId, payload.raw_csv, payload.transactions);
+    }
+    return result;
+  } catch {
+    // Offline fallback uses the same parser and reconstruction logic.
+    return defaultMoneyTrailStore.ingest(
+      caseId,
+      payload.raw_csv,
+      payload.transactions
+    );
+  }
+}
+
+export async function fetchSection102ScheduleApi(caseId = 'CASE-2026-DELHI-01') {
+  const params = new URLSearchParams();
+  if (caseId) params.set('case_id', caseId);
+
+  try {
+    const query = params.toString();
+    const response = await fetch(
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/section-102-schedule${query ? `?${query}` : ''}`
+    );
+    return await handle(response);
+  } catch {
+    return defaultMoneyTrailStore.getSection102Schedule(caseId);
+  }
+}
+
+export async function fetchSampleMoneyTrailCsvApi() {
+  try {
+    const response = await fetch(
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/sample-csv`
+    );
+    return await handle(response);
+  } catch {
+    return {
+      format: 'CSV',
+      csv_data: defaultMoneyTrailStore.getSampleCsv(),
+      description: 'Sample transaction data for the Money Trail visualizer.',
+    };
+  }
+}
+
+export async function fetchBankNodalDirectoryApi() {
+  try {
+    const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/money-trail/nodal-directory`);
+    return await handle(response);
+  } catch {
+    return {
+      banks: [
+        {
+          bank_code: 'SBIN',
+          bank_name: 'State Bank of India',
+          cyber_desk_email: 'nodal.cyber@sbi.co.in',
+          nodal_officer: 'General Manager & Chief Nodal Officer, Fraud Risk Management Cell',
+          ifsc_prefixes: ['SBIN'],
+        },
+        {
+          bank_code: 'HDFC',
+          bank_name: 'HDFC Bank',
+          cyber_desk_email: 'nodal.cyber@hdfcbank.com',
+          nodal_officer: 'Principal Nodal Officer & LEA Liaison Lead',
+          ifsc_prefixes: ['HDFC'],
+        },
+        {
+          bank_code: 'ICIC',
+          bank_name: 'ICICI Bank',
+          cyber_desk_email: 'cno.cyberliaison@icicibank.com',
+          nodal_officer: 'Chief Nodal Officer, Law Enforcement Operations',
+          ifsc_prefixes: ['ICIC'],
+        },
+        {
+          bank_code: 'PUNB',
+          bank_name: 'Punjab National Bank',
+          cyber_desk_email: 'nodal.lea@pnb.co.in',
+          nodal_officer: 'Chief Nodal Officer, Cyber Investigation Desk',
+          ifsc_prefixes: ['PUNB'],
+        },
+        {
+          bank_code: 'CNRB',
+          bank_name: 'Canara Bank',
+          cyber_desk_email: 'nodal.cyber@canarabank.com',
+          nodal_officer: 'Chief Nodal Officer & Digital Security Lead',
+          ifsc_prefixes: ['CNRB'],
+        },
+        {
+          bank_code: 'BARB',
+          bank_name: 'Bank of Baroda',
+          cyber_desk_email: 'cyberdesk.nodal@bankofbaroda.co.in',
+          nodal_officer: 'Principal Nodal Officer, Cyber Crime Response Cell',
+          ifsc_prefixes: ['BARB'],
+        },
+        {
+          bank_code: 'UTIB',
+          bank_name: 'Axis Bank',
+          cyber_desk_email: 'nodal.lea@axisbank.com',
+          nodal_officer: 'Principal Nodal Officer, Law Enforcement Response Team',
+          ifsc_prefixes: ['UTIB'],
+        },
+      ],
+    };
+  }
+}
+
+export async function previewSection102NoticeApi(payload = {}) {
+  try {
+    const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/money-trail/preview-notice`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return await handle(response);
+  } catch {
+    const caseId = payload.case_id || 'CASE-2026-DELHI-01';
+    const cleanFir = payload.fir_number || `FIR-2026-${caseId.replace('CASE-', '')}-CYBER`;
+    return {
+      requisition_id: `REQ-SEC102-${caseId.replace('CASE-', '')}-${Date.now()}`,
+      case_id: caseId,
+      fir_number: cleanFir,
+      court_jurisdiction:
+        payload.court_jurisdiction ||
+        'IN THE COURT OF CHIEF METROPOLITAN MAGISTRATE / SPECIAL CYBER JUDGE, TIS HAZARI COURTS, DELHI',
+      complaint_ref: payload.complaint_ref || `1930-NCR-${caseId.replace('CASE-', '')}`,
+      statutory_authority:
+        'Section 102 Cr.P.C. / Section 106 BNSS 2023 (Read with Section 91 Cr.P.C. / Section 94 BNSS)',
+      issuing_authority: {
+        officer_name: payload.officer_name || 'Inspector R. K. Sharma',
+        officer_badge_id: payload.officer_badge_id || 'CYBER-INV-7749',
+        police_station: payload.police_station || 'Special Cyber Crime Police Station, Central District, Delhi',
+      },
+      issued_at_iso: new Date().toISOString(),
+      accounts: payload.accounts || [],
+      total_freeze_amount_inr: (payload.accounts || []).reduce(
+        (acc, it) => acc + (it.resting_balance || it.seized_amount_resting_inr || 0),
+        0
+      ),
+      sha256_digest: 'd8e4f5a32b1c67890efab123456789abcdef0123456789abcdef0123456789ab',
+    };
+  }
+}
+
+export async function generateSection102PdfApi(payload = {}) {
+  const url = `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/generate-notice-pdf`;
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Failed to generate Section 102 PDF notice: ${response.statusText}`);
+  }
+
+  const blob = await response.blob();
+  const contentDisp = response.headers.get('Content-Disposition') || '';
+  const match = contentDisp.match(/filename="?([^";]+)"?/);
+  const filename = match ? match[1] : `Section_102_CrPC_Freeze_Order_${payload.case_id || 'ORDER'}.pdf`;
+
+  if (typeof window !== 'undefined') {
+    const blobUrl = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => window.URL.revokeObjectURL(blobUrl), 1000);
+  }
+
+  return { success: true, filename, size: blob.size };
+}
+
+export async function fetchNetworkClusterAnalysisApi(caseId = 'CASE-2026-DELHI-01') {
+  const params = new URLSearchParams();
+  if (caseId) params.set('case_id', caseId);
+
+  try {
+    const query = params.toString();
+    const response = await fetch(
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/cluster-analysis${query ? `?${query}` : ''}`
+    );
+    return await handle(response);
+  } catch {
+    return defaultMoneyTrailStore.getNetworkClusterAnalysis(caseId);
+  }
+}
+
+export async function fetchPmlaSection12StrApi(caseId = 'CASE-2026-DELHI-01') {
+  const params = new URLSearchParams();
+  if (caseId) params.set('case_id', caseId);
+
+  try {
+    const query = params.toString();
+    const response = await fetch(
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/pmla-str${query ? `?${query}` : ''}`
+    );
+    return await handle(response);
+  } catch {
+    return defaultMoneyTrailStore.generatePmlaSection12Str(caseId);
+  }
+}
+
+export async function exportPmlaSection12StrApi(payload = {}) {
+  const caseId = payload.case_id || 'CASE-2026-DELHI-01';
+
+  try {
+    const response = await fetch(
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/pmla-str/export`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }
+    );
+    return await handle(response);
+  } catch {
+    return defaultMoneyTrailStore.generatePmlaSection12Str(caseId, payload);
+  }
+}
+
+// ---------------------------------------------------------------------
+// CRYPTOGRAPHIC EVIDENCE CHAIN-OF-CUSTODY NFC TOKEN & LEDGER APIS
+// ---------------------------------------------------------------------
+
+export async function issueNfcChallengeApi(seizureId, nfcTokenUid, officerBadge = 'OFFICER') {
+  try {
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/nfc/challenge`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        seizure_id: seizureId,
+        nfc_token_uid: nfcTokenUid,
+        officer_badge: officerBadge,
+      }),
+    });
+    return await handle(res);
+  } catch {
+    const nonce = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+    return {
+      seizure_id: seizureId,
+      nfc_token_uid: (nfcTokenUid || '').toUpperCase(),
+      challenge_nonce: nonce,
+      challenge_issued_at_iso: new Date().toISOString(),
+      expected_algorithm: 'AES-128-CMAC',
+    };
+  }
+}
+
+export async function sealNfcTokenApi(payload) {
+  try {
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/nfc/seal`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return await handle(res);
+  } catch {
+    return sealNfcHardwareTokenLocally(payload);
+  }
+}
+
+export async function verifyNfcTokenApi(payload) {
+  try {
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/nfc/verify`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return await handle(res);
+  } catch {
+    return verifyNfcHardwareTokenLocally(payload);
+  }
+}
+
+export async function recordCustodyHandoverApi(payload) {
+  try {
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/custody/handover`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    return await handle(res);
+  } catch {
+    return recordCustodyHandoverLocally(payload);
+  }
+}
+
+export async function getCustodyLedgerApi(seizureId) {
+  try {
+    const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/records/${seizureId}/custody-ledger`;
+    const res = await fetch(url);
+    return await handle(res);
+  } catch {
+    return getCustodyLedgerLocally(seizureId);
+  }
+}
+
+
+// ======================================================
+// SMS HEADER VERIFICATION & URL UNSHORTENING
+// ======================================================
+
+export async function verifySmsHeaderApi(payload = {}) {
+  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/sms-verifier/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  return handle(response);
+}
+
+export async function unshortenUrlApi(inputUrl) {
+  const value = String(inputUrl || '').trim();
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error('Enter a valid absolute URL.');
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) {
+    throw new Error('Only HTTP and HTTPS URLs can be inspected.');
+  }
+
+  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/sms-verifier/unshorten`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: value }),
+  });
+  return handle(response);
+}
+
+// ======================================================
+// SYNDICATE CONVERSATIONAL HONEYPOT DEMO APIs
+// ======================================================
+
+export const SAMPLE_HONEYPOT_PERSONAS = [
+  {
+    id: 'EAGER_RETIREE_CITIZEN',
+    name: 'Eager Retiree Citizen',
+    profile: 'A cautious retiree who asks the operator to repeat payment and account details.',
+    target_extraction_goal: 'Collect payment handles and suspicious links for review.',
+  },
+  {
+    id: 'SMALL_BUSINESS_OWNER',
+    name: 'Small Business Owner',
+    profile: 'A business owner who asks for written details before taking action.',
+    target_extraction_goal: 'Capture the claimed organization, payment route, and contact handles.',
+  },
+  {
+    id: 'JOB_SEEKER',
+    name: 'Job Seeker',
+    profile: 'A job seeker who requests the advertised role and onboarding terms.',
+    target_extraction_goal: 'Record recruitment claims, deposit requests, and delivered links.',
+  },
+];
+
+const syndicateHoneypotSessions = new Map();
+
+export async function fetchSyndicateHoneypotPersonasApi() {
+  return SAMPLE_HONEYPOT_PERSONAS;
+}
+
+export async function fetchSyndicateHoneypotSessionsApi() {
+  return Array.from(syndicateHoneypotSessions.values());
+}
+
+export async function fetchSyndicateHoneypotSessionDetailApi(sessionId) {
+  return syndicateHoneypotSessions.get(sessionId) || null;
+}
+
+export async function startSyndicateHoneypotSessionApi(payload = {}) {
+  const persona = SAMPLE_HONEYPOT_PERSONAS.find((item) => item.id === payload.persona_id)
+    || SAMPLE_HONEYPOT_PERSONAS[0];
+  const now = new Date().toISOString();
+  const sessionId = `SYN-HONEY-${Date.now().toString(36).toUpperCase()}`;
+  const session = {
+    session_id: sessionId,
+    status: 'active',
+    current_state: 'LISTENING',
+    target_extraction_goal: persona.target_extraction_goal,
+    persona,
+    platform: payload.platform || 'telegram',
+    target_phone_or_handle: payload.target_phone_or_handle || '',
+    officer_badge: payload.officer_badge || 'OFFICER-SYS',
+    started_at: now,
+    messages: [{
+      message_id: `${sessionId}-welcome`,
+      sender: 'HONEYPOT_AGENT',
+      text: `Demo session started as ${persona.name}. Use the sample scammer responses or enter a message to test local extraction.`,
+      timestamp_iso: now,
+      intent_detected: 'SESSION_STARTED',
+    }],
+    total_indicators_harvested: 0,
+    harvested_entities: {
+      mule_accounts: [],
+      apk_urls: [],
+      whatsapp_contacts: [],
+      telegram_handles: [],
+      crypto_wallets: [],
+    },
+    incident_id: null,
+    fraud_graph_nodes_injected: 0,
+    cluster_id: null,
+  };
+  syndicateHoneypotSessions.set(sessionId, session);
+  return session;
+}
+
+export async function sendSyndicateHoneypotMessageApi(sessionId, message) {
+  const session = syndicateHoneypotSessions.get(sessionId);
+  if (!session) throw new Error('Honeypot session not found. Start a new demo session.');
+  const text = String(message || '').trim();
+  if (!text) throw new Error('Enter a message to analyze.');
+
+  const now = new Date().toISOString();
+  const entities = session.harvested_entities;
+  const accountMatches = [...text.matchAll(/(?:a\/c|account|acct)\s*[:#-]?\s*(\d{9,18})/gi)].map((m) => m[1]);
+  const apkUrls = text.match(/https?:\/\/[^\s]+\.apk(?:\?[^\s]*)?/gi) || [];
+  const whatsapp = text.match(/(?:https?:\/\/)?(?:wa\.me\/\d+|chat\.whatsapp\.com\/[^\s]+)/gi) || [];
+  const telegram = text.match(/@[a-zA-Z0-9_]{4,32}/g) || [];
+  const crypto = text.match(/\b(?:0x[a-fA-F0-9]{40}|T[1-9A-HJ-NP-Za-km-z]{33})\b/g) || [];
+  const upi = text.match(/[a-zA-Z0-9._-]+@[a-zA-Z0-9]+/g) || [];
+
+  for (const account of accountMatches) {
+    if (!entities.mule_accounts.some((item) => item.account_number === account)) {
+      entities.mule_accounts.push({ account_number: account, bank_name: 'Unverified', ifsc: '', is_frozen: false });
+    }
+  }
+  for (const item of apkUrls) if (!entities.apk_urls.includes(item)) entities.apk_urls.push(item);
+  for (const item of whatsapp) if (!entities.whatsapp_contacts.includes(item)) entities.whatsapp_contacts.push(item);
+  for (const item of telegram) if (!entities.telegram_handles.includes(item)) entities.telegram_handles.push(item);
+  for (const item of crypto) if (!entities.crypto_wallets.some((entry) => (entry.address || entry) === item)) entities.crypto_wallets.push({ address: item, network: item.startsWith('0x') ? 'EVM' : 'TRON' });
+
+  const indicators = accountMatches.length + apkUrls.length + whatsapp.length + telegram.length + crypto.length + upi.length;
+  session.messages = [...session.messages,
+    { message_id: `${sessionId}-${session.messages.length + 1}`, sender: 'SCAMMER', text, timestamp_iso: now, intent_detected: indicators ? 'INDICATORS_FOUND' : 'MESSAGE_RECORDED' },
+    { message_id: `${sessionId}-${session.messages.length + 2}`, sender: 'HONEYPOT_AGENT', text: indicators ? 'Please repeat the details slowly so I can write them down accurately.' : 'Could you provide the exact payment or contact details in writing?', timestamp_iso: now, intent_detected: 'DETAILS_REQUESTED' },
+  ];
+  session.total_indicators_harvested = entities.mule_accounts.length + entities.apk_urls.length + entities.whatsapp_contacts.length + entities.telegram_handles.length + entities.crypto_wallets.length;
+  session.current_state = indicators ? 'INDICATORS_CAPTURED' : 'CONVERSATION_ACTIVE';
+  session.updated_at = now;
+  syndicateHoneypotSessions.set(sessionId, session);
+  return session;
+}
+
+export async function freezeSyndicateHoneypotMulesApi(sessionId, officer = {}) {
+  const session = syndicateHoneypotSessions.get(sessionId);
+  if (!session) throw new Error('Honeypot session not found.');
+  return {
+    status: 'demo_only',
+    message: 'Local demo only. No bank, account, or payment network was contacted or frozen.',
+    session_id: sessionId,
+    officer,
+    mule_accounts_reviewed: session.harvested_entities.mule_accounts.length,
+  };
 }

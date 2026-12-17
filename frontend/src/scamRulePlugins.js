@@ -2,8 +2,24 @@
 // Keep everything deterministic + regex/rule based (no backend/ML).
 
 export function runPlugins(text) {
-  const raw = text || '';
-  const lowered = raw.toLowerCase();
+  const raw = String(text || '')
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .toLowerCase()
+    .replace(/\b(?:[a-z]\s*\.\s*)+[a-z]\b/gi, (match) => match.replace(/[\s.]/g, ''))
+    .replace(/\u092c\u094d\u0932\u0949\u0915\s+\u0939\u094b\s+\u091c\u093e\u090f\u0917\u093e/gu, 'will be blocked')
+    .replace(/\u092c\u094d\u0932\u0949\u0915\s+\u0939\u094b\s+\u091c\u093e\u090f\u0917\u0940/gu, 'will be blocked')
+    .replace(/\u0906\u092a\u0915\u093e/gu, 'your')
+    .replace(/\u0905\u0915\u093e\u0909\u0902\u091f/gu, 'account')
+    .replace(/\u0905\u092a\u094d?\u0921\u0947\u091f/gu, 'update')
+    .replace(/\u092c\u0948\u0902\u0915/gu, 'bank')
+    .replace(/\u0916\u093e\u0924\u093e/gu, 'account')
+    .replace(/\u092c\u0902\u0926/gu, 'blocked')
+    .replace(/\u0913\u091f\u0940\u092a\u0940/gu, 'otp')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const lowered = raw;
 
   const hasAny = (arr) => arr.some((p) => lowered.includes(p));
 

@@ -583,39 +583,19 @@ export class AdvisoryBroadcastStore {
     const now = new Date().toISOString();
     const telemetry = this.computeInitialTelemetry(adv.targeting, adv.channels);
 
-    const total = telemetry.dispatched;
-    const deliv = Math.round(total * 0.984);
-    const reads = Math.round(deliv * 0.835);
-    const failed = total - deliv;
-
-    telemetry.dispatched = total;
-    telemetry.delivered = deliv;
-    telemetry.read = reads;
-    telemetry.failed = failed;
-    telemetry.linked_citizen_reports = 14;
-    telemetry.delivery_rate_pct = total > 0 ? Number(((deliv / total) * 100).toFixed(1)) : 0;
-    telemetry.read_rate_pct = deliv > 0 ? Number(((reads / deliv) * 100).toFixed(1)) : 0;
-
-    Object.keys(telemetry.channels).forEach((key) => {
-      const c = telemetry.channels[key];
-      c.delivered = Math.round(c.dispatched * 0.985);
-      c.read = Math.round(c.delivered * 0.82);
-      c.failed = c.dispatched - c.delivered;
-      c.delivery_rate_pct = 98.5;
-    });
-
-    adv.status = 'published';
+    // Local mode is a simulation only: never fabricate delivery metrics.
+    adv.status = 'simulated';
+    adv.delivery_simulation = true;
     adv.updated_at = now;
-    adv.delivery_status = { sent: deliv, pending: 0, failed };
     adv.telemetry = telemetry;
 
     const enabledChannels = Object.keys(adv.channels || {}).filter((k) => adv.channels[k]);
     adv.audit_trail = [
       ...adv.audit_trail,
       {
-        action: 'DISPATCHED_TO_CHANNELS',
+        action: 'SIMULATED_DISPATCH',
         timestamp: now,
-        details: `Simultaneous emergency broadcast dispatched to ${enabledChannels.join(', ')} (${deliv.toLocaleString()} verified deliveries).`,
+        details: `Local simulation only (backend unavailable): would dispatch to ${enabledChannels.join(', ')}. No messages were sent.`,
       },
     ];
 
@@ -751,13 +731,21 @@ export async function authorizeBroadcastApi(advisoryId, payload) {
 
 export async function dispatchBroadcastApi(advisoryId) {
   if (Date.now() >= backendDownUntil) {
+    // Backend verdicts (guardrail 403, validation) must surface — only a
+    // transport failure may degrade to the marked local simulation.
+    let res;
     try {
-      return await requestBackend(`/api/advisory/${advisoryId}/dispatch`, {
+      res = await fetch(`${BASE_URL}/api/advisory/${advisoryId}/dispatch`, {
         method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
       });
     } catch {
       backendDownUntil = Date.now() + BACKEND_RETRY_MS;
+      return defaultBroadcastStore.dispatchBroadcast(advisoryId);
     }
+    if (res.ok) return res.json();
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || `Dispatch rejected (${res.status}).`);
   }
   return defaultBroadcastStore.dispatchBroadcast(advisoryId);
 }

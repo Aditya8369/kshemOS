@@ -2,6 +2,11 @@ import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   IncidentNotificationStore,
+  fetchIncidentNotificationsBackend,
+  fetchNotificationDirectoryBackend,
+  updateOfficerPreferencesBackend,
+  retryIncidentNotificationBackend,
+  dispatchIncidentNotificationBackend,
 } from './incidentNotificationStore.js';
 
 describe('IncidentNotificationStore & Role-Aware Notification Routing', () => {
@@ -223,5 +228,63 @@ describe('IncidentNotificationStore & Role-Aware Notification Routing', () => {
     assert.equal(retried.attempts, 2);
     assert.equal(retried.error_message, null);
     assert.equal(retried.retry_history.length, 2);
+  });
+
+  it('backend connectors call the gated endpoints with the officer bearer token', async () => {
+    const sessionStore = new Map([['kshemos.officer-api-token', 'officer-token-123']]);
+    const sessionStorage = {
+      getItem: (k) => sessionStore.get(k) ?? null,
+      setItem: (k, v) => sessionStore.set(k, String(v)),
+      removeItem: (k) => sessionStore.delete(k),
+    };
+
+    const calls = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options = {}) => {
+      calls.push({ url, options });
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => {
+          if (url.endsWith('/directory')) return [{ officer_id: 'OFF-DELHI-101' }];
+          if (url.includes('/retry/')) return { success: true, notification: { notification_id: 'N1' }, message: 'ok' };
+          if (url.endsWith('/dispatch')) return { incident_id: 'INC-1', dispatched_count: 1, outcomes: [{ notification_id: 'N1' }] };
+          if (url.includes('/preferences/')) return { officer_id: 'OFF-DELHI-101', preferences: { email_enabled: false } };
+          return { total: 1, delivered: 1, retrying: 0, failed: 0, suppressed: 0, notifications: [{ notification_id: 'N1' }] };
+        },
+      };
+    };
+    globalThis.sessionStorage = sessionStorage;
+
+    try {
+      const audit = await fetchIncidentNotificationsBackend();
+      assert.equal(audit.notifications.length, 1);
+      assert.equal(calls[0].url, '/api/incident-notifications');
+      assert.equal(calls[0].options.headers.Authorization, 'Bearer officer-token-123');
+
+      const directory = await fetchNotificationDirectoryBackend();
+      assert.equal(directory[0].officer_id, 'OFF-DELHI-101');
+      assert.equal(calls[1].url, '/api/incident-notifications/directory');
+
+      const updated = await updateOfficerPreferencesBackend('OFF-DELHI-101', { email_enabled: false });
+      assert.equal(updated.officer_id, 'OFF-DELHI-101');
+      assert.equal(calls[2].options.method, 'PUT');
+      assert.deepEqual(JSON.parse(calls[2].options.body), { preferences: { email_enabled: false } });
+
+      const retried = await retryIncidentNotificationBackend('N1');
+      assert.equal(retried.success, true);
+      assert.equal(calls[3].url, '/api/incident-notifications/retry/N1');
+      assert.equal(calls[3].options.method, 'POST');
+
+      const dispatched = await dispatchIncidentNotificationBackend('INC-1', 'assignment');
+      assert.equal(dispatched.success, true);
+      assert.equal(dispatched.count, 1);
+      assert.equal(dispatched.notifications[0].notification_id, 'N1');
+      assert.deepEqual(JSON.parse(calls[4].options.body), { incident_id: 'INC-1', event_type: 'assignment' });
+    } finally {
+      globalThis.fetch = originalFetch;
+      delete globalThis.sessionStorage;
+    }
   });
 });

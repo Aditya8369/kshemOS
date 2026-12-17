@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   createLocalJurisdictionStore,
   validateBoundaryLocally,
+  resolveSpatialJurisdictionApi,
   DEFAULT_SERVICE_AREAS,
   DEFAULT_JURISDICTIONS,
   DEFAULT_DISPATCH_RULES,
@@ -225,5 +226,35 @@ test('dispatch rule engine routes incidents based on category, severity, and reg
   const ruleNorth = store.matchDispatchRule('other_scam', 'low', 'North Zone');
   assert.ok(ruleNorth);
   assert.equal(ruleNorth.target_desk, 'OFF-N1');
+});
+
+test('resolve-spatial payload hoists beneficiary_ifsc to the top level', async () => {
+  const originalFetch = globalThis.fetch;
+  let sentBody;
+  globalThis.fetch = async (url, options) => {
+    sentBody = JSON.parse(options.body);
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ is_cross_border_interstate: true }),
+    };
+  };
+
+  try {
+    const formData = {
+      incident_id: 'INC-2026-DELHI-8841',
+      victim_location: { lat: 28.6139, lng: 77.209, city: 'New Delhi', state: 'Delhi' },
+      financial_transactions: [{ beneficiary_ifsc: 'ICIC0009123' }],
+      suspect_ip_addresses: ['185.220.101.45'],
+    };
+    await resolveSpatialJurisdictionApi(formData);
+    assert.equal(sentBody.beneficiary_ifsc, 'ICIC0009123');
+    assert.equal(sentBody.incident_id, 'INC-2026-DELHI-8841');
+    assert.equal(sentBody.suspect_ip, '185.220.101.45');
+    assert.equal(sentBody.victim_location.state, 'Delhi');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 

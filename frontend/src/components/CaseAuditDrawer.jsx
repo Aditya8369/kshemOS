@@ -1,0 +1,427 @@
+import { useEffect, useState } from "react";
+import {
+    appendLocalAuditEvent,
+    buildLocalDossierExport,
+    getLocalAuditBundle,
+    verifyAuditChainLocally,
+} from "../auditVerifier";
+
+const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
+
+function triggerDownload(content, filename, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+}
+
+export default function CaseAuditDrawer({
+    isOpen = true,
+    onClose,
+    initialIncidentId = "INC-4082",
+}) {
+    const [incidentId, setIncidentId] = useState(initialIncidentId);
+    const [bundle, setBundle] = useState({
+        incident_id: initialIncidentId,
+        verification: {
+            is_valid: true,
+            entry_count: 0,
+            head_hash: "",
+            broken_at_sequence: null,
+            reason: "",
+        },
+        entries: [],
+    });
+    const [engineMode, setEngineMode] = useState("local");
+
+    const [actor, setActor] = useState("PI S. Deshmukh");
+    const [action, setAction] = useState("interagency_handoff_staged");
+    const [toState, setToState] = useState("ready_for_i4c_transfer");
+    const [targetAgency, setTargetAgency] = useState(
+        "I4C / State Cyber Crime Nodal Cell"
+    );
+    const [caseNotes, setCaseNotes] = useState(
+        "Verified mule chain ACC-1002 -> ACC-1004; bank lien notice dispatched."
+    );
+    const [busy, setBusy] = useState(false);
+
+    useEffect(() => {
+        let active = true;
+        async function loadChain() {
+            const cleanId = String(incidentId || "INC-4082").trim().toUpperCase();
+            if (API_BASE) {
+                try {
+                    const res = await fetch(
+                        `${API_BASE}/api/audit/${encodeURIComponent(cleanId)}`
+                    );
+                    if (res.ok) {
+                        const data = await res.json();
+                        if (!active) return;
+                        setBundle(data);
+                        setEngineMode("backend");
+                        return;
+                    }
+                } catch {
+                    // Fall back to browser chain
+                }
+            }
+            const localBundle = await getLocalAuditBundle(cleanId);
+            if (!active) return;
+            setBundle(localBundle);
+            setEngineMode("local");
+        }
+        loadChain();
+        return () => {
+            active = false;
+        };
+    }, [incidentId]);
+
+    if (!isOpen) return null;
+
+    async function handleRecordTransition(e) {
+        e.preventDefault();
+        if (busy) return;
+        setBusy(true);
+
+        const cleanId = String(incidentId || "INC-4082").trim().toUpperCase();
+        const lastState =
+            bundle.entries[bundle.entries.length - 1]?.to_state || "open";
+
+        if (API_BASE) {
+            try {
+                const res = await fetch(
+                    `${API_BASE}/api/audit/${encodeURIComponent(cleanId)}/events`,
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            actor,
+                            actor_role: "officer",
+                            action,
+                            from_state: lastState,
+                            to_state: toState,
+                            metadata: { target_agency: targetAgency },
+                        }),
+                    }
+                );
+                if (res.ok) {
+                    const refreshed = await fetch(
+                        `${API_BASE}/api/audit/${encodeURIComponent(cleanId)}`
+                    );
+                    if (refreshed.ok) {
+                        setBundle(await refreshed.json());
+                        setEngineMode("backend");
+                        setBusy(false);
+                        return;
+                    }
+                }
+            } catch {
+                setEngineMode("local");
+            }
+        }
+
+        const updatedLocal = await appendLocalAuditEvent(cleanId, {
+            actor,
+            actor_role: "officer",
+            action,
+            from_state: lastState,
+            to_state: toState,
+            metadata: { target_agency: targetAgency },
+        });
+        setBundle(updatedLocal);
+        setEngineMode("local");
+        setBusy(false);
+    }
+
+    async function handleSimulateTamperCheck() {
+        if (bundle.entries.length === 0) return;
+        const tampered = bundle.entries.map((entry, idx) =>
+            idx === 0
+                ? {
+                    ...entry,
+                    metadata: { ...entry.metadata, disputed_inr: 1 },
+                }
+                : entry
+        );
+        const verification = await verifyAuditChainLocally(tampered);
+        setBundle((prev) => ({
+            ...prev,
+            entries: tampered,
+            verification,
+        }));
+    }
+
+    async function handleReloadVerified() {
+        const cleanId = String(incidentId || "INC-4082").trim().toUpperCase();
+        const fresh = await getLocalAuditBundle(cleanId);
+        setBundle(fresh);
+    }
+
+    async function handleExport(format) {
+        const cleanId = String(incidentId || "INC-4082").trim().toUpperCase();
+        if (API_BASE) {
+            try {
+                const res = await fetch(
+                    `${API_BASE}/api/audit/${encodeURIComponent(cleanId)}/export`,
+                    {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            target_agency: targetAgency,
+                            exported_by: actor,
+                            case_notes: caseNotes,
+                        }),
+                    }
+                );
+                if (res.ok) {
+                    const payload = await res.json();
+                    if (format === "json") {
+                        triggerDownload(
+                            JSON.stringify(payload.dossier, null, 2),
+                            `${cleanId}-audit-dossier.json`,
+                            "application/json"
+                        );
+                    } else {
+                        triggerDownload(
+                            payload.html,
+                            `${cleanId}-audit-dossier.html`,
+                            "text/html"
+                        );
+                    }
+                    return;
+                }
+            } catch {
+                // Fall back to local dossier build
+            }
+        }
+
+        const localExport = await buildLocalDossierExport({
+            incidentId: cleanId,
+            entries: bundle.entries,
+            targetAgency,
+            exportedBy: actor,
+            caseNotes,
+        });
+
+        if (format === "json") {
+            triggerDownload(
+                JSON.stringify(localExport.dossier, null, 2),
+                `${cleanId}-audit-dossier.json`,
+                "application/json"
+            );
+        } else {
+            triggerDownload(
+                localExport.html,
+                `${cleanId}-audit-dossier.html`,
+                "text/html"
+            );
+        }
+    }
+
+    const isValid = bundle.verification?.is_valid;
+
+    return (
+        <div className="fixed inset-0 z-50 flex justify-end bg-slate-950/75 backdrop-blur-sm">
+            <aside className="flex h-full w-full max-w-2xl flex-col overflow-y-auto border-l border-slate-800 bg-slate-900 p-6 text-slate-100 shadow-2xl">
+                <div className="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
+                    <div>
+                        <span className="rounded bg-cyan-500/15 px-2.5 py-0.5 font-mono text-[11px] font-bold uppercase text-cyan-300">
+                            Tamper-Evident SHA-256 Chain
+                        </span>
+                        <h2 className="mt-1 text-xl font-bold text-white">
+                            Inter-Agency Audit Trail & Case Dossier
+                        </h2>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <span className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-300">
+                            {engineMode === "backend" ? "FastAPI Ledger" : "WebCrypto Chain"}
+                        </span>
+                        {onClose && (
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                            >
+                                Close
+                            </button>
+                        )}
+                    </div>
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/80 p-3.5">
+                    <div className="flex items-center gap-2">
+                        <label className="text-xs font-semibold uppercase text-slate-400">
+                            Incident ID:
+                        </label>
+                        <input
+                            type="text"
+                            value={incidentId}
+                            onChange={(e) => setIncidentId(e.target.value)}
+                            className="w-32 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-xs text-white"
+                        />
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                        <span
+                            className={`rounded-full border px-3 py-0.5 text-xs font-bold ${isValid
+                                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                    : "border-red-500/40 bg-red-500/15 text-red-300"
+                                }`}
+                        >
+                            {isValid
+                                ? `CHAIN INTACT (${bundle.verification.entry_count} blocks)`
+                                : `TAMPER ALERT AT #${bundle.verification.broken_at_sequence}`}
+                        </span>
+                    </div>
+                </div>
+
+                {!isValid && (
+                    <div className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-red-500/40 bg-red-950/30 p-3 text-xs text-red-200">
+                        <span>{bundle.verification.reason}</span>
+                        <button
+                            type="button"
+                            onClick={handleReloadVerified}
+                            className="rounded bg-red-500/30 px-2.5 py-1 font-semibold text-white hover:bg-red-500/50"
+                        >
+                            Restore Canonical Chain
+                        </button>
+                    </div>
+                )}
+
+                <div className="mt-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                            Cryptographic State Transitions ({bundle.entries.length})
+                        </h3>
+                        {bundle.entries.length > 0 && isValid && (
+                            <button
+                                type="button"
+                                onClick={handleSimulateTamperCheck}
+                                className="text-[11px] text-amber-300 underline hover:text-amber-200"
+                            >
+                                Test Tamper Detection
+                            </button>
+                        )}
+                    </div>
+
+                    <ol className="space-y-2.5">
+                        {bundle.entries.map((entry) => (
+                            <li
+                                key={entry.sequence}
+                                className="rounded-xl border border-slate-800 bg-slate-950/90 p-3.5 text-xs"
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-mono font-bold text-cyan-300">
+                                        #{entry.sequence} • {entry.action}
+                                    </span>
+                                    <span className="font-mono text-[11px] text-slate-400">
+                                        {entry.timestamp}
+                                    </span>
+                                </div>
+                                <div className="mt-1 text-slate-200">
+                                    <strong>{entry.actor}</strong> ({entry.actor_role}) •{" "}
+                                    <span className="font-mono text-slate-300">
+                                        {entry.from_state} → {entry.to_state}
+                                    </span>
+                                </div>
+                                {entry.metadata && Object.keys(entry.metadata).length > 0 && (
+                                    <div className="mt-1.5 rounded bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-300">
+                                        {JSON.stringify(entry.metadata)}
+                                    </div>
+                                )}
+                                <div className="mt-2 space-y-0.5 border-t border-slate-800/80 pt-1.5 font-mono text-[10px] text-slate-500">
+                                    <div>PREV: {entry.previous_hash}</div>
+                                    <div className="text-emerald-400/90">
+                                        HASH: {entry.entry_hash}
+                                    </div>
+                                </div>
+                            </li>
+                        ))}
+                    </ol>
+                </div>
+
+                <form
+                    onSubmit={handleRecordTransition}
+                    className="mt-5 space-y-3 rounded-2xl border border-slate-800 bg-slate-950/70 p-4"
+                >
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                        Append Signed State Transition
+                    </div>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        <input
+                            type="text"
+                            value={actor}
+                            onChange={(e) => setActor(e.target.value)}
+                            placeholder="Officer Name"
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                        />
+                        <input
+                            type="text"
+                            value={action}
+                            onChange={(e) => setAction(e.target.value)}
+                            placeholder="Action Key"
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs text-white"
+                        />
+                        <input
+                            type="text"
+                            value={toState}
+                            onChange={(e) => setToState(e.target.value)}
+                            placeholder="Target State"
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs text-white"
+                        />
+                    </div>
+                    <div className="flex justify-end">
+                        <button
+                            type="submit"
+                            disabled={busy}
+                            className="rounded-lg bg-cyan-500 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                        >
+                            {busy ? "Hashing..." : "+ Append Block to Chain"}
+                        </button>
+                    </div>
+                </form>
+
+                <div className="mt-5 space-y-3 rounded-2xl border border-slate-800 bg-slate-950/70 p-4">
+                    <div className="text-xs font-bold uppercase tracking-wider text-slate-300">
+                        Export Verifiable Inter-Agency Dossier
+                    </div>
+                    <input
+                        type="text"
+                        value={targetAgency}
+                        onChange={(e) => setTargetAgency(e.target.value)}
+                        placeholder="Receiving Agency / Nodal Unit"
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                    />
+                    <textarea
+                        rows={2}
+                        value={caseNotes}
+                        onChange={(e) => setCaseNotes(e.target.value)}
+                        placeholder="Handoff remarks for receiving cyber cell or bank nodal team..."
+                        className="w-full rounded-lg border border-slate-700 bg-slate-900 p-2.5 text-xs text-white"
+                    />
+                    <div className="flex flex-wrap justify-end gap-2">
+                        <button
+                            type="button"
+                            onClick={() => handleExport("json")}
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-xs font-semibold text-slate-200 hover:border-cyan-400"
+                        >
+                            Download Verifiable JSON
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleExport("html")}
+                            className="rounded-lg bg-emerald-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400"
+                        >
+                            Download Signed HTML Dossier
+                        </button>
+                    </div>
+                </div>
+            </aside>
+        </div>
+    );
+}

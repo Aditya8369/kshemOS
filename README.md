@@ -90,7 +90,7 @@ If the risk threshold is crossed, the system pushes an intervention — **before
 |---|---|
 | **Frontend** | React 19, Vite 8, Tailwind CSS 4, Oxlint |
 | **Backend** | Python 3.11+, FastAPI, Uvicorn |
-| **AI / ML** | Whispr (ASR) → Sentence-Transformers + FAISS (scam-script similarity), LightGBM/XGBoost (risk scoring), YOLOv11 + OpenCV (currency CV) |
+| **AI / ML** | Whisper (ASR) → Sentence-Transformers + FAISS (scam-script similarity), LightGBM/XGBoost (risk scoring), YOLOv11 + OpenCV (currency CV) |
 | **Graph** | Neo4j + Graph Neural Networks (production) / NetworkX (prototype) |
 | **LLM** | Anthropic Claude API (Sonnet 5) |
 | **Database** | PostgreSQL (relational), Neo4j (graph), FAISS/Chroma (vector) |
@@ -178,6 +178,7 @@ kshemos/
 │           ├── Shell.jsx             # App shell — nav, footer, portal toggle
 │           ├── HomePage.jsx          # Landing page
 │           ├── CitizenPortal.jsx     # Main citizen dashboard
+|           ├── ContributorsPage.jsx    # Open Source Contributors Hub & Core Team directory
 │           ├── OfficerCommandCenter.jsx  # Officer dashboard
 │           ├── IncidentDashboardView.jsx # Live operational incident dashboard
 │           ├── incidentDashboard/        # Dashboard parts: tables, coverage, case detail, feed hook
@@ -289,6 +290,7 @@ All API routers are prefixed under FastAPI and auto-documented at `http://localh
 | `awareness` | `AwarenessPage.jsx` | Public awareness resources |
 | `motivation` | `MotivationPage.jsx` | Why KshemOS exists — problem statement |
 | `about` | `AboutPage.jsx` | Project background and team |
+| `contributors` / `meet` | `ContributorsPage.jsx` | Dedicated Open Source Contributors Hub & Core Team directory |
 | `how-it-works` | `HowItWorksPage.jsx` | Technical explainer |
 | `contact` | `ContactPage.jsx` | Contact form and incident reporting |
 
@@ -497,3 +499,26 @@ Everything runs **end-to-end with zero paid services**, so the demo works even w
 | Web UI (Officer Dashboard) | ✅ **Built** | Graph lookup, case review, copilot |
 | Operational Incident Dashboard | ✅ **Built** | Live incidents by severity/region, escalations, staffing coverage, case drill-down — `/api/incidents` with browser-storage fallback |
 | Authentication / RBAC | 🔜 **Roadmap** | See blueprint's Security section for JWT/Firebase Auth plan |
+
+---
+
+## Contributing
+
+We welcome contributions from developers, researchers, designers, and community members! KshemOS is an active open-source project participating in community initiatives including **Winter of Code**.
+
+- Check out our [Contributing Guidelines](CONTRIBUTING.md) to get started with setup, coding conventions, and pull requests.
+- Browse the dedicated [Open Source Contributors Hub](frontend/src/components/ContributorsPage.jsx) in the application to explore contribution pathways and meet our community.
+- Review our [Code of Conduct](CODE_OF_CONDUCT.md) and [Security Policy](SECURITY.md).
+
+---
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
+
+
+### Citizen report tracking and Guardian SOS delivery
+
+Report receipts are available in the submitting browser. An offline report stays in encrypted browser storage and syncs while the Citizen Portal is open.
+
+Guardian SOS runs as a simulation without a provider. Connect the Guardian view with a citizen access token provisioned in KSHEMOS_ACCESS_TOKENS to use server-side history. To enable live delivery, configure KSHEMOS_GUARDIAN_PROVIDER_URL and KSHEMOS_GUARDIAN_PROVIDER_TOKEN for a notification relay. The relay accepts authenticated, idempotent PUT /deliveries/{attempt_id} requests with phone, channel, and message fields and exposes GET /deliveries/{attempt_id}. Both return a JSON object with status set to queued, sent, delivered, or failed. Use failed only for definitive failures. Apply the backend migrations for PostgreSQL-backed delivery history.
