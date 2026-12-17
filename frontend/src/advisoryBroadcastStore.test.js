@@ -174,11 +174,10 @@ describe('AdvisoryBroadcastStore & Emergency Broadcast Logic', () => {
     const store = new AdvisoryBroadcastStore();
     const created = store.createBroadcast({
       title: 'Test Siren',
-      severity: 'medium',
-      message: 'Test advisory body',
-      targeting_type: 'service_area',
-      service_area_id: 'SA-CENTRAL-01',
-      channels: { sms: true, email: false, in_app: true },
+      severity: 'low',
+      description: 'Test advisory body',
+      targeting: { estimated_citizens: 1200, region: 'Central Zone' },
+      channels: { sms_gateway: true, whatsapp_emergency: false, push_notifications: true },
     });
     const dispatched = store.dispatchBroadcast(created.id);
     assert.equal(dispatched.status, 'simulated');
