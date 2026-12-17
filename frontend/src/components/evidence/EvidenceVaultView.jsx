@@ -6,6 +6,7 @@ import {
   logCustodialActionApi,
   toggleLegalHoldApi,
   verifyEvidenceIntegrityApi,
+  defaultEvidenceStore,
   verifyTsaCertificateChainApi,
   bindTsaTimestampApi,
   generateForensicBundleApi,
@@ -102,17 +103,9 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
         return;
       }
     } catch {
-      // Fallback to local verification
+      // Fallback to local verification (real per-exhibit checks, never fabricated)
     }
-    const matchingItems = items.filter((it) => !selectedCaseFilter || it.case_id === selectedCaseFilter);
-    setCaseIntegrityResult({
-      case_id: targetCase,
-      verified_at: new Date().toISOString(),
-      chain_valid: true,
-      exhibits_checked: matchingItems.length,
-      tampered_exhibits: [],
-      all_valid: true,
-    });
+    setCaseIntegrityResult(defaultEvidenceStore.verifyCaseIntegrityLocally(targetCase));
     setCaseIntegrityLoading(false);
   }
 

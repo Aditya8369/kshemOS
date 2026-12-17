@@ -367,3 +367,17 @@ test('backend evidence requests send the stored officer bearer token', async () 
     delete globalThis.window;
   }
 });
+
+test('verifyCaseIntegrityLocally really verifies and never fabricates all_valid', () => {
+  const store = createLocalEvidenceStore(null);
+  const items = store.getEvidenceItems({ caseId: 'CASE-2026-DELHI-01' });
+  const result = store.verifyCaseIntegrityLocally('CASE-2026-DELHI-01');
+  assert.equal(result.case_id, 'CASE-2026-DELHI-01');
+  assert.equal(result.exhibits_checked, items.length);
+  assert.equal(result.all_valid, items.length > 0);
+  assert.equal(result.chain_valid, result.all_valid);
+
+  const empty = store.verifyCaseIntegrityLocally('CASE-NO-EXHIBITS-999');
+  assert.equal(empty.exhibits_checked, 0);
+  assert.equal(empty.all_valid, false);
+});
