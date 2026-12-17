@@ -647,11 +647,9 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
   }
 
   function generateForensicBundle(caseId, officerBadgeId = 'OFF-FORENSIC-LEAD', officerName = 'Forensic Lead') {
-    let items = getEvidenceItems({ caseId });
-    if (!items.length) {
-      items = getEvidenceItems().slice(0, 3);
-      caseId = items[0]?.case_id || caseId;
-    }
+    // Empty case stays empty: never substitute another case's exhibits
+    // (that would certify foreign evidence under this case ID).
+    const items = getEvidenceItems({ caseId });
 
     const bundleId = `BUNDLE-CRIM-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-001`;
     const now = Date.now();
