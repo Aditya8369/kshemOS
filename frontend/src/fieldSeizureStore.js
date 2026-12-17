@@ -898,6 +898,12 @@ export function sealNfcHardwareTokenLocally({ seizure_id, nfc_token_uid, challen
   const rec = { ...records[idx] };
   const cleanUid = (nfc_token_uid || '').trim().toUpperCase();
   const expectedCmac = computeNfcCmacSync(cleanUid, challenge_nonce, rec.on_site_genesis_hash);
+  if (!cmac_signature || !String(cmac_signature).trim()) {
+    throw new Error('Mandatory AES-128 CMAC signature is required to seal NFC token.');
+  }
+  if (String(cmac_signature).trim().toLowerCase() !== expectedCmac.toLowerCase()) {
+    throw new Error('AES-128 CMAC signature verification failed.');
+  }
 
   const nowIso = new Date().toISOString();
   rec.nfc_token_uid = cleanUid;
