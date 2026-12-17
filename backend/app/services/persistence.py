@@ -14,6 +14,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Float,
     Index,
     Integer,
     JSON,
@@ -63,6 +64,30 @@ class GuardianAlertRecord(Base):
     payload: Mapped[dict] = mapped_column(JSON, nullable=False)
 
     __table_args__ = (Index("ix_guardian_alerts_owner_created", "citizen_id", "created_at"),)
+
+
+class ThreatIndicatorRecord(Base):
+    """Persist privacy-preserving threat intelligence indicators."""
+
+    __tablename__ = "threat_indicators"
+    __table_args__ = (
+        UniqueConstraint("fingerprint", name="uq_threat_indicators_fingerprint"),
+        Index("ix_threat_indicators_status_expiry", "status", "expires_at"),
+        Index("ix_threat_indicators_verification", "verification_status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    indicator_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    value_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
+    verification_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    source: Mapped[str] = mapped_column(String(100), nullable=False)
+    publisher: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    revoked_at: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
 
 
 class IDCounter(Base):
