@@ -104,5 +104,27 @@ class ExportRedactionService:
             self._audit_log.append(manifest)
         return {"manifest": manifest, "redacted_metadata": redacted}
 
+    @staticmethod
+    def _require_export_manager(principal) -> None:
+        from fastapi import HTTPException
+        if getattr(principal, "role", None) not in {"commander", "command_officer", "admin"}:
+            raise HTTPException(status_code=403, detail="Access forbidden")
+
+    def preflight_authorized(self, *, principal, **kwargs) -> dict[str, Any]:
+        """Build a redaction preview with actor attribution from verified identity."""
+        self._require_export_manager(principal)
+        plan = self.preflight(**kwargs)
+        return {**plan, "actor": principal.subject}
+
+    def generate_redacted_export_authorized(self, *, principal, confirmed: bool, **kwargs) -> dict[str, Any]:
+        """Generate an export only for an authorized command-level principal."""
+        self._require_export_manager(principal)
+        return self.generate_redacted_export(
+            **kwargs,
+            actor_id=principal.subject,
+            confirmed=confirmed,
+        )
+
+
 
 export_redaction_service = ExportRedactionService()
