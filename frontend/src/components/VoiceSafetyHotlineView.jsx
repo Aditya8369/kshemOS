@@ -9,6 +9,7 @@ import {
   processLocalVoiceHotlineInput,
   listLocalVoiceHotlineSessions,
   getLocalDispatchedSms,
+  getDispatchedSmsFromSessions,
   startVoiceHotlineCallApi,
   submitVoiceHotlineInputApi,
   listVoiceHotlineSessionsApi,
@@ -92,6 +93,7 @@ export default function VoiceSafetyHotlineView() {
         ]);
         setSessionsList(sess);
         setHotlineStats(stats);
+        setDispatchedSmsList(getDispatchedSmsFromSessions(sess));
         return;
       }
     } catch {
