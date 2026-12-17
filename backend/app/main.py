@@ -14,6 +14,7 @@ from app.routers import (
     officer,
     llm,
     incidents,
+    incident_playbooks,
     money_trail,
     advisory,
     jurisdiction,
@@ -134,6 +135,7 @@ app.include_router(officer.router)
 app.include_router(response_teams.router)
 app.include_router(llm.router)
 app.include_router(incidents.router)
+app.include_router(incident_playbooks.router)
 app.include_router(money_trail.router)
 app.include_router(money_trail.money_router)
 app.include_router(advisory.router)
@@ -347,3 +349,4 @@ app.include_router(policy_admin.router)
 
 # Multi-region ownership and failover API.
 app.include_router(region_failover.router)
+
