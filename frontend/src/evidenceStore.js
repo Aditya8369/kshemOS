@@ -1358,3 +1358,91 @@ export function verifyTsaCertificateChainApi(evidenceId) {
 export function bindTsaTimestampApi(evidenceId) {
   return requestTsaAction(evidenceId, 'bind-tsa', defaultEvidenceStore.bindTsaTimestamp);
 }
+
+export async function computeSha256Hex(bytes) {
+  const input = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', input);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function uploadChunkedEvidenceFile({
+  filename,
+  bytes,
+  caseId = 'CASE-CHUNKED-UPLOAD',
+  incidentId = null,
+  category = 'other',
+  title = null,
+  chunkSizeBytes = 262144,
+  resumeUploadId = null,
+  fetchImpl = globalThis.fetch,
+}) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const size = Math.max(1, Number(chunkSizeBytes) || 262144);
+  const totalChunks = Math.max(1, Math.ceil(data.byteLength / size));
+  const fullSha = await computeSha256Hex(data);
+  const baseUrl = (import.meta?.env?.VITE_API_URL || '').replace(/\/+$/, '');
+  const token = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
+  const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+
+  let uploadId = resumeUploadId;
+  let missingIndices = Array.from({ length: totalChunks }, (_, i) => i);
+
+  if (uploadId) {
+    const missingRes = await fetchImpl(
+      `${baseUrl}/api/evidence/uploads/${encodeURIComponent(uploadId)}/missing`,
+      { headers: authHeaders },
+    );
+    if (!missingRes.ok) {
+      throw new Error(`Failed to query missing chunks: ${missingRes.status}`);
+    }
+    const missingBody = await missingRes.json();
+    missingIndices = Array.isArray(missingBody.missing_chunks) ? missingBody.missing_chunks : [];
+  } else {
+    const initRes = await fetchImpl(`${baseUrl}/api/evidence/uploads/init`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...authHeaders },
+      body: JSON.stringify({
+        filename,
+        total_chunks: totalChunks,
+        expected_sha256: fullSha,
+        case_id: caseId,
+        incident_id: incidentId,
+        category,
+        title: title || `Uploaded Evidence: ${filename}`,
+      }),
+    });
+    if (!initRes.ok) {
+      throw new Error(`Failed to initialize chunk upload: ${initRes.status}`);
+    }
+    const initBody = await initRes.json();
+    uploadId = initBody.upload_id;
+  }
+
+  for (const idx of missingIndices) {
+    const start = idx * size;
+    const slice = data.subarray(start, Math.min(data.byteLength, start + size));
+    const chunkSha = await computeSha256Hex(slice);
+    const putRes = await fetchImpl(
+      `${baseUrl}/api/evidence/uploads/${encodeURIComponent(uploadId)}/chunk/${idx}`,
+      {
+        method: 'PUT',
+        headers: { 'X-Chunk-Sha256': chunkSha, ...authHeaders },
+        body: slice,
+      },
+    );
+    if (!putRes.ok) {
+      throw new Error(`Chunk ${idx} upload failed: ${putRes.status}`);
+    }
+  }
+
+  const finRes = await fetchImpl(
+    `${baseUrl}/api/evidence/uploads/${encodeURIComponent(uploadId)}/finalize`,
+    { method: 'POST', headers: authHeaders },
+  );
+  if (!finRes.ok) {
+    throw new Error(`Failed to finalize chunk upload: ${finRes.status}`);
+  }
+  return finRes.json();
+}
