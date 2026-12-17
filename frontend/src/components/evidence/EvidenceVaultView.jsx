@@ -505,9 +505,11 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
             </div>
             <div className="text-xs text-[var(--mist)] mt-0.5">
               {caseIntegrityResult
-                ? caseIntegrityResult.all_valid
-                  ? `Verified ${caseIntegrityResult.exhibits_checked} exhibits for ${caseIntegrityResult.case_id} — Hash chain intact (0 tampered)`
-                  : `TAMPER ALERT: ${caseIntegrityResult.tampered_exhibits?.length || 0} exhibit(s) failed SHA-256 verification`
+                ? caseIntegrityResult.exhibits_checked === 0
+                  ? `No exhibits found for ${caseIntegrityResult.case_id} — nothing to verify`
+                  : caseIntegrityResult.all_valid
+                    ? `Verified ${caseIntegrityResult.exhibits_checked} exhibits for ${caseIntegrityResult.case_id} — Hash chain intact (0 tampered)`
+                    : `TAMPER ALERT: ${caseIntegrityResult.tampered_exhibits?.length || 0} exhibit(s) failed SHA-256 verification`
                 : 'Recompute SHA-256 digests against the immutable audit chain or package a court-ready ZIP bundle.'}
             </div>
           </div>
