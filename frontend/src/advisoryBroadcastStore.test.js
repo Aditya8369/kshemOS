@@ -119,12 +119,12 @@ describe('AdvisoryBroadcastStore & Emergency Broadcast Logic', () => {
     assert.equal(auth2.dual_auth.is_fully_authorized, true);
     assert.equal(auth2.status, 'approved');
 
-    // Dispatch now succeeds
+    // Dispatch now succeeds (local run is an honest simulation, never fake delivery)
     const dispatched = store.dispatchBroadcast(adv.id);
-    assert.equal(dispatched.status, 'published');
+    assert.equal(dispatched.status, 'simulated');
+    assert.equal(dispatched.delivery_simulation, true);
     assert.ok(dispatched.telemetry.dispatched > 0);
-    assert.ok(dispatched.telemetry.delivered > 0);
-    assert.ok(dispatched.telemetry.delivery_rate_pct >= 95.0);
+    assert.equal(dispatched.telemetry.delivered, 0);
   });
 
   it('tracks delivery telemetry and simulates incoming citizen report acknowledgments', () => {
@@ -183,6 +183,7 @@ describe('AdvisoryBroadcastStore & Emergency Broadcast Logic', () => {
     const dispatched = store.dispatchBroadcast(created.id);
     assert.equal(dispatched.status, 'simulated');
     assert.equal(dispatched.delivery_simulation, true);
-    assert.equal(dispatched.telemetry, undefined);
+    assert.equal(dispatched.telemetry.delivered, 0);
+    assert.equal(dispatched.telemetry.delivery_rate_pct, 0);
   });
 });
