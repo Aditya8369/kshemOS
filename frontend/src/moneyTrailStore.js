@@ -604,6 +604,14 @@ export class MoneyTrailStore {
     return this.cachedAnalysis;
   }
 
+  /* Seed the cache from a backend response so exports reflect what's on screen. */
+  setCachedAnalysis(analysis) {
+    if (analysis && analysis.case_id) {
+      this.cachedAnalysis = analysis;
+    }
+    return this.cachedAnalysis;
+  }
+
   getNetworkClusterAnalysis(caseId = 'CASE-2026-DELHI-01') {
     const analysis = this.getAnalysis(caseId);
     const allArchetypes = [];

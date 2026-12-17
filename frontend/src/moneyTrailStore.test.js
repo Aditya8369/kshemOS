@@ -97,3 +97,38 @@ TXN001,2026-11-10T11:00:00Z,VICTIM_Z,SBI,SBIN001,MULE_Z,HDFC,HDFC001,600000,IMPS
   assert.equal(notified, true);
 });
 
+test('exportScheduleAsCsv exports the cached backend analysis, not the sample', () => {
+  const store = new MoneyTrailStore();
+  store.setCachedAnalysis({
+    case_id: 'CASE-DISPLAYED-1',
+    section_102_schedule: {
+      case_id: 'CASE-DISPLAYED-1',
+      items: [
+        {
+          schedule_index: 1,
+          beneficiary_account: 'ACC-DISPLAYED-1',
+          bank_name: 'Test Bank',
+          ifsc_code: 'TEST0000001',
+          branch_name: 'Main Branch',
+          suspect_name: 'Holder of ACC-DISPLAYED-1',
+          seized_amount_resting_inr: 12345,
+          total_fraud_received_inr: 99999,
+          freeze_mandate_priority: 'TIER_1_CRITICAL_RESTING',
+          utr_references: ['UTR-DISPLAYED-1'],
+          statutory_grounds: 'Section 102 CrPC freeze',
+        },
+      ],
+    },
+  });
+
+  const csv = store.exportScheduleAsCsv('CASE-DISPLAYED-1');
+  assert.ok(csv.includes('ACC-DISPLAYED-1'), 'CSV must contain the displayed account');
+  assert.ok(!csv.includes('ACC-HUB'), 'CSV must not contain sample-schedule accounts');
+});
+
+test('exportScheduleAsCsv falls back to local reconstruction for uncached cases', () => {
+  const store = new MoneyTrailStore();
+  const csv = store.exportScheduleAsCsv('CASE-2026-DELHI-01');
+  assert.ok(csv.split('\n').length > 1);
+});
+

@@ -124,6 +124,7 @@ export default function MoneyTrailVisualizerView() {
     setLoading(true);
     try {
       const data = await fetchMoneyTrailAnalysisApi(targetCase);
+      defaultMoneyTrailStore.setCachedAnalysis(data);
       setAnalysis(data);
       if (data && data.nodes && data.nodes.length > 0 && !selectedNodeId) {
         // Select central hub or first critical account by default
@@ -233,6 +234,7 @@ export default function MoneyTrailVisualizerView() {
         raw_csv: rawCsvInput,
         format: 'CSV',
       });
+      defaultMoneyTrailStore.setCachedAnalysis(result);
       setAnalysis(result);
       setIngestStatus({ success: true, message: `Reconstructed ${result.nodes.length} nodes & ${result.edges.length} flow hops!` });
       setActiveTab('hop-graph');
