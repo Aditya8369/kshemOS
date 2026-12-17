@@ -1,4 +1,5 @@
-﻿import { useMemo, useRef, useState } from 'react';
+import DetectionPerformancePanel from './DetectionPerformancePanel';
+import { useMemo, useRef, useState } from 'react';
 
 import { Clock, Inbox, Radio, WifiOff, ShieldAlert, Users, Network, ArrowRightLeft, X, Filter, RotateCcw, Download } from 'lucide-react';
 import MutualAidRebalanceView from './jurisdiction/MutualAidRebalanceView';
@@ -320,6 +321,7 @@ export default function IncidentDashboardView({ analystToken = '' }) {
     <div className="space-y-5">
 
       <FeedStatus source={feed.source} now={now} error={error} />
+      <DetectionPerformancePanel analystToken={analystToken} />
 
 
 
@@ -730,5 +732,3 @@ export default function IncidentDashboardView({ analystToken = '' }) {
   );
 
 }
-
-
