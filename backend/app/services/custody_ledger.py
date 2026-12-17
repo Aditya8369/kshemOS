@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import uuid
@@ -80,7 +81,7 @@ class EvidenceVaultLedger:
             "events": [asdict(event)],
         }
         self._artifacts[artifact_id] = record
-        return record
+        return copy.deepcopy(record)
 
     def transfer_custody(
         self, artifact_id: str, actor: str, recipient: str, action: str = "TRANSFER"
@@ -112,7 +113,7 @@ class EvidenceVaultLedger:
             event_hash=event_hash,
         )
         events.append(asdict(event))
-        return record
+        return copy.deepcopy(record)
 
     def verify_chain(self, artifact_id: str) -> dict:
         if artifact_id not in self._artifacts:

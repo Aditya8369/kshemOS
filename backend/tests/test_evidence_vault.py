@@ -19,7 +19,7 @@ def test_tampered_chain_fails_verification():
     ledger = EvidenceVaultLedger()
     rec = ledger.intake_artifact("call.log", b"suspect:+919999888877", "citizen-1")
     aid = rec["artifact_id"]
-    rec["events"][0]["actor"] = "tampered-actor"
+    ledger._artifacts[aid]["events"][0]["actor"] = "tampered-actor"
     verification = ledger.verify_chain(aid)
     assert verification["valid"] is False
     assert verification["failed_at"] == 0

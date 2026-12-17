@@ -112,14 +112,13 @@ def get_evidence(
     principal: Principal = Depends(get_current_principal),
 ):
     item = _get_authorized_evidence(evidence_id, principal)
-    if log_view:
-        evidence_service.log_custodial_action(
-            evidence_id=evidence_id,
-            action="VIEW",
-            officer_badge_id=principal.officer_id,
-            officer_name=principal.officer_id,
-            details="Secure digital viewing session initiated.",
-        )
+    evidence_service.log_custodial_action(
+        evidence_id=evidence_id,
+        action="VIEW",
+        officer_badge_id=principal.officer_id,
+        officer_name=principal.officer_id,
+        details="Secure digital viewing session initiated.",
+    )
     return item
 
 
@@ -148,14 +147,13 @@ def get_evidence_content_bytes(
     if raw_bytes is None:
         raise HTTPException(status_code=404, detail="Evidence not found")
 
-    if log_download:
-        evidence_service.log_custodial_action(
-            evidence_id=evidence_id,
-            action="DOWNLOAD",
-            officer_badge_id=principal.officer_id,
-            officer_name=principal.officer_id,
-            details="Verified evidence bytes retrieved.",
-        )
+    evidence_service.log_custodial_action(
+        evidence_id=evidence_id,
+        action="DOWNLOAD",
+        officer_badge_id=principal.officer_id,
+        officer_name=principal.officer_id,
+        details="Verified evidence bytes retrieved.",
+    )
 
     return Response(
         content=raw_bytes,
@@ -246,6 +244,16 @@ def verify_integrity(
 ):
     _get_authorized_evidence(evidence_id, principal)
     result = evidence_service.verify_evidence_integrity(evidence_id)
+    evidence_service.log_custodial_action(
+        evidence_id=evidence_id,
+        action="INTEGRITY_VERIFICATION",
+        officer_badge_id=principal.officer_id,
+        officer_name=principal.officer_id,
+        details=(
+            "Evidence integrity verification completed: "
+            + ("passed." if result.get("verified") else "failed.")
+        ),
+    )
     if not result.get("verified") and result.get("error"):
         raise HTTPException(status_code=404, detail=result["error"])
     return result
