@@ -1,5 +1,6 @@
 import emailjs from '@emailjs/browser';
 
+import { officerAuthHeaders } from './officerAuth.js';
 import {
   analyzeScamTranscript as analyzeLocally,
   askCitizenAssistantLocally,
@@ -101,15 +102,8 @@ const EMAILJS_TEMPLATE_ID =
 const EMAILJS_PUBLIC_KEY =
   import.meta.env.VITE_EMAILJS_PUBLIC_KEY || '';
 
-const OFFICER_API_TOKEN_KEY = 'kshemos.officer-api-token';
-
 export function getOfficerAuthHeaders() {
-  try {
-    const token = globalThis.sessionStorage?.getItem(OFFICER_API_TOKEN_KEY)?.trim() || '';
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  } catch {
-    return {};
-  }
+  return officerAuthHeaders();
 }
 
 export async function authorizedFetch(url, options = {}) {

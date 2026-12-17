@@ -8,6 +8,8 @@
  * Connects to FastAPI backend (`/api/evidence`) with automatic fallback to local storage
  * and in-memory persistence for zero-downtime offline field operations and test runners.
  */
+import { officerAuthHeaders, promptForOfficerToken, clearOfficerToken } from './officerAuth.js';
+
 
 const BASE_URL = import.meta.env?.VITE_API_URL || '';
 
@@ -1078,7 +1080,7 @@ let backendDownUntil = 0;
 const BACKEND_RETRY_MS = 20 * 1000;
 
 async function requestBackend(path, options = {}) {
-  const token = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
+  const token = promptForOfficerToken();
   const res = await fetch(`${BASE_URL}${path}`, {
     ...options,
     headers: {
@@ -1358,7 +1360,7 @@ async function requestTsaAction(evidenceId, action, demoAction) {
       method: 'POST',
     });
   } catch (error) {
-    const officerToken = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim();
+    const officerToken = promptForOfficerToken();
     if (officerToken || error.status || (!error.unavailable && !(error instanceof TypeError))) {
       throw error;
     }
