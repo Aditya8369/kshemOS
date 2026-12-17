@@ -3,7 +3,7 @@ import { useState, useMemo } from 'react';
 const TOOLBOX_ITEMS = [
   // === Original 15 tools ===
   { key: 'qr-guardian', title: 'QR Guardian', description: 'Inspect QR payment requests for suspicious UPI ids, merchant impersonation, and risky links.', accent: 'var(--saffron)' },
-  { key: 'link-shield', title: 'LinkShield', description: 'Check URLs for typosquatting, HTTPS issues, and common phishing patterns.', accent: 'var(--navy)' },
+  { key: 'link-shield', title: 'Scam Website & URL Checker (LinkShield)', description: 'Check URLs for lookalike domains, Punycode, HTTPS/TLS issues, redirect chains, and threat intelligence.', accent: 'var(--navy)' },
   { key: 'sms-analyzer', title: 'SMS Analyzer', description: 'Review SMS messages for urgency, payment pressure, and scam links.', accent: 'var(--alert)' },
   { key: 'phish-detect', title: 'PhishDetect', description: 'Analyze suspicious emails for spoofed senders, aggressive subjects, and risky links.', accent: 'var(--safe)' },
   { key: 'upi-fraud-shield', title: 'UPI Fraud Shield', description: 'Evaluate UPI payments for odd amounts, suspect handles, and unusual reasons.', accent: 'var(--caution)' },
