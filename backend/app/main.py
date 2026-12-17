@@ -1,3 +1,4 @@
+﻿from fastapi import FastAPI
 from app.routers import region_failover
 from app.routers import threat_intelligence
 from fastapi import FastAPI
@@ -32,6 +33,7 @@ from app.routers import (
     cli_spoof,
     syndicate_triage,
     mule_freeze,
+    provenance,
     regional_threat_mesh,
     takedown,
     field_seizure,
@@ -152,6 +154,7 @@ app.include_router(cli_spoof.router)
 app.include_router(syndicate_triage.router)
 app.include_router(syndicate_triage.webhook_router)
 app.include_router(mule_freeze.router)
+app.include_router(provenance.router)
 app.include_router(regional_threat_mesh.router)
 app.include_router(takedown.router)
 app.include_router(field_seizure.router)
