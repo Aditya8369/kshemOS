@@ -4,6 +4,7 @@ import {
   AdvisoryBroadcastStore,
   SERVICE_AREAS_DEMOGRAPHICS,
   EMERGENCY_TEMPLATES,
+  dispatchBroadcastApi,
 } from './advisoryBroadcastStore.js';
 
 describe('AdvisoryBroadcastStore & Emergency Broadcast Logic', () => {
@@ -118,12 +119,12 @@ describe('AdvisoryBroadcastStore & Emergency Broadcast Logic', () => {
     assert.equal(auth2.dual_auth.is_fully_authorized, true);
     assert.equal(auth2.status, 'approved');
 
-    // Dispatch now succeeds
+    // Dispatch now succeeds (local run is an honest simulation, never fake delivery)
     const dispatched = store.dispatchBroadcast(adv.id);
-    assert.equal(dispatched.status, 'published');
+    assert.equal(dispatched.status, 'simulated');
+    assert.equal(dispatched.delivery_simulation, true);
     assert.ok(dispatched.telemetry.dispatched > 0);
-    assert.ok(dispatched.telemetry.delivered > 0);
-    assert.ok(dispatched.telemetry.delivery_rate_pct >= 95.0);
+    assert.equal(dispatched.telemetry.delivered, 0);
   });
 
   it('tracks delivery telemetry and simulates incoming citizen report acknowledgments', () => {
@@ -149,5 +150,39 @@ describe('AdvisoryBroadcastStore & Emergency Broadcast Logic', () => {
     assert.equal(banner.active, true);
     assert.ok(banner.advisory_id.startsWith('ADV-'));
     assert.ok(banner.marquee_text.includes('ADVISORY'));
+  });
+
+  it('backend dispatch rejection is surfaced, never converted to fake success', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 403,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ detail: 'Commander Guardrail Violation' }),
+    });
+    try {
+      await assert.rejects(
+        () => dispatchBroadcastApi('ADV-TEST-523'),
+        /Commander Guardrail Violation/,
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('local dispatch simulation is marked simulated, with no fabricated delivery metrics', () => {
+    const store = new AdvisoryBroadcastStore();
+    const created = store.createBroadcast({
+      title: 'Test Siren',
+      severity: 'low',
+      description: 'Test advisory body',
+      targeting: { estimated_citizens: 1200, region: 'Central Zone' },
+      channels: { sms_gateway: true, whatsapp_emergency: false, push_notifications: true },
+    });
+    const dispatched = store.dispatchBroadcast(created.id);
+    assert.equal(dispatched.status, 'simulated');
+    assert.equal(dispatched.delivery_simulation, true);
+    assert.equal(dispatched.telemetry.delivered, 0);
+    assert.equal(dispatched.telemetry.delivery_rate_pct, 0);
   });
 });
