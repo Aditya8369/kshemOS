@@ -1,4 +1,4 @@
-from fastapi import FastAPI
+﻿from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.routers import (
@@ -27,12 +27,13 @@ from app.routers import (
     cli_spoof,
     syndicate_triage,
     mule_freeze,
+    provenance,
 )
 
 app = FastAPI(
     title="KshemOS API",
     description=(
-        "AI operating system for digital public safety — digital-arrest scam "
+        "AI operating system for digital public safety â€” digital-arrest scam "
         "detection, counterfeit currency scanning, fraud-graph intelligence, "
         "citizen assistant, and officer copilot, wired together as a set of "
         "collaborating agents."
@@ -40,7 +41,7 @@ app = FastAPI(
     version="0.1.0",
 )
 
-# Permissive CORS for hackathon demo purposes — tighten before any real deployment.
+# Permissive CORS for hackathon demo purposes â€” tighten before any real deployment.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -73,6 +74,7 @@ app.include_router(evidence_affidavit.router)
 app.include_router(cli_spoof.router)
 app.include_router(syndicate_triage.router)
 app.include_router(mule_freeze.router)
+app.include_router(provenance.router)
 
 
 @app.get("/", tags=["Health"])
