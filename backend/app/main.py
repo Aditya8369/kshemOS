@@ -1,4 +1,5 @@
-﻿from app.routers import threat_intelligence
+from app.routers import region_failover
+from app.routers import threat_intelligence
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.services.cfcfrms_gateway import cfcfrms_router, cfcfrms_outbox_api_router
@@ -330,3 +331,7 @@ app.include_router(audit_router)
 app.include_router(audit_export.router)
 
 app.include_router(threat_intelligence.router)
+
+
+# Multi-region ownership and failover API.
+app.include_router(region_failover.router)
