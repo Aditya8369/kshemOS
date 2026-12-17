@@ -88,6 +88,7 @@ from app.routers import (
     upi_inspector,
     vernacular_alerts,
     threat_pipeline,
+    security_event_correlation,
     detection_performance,
     credential_broker,
 )
@@ -203,6 +204,7 @@ app.include_router(telecom_verify.router)
 app.include_router(upi_inspector.router)
 app.include_router(vernacular_alerts.router)
 app.include_router(threat_pipeline.router)
+app.include_router(security_event_correlation.router)
 app.include_router(detection_performance.router)
 
 

@@ -46,6 +46,7 @@ import useIncidentFeed, { POLL_MS } from './incidentDashboard/useIncidentFeed';
 import { FilterChips, IncidentList } from './incidentDashboard/CaseList';
 
 import SyncStatusBanner from './incidentDashboard/SyncStatusBanner';
+import SecurityCampaignPanel from './incidentDashboard/SecurityCampaignPanel';
 
 import SyncQueueDrawer from './incidentDashboard/SyncQueueDrawer';
 
@@ -407,6 +408,8 @@ export default function IncidentDashboardView({ analystToken = '' }) {
       )}
 
       {/* Field Units Offline Sync & Connectivity Banner */}
+
+      <SecurityCampaignPanel />
 
       <SyncStatusBanner
 
