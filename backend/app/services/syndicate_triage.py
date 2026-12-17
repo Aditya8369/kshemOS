@@ -1137,34 +1137,35 @@ def generate_webhook_hmac(body: bytes, secret: Optional[str] = None) -> str:
     return hmac.new(sec.encode("utf-8"), body, hashlib.sha256).hexdigest()
 
 
+from app.services.webhook_security import (
+    WebhookAuthError,
+    WebhookQuarantineError,
+    WebhookReplayError,
+    webhook_gateway,
+)
+
+
 def verify_webhook_hmac(raw_body: bytes, headers: Dict[str, str], secret: Optional[str] = None) -> bool:
     """
-    Verify webhook HMAC authentication token from messaging gateways.
-    Inspects standard gateway headers:
-    - X-Hub-Signature-256 (Meta WhatsApp: sha256=<hex>)
-    - X-Telegram-Bot-Api-Secret-Token (Telegram: secret token)
-    - X-Signature-SHA256 / X-Webhook-Signature (Generic / Twilio: <hex>)
-    - X-Gateway-HMAC (Custom gateway token)
-    - Authorization: Bearer <token>
+    Fail-closed webhook authentication via WebhookSecurityGateway across Meta, Telegram, and generic HMAC headers.
+    Note: preserves raw signature verification when invoked directly as a predicate.
     """
-    sec = secret or os.getenv("WEBHOOK_HMAC_SECRET", DEFAULT_WEBHOOK_SECRET)
-    normalized_headers = {k.lower(): v for k, v in headers.items()}
+    sec = secret or os.getenv("WEBHOOK_HMAC_SECRET") or DEFAULT_WEBHOOK_SECRET
+    normalized_headers = {k.lower(): v for k, v in (headers or {}).items()}
 
-    # Check X-Telegram-Bot-Api-Secret-Token
     tg_token = normalized_headers.get("x-telegram-bot-api-secret-token")
     if tg_token:
         return hmac.compare_digest(tg_token.strip(), sec)
 
-    # Check X-Hub-Signature-256 (Meta WhatsApp)
     meta_sig = normalized_headers.get("x-hub-signature-256")
     if meta_sig:
         expected = hmac.new(sec.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
         provided = meta_sig.replace("sha256=", "").strip()
         return hmac.compare_digest(provided.lower(), expected.lower())
 
-    # Check generic HMAC signature headers
     sig = (
-        normalized_headers.get("x-signature-sha256")
+        normalized_headers.get("x-signature-256")
+        or normalized_headers.get("x-signature-sha256")
         or normalized_headers.get("x-webhook-signature")
         or normalized_headers.get("x-gateway-hmac")
     )
@@ -1172,17 +1173,6 @@ def verify_webhook_hmac(raw_body: bytes, headers: Dict[str, str], secret: Option
         expected = hmac.new(sec.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
         provided = sig.replace("sha256=", "").strip()
         return hmac.compare_digest(provided.lower(), expected.lower())
-
-    # Check Authorization header (Bearer <secret> or Bearer <hmac>)
-    auth = normalized_headers.get("authorization")
-    if auth and auth.startswith("Bearer "):
-        token = auth[7:].strip()
-        expected = hmac.new(sec.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-        return hmac.compare_digest(token, sec) or hmac.compare_digest(token.lower(), expected.lower())
-
-    # In dev/test when enforcement is not explicitly set to true
-    if os.getenv("ENFORCE_WEBHOOK_HMAC", "false").lower() != "true":
-        return True
 
     return False
 
@@ -1194,7 +1184,7 @@ def process_inbound_webhook(
 ) -> Dict[str, Any]:
     """
     Automated Inbound Telegram/WhatsApp Webhook Ingestion Engine:
-    1. Verifies HMAC authentication tokens from messaging gateways.
+    1. Enforces fail-closed HMAC auth, timestamp window, X-Delivery-ID replay check, and JSON safety quarantine.
     2. Runs extract_syndicate_entities() on message text.
     3. Executes automated static APK unpacker (native zipfile/androguard) on attached binaries.
     4. Automatically calculates risk severity.
@@ -1203,8 +1193,16 @@ def process_inbound_webhook(
     """
     with _lock:
         headers = headers or {}
-        if not verify_webhook_hmac(raw_body, headers):
-            raise ValueError("Invalid or missing webhook HMAC authentication signature.")
+        secret = os.getenv("WEBHOOK_HMAC_SECRET") or DEFAULT_WEBHOOK_SECRET
+        check_body = raw_body or json.dumps(payload_data).encode("utf-8")
+        try:
+            webhook_gateway.verify_provider_webhook(
+                raw_body=check_body,
+                headers=headers,
+                secret_override=secret,
+            )
+        except WebhookAuthError as exc:
+            raise ValueError(f"HMAC authentication failed: {exc}") from exc
 
         # Detect Platform
         platform = payload_data.get("platform")
