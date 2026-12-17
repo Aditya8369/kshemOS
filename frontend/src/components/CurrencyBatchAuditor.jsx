@@ -198,6 +198,31 @@ export default function CurrencyBatchAuditor() {
             return;
         }
 
+        async function runCrossCorrelation() {
+            if (API_BASE) {
+                try {
+                    const corrRes = await fetch(`${API_BASE}/api/currency/cross-correlate`, {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({
+                            notes: validEntries,
+                            case_id: "CASE-CURRENT-BATCH",
+                            station_id: "PS-LOCAL-DESK",
+                            station_name: location,
+                            record_to_index: true,
+                        }),
+                    });
+                    if (corrRes.ok) {
+                        setCrossCorrelation(await corrRes.json());
+                        return;
+                    }
+                } catch {
+                    // Fallback to local
+                }
+            }
+            setCrossCorrelation(crossCorrelateBatchLocally(validEntries, "CASE-CURRENT-BATCH"));
+        }
+
         if (API_BASE) {
             setLoading(true);
             try {
@@ -213,6 +238,7 @@ export default function CurrencyBatchAuditor() {
                 if (res.ok) {
                     setAuditBundle(await res.json());
                     setEngineMode("backend");
+                    await runCrossCorrelation(validEntries);
                     setLoading(false);
                     return;
                 }
@@ -241,28 +267,7 @@ export default function CurrencyBatchAuditor() {
         }
 
         // Run Cross-Case Serial-Range Correlation
-        if (API_BASE) {
-            try {
-                const corrRes = await fetch(`${API_BASE}/api/currency/cross-correlate`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                        notes: validEntries,
-                        case_id: "CASE-CURRENT-BATCH",
-                        station_id: "PS-LOCAL-DESK",
-                        station_name: location,
-                        record_to_index: true,
-                    }),
-                });
-                if (corrRes.ok) {
-                    setCrossCorrelation(await corrRes.json());
-                    return;
-                }
-            } catch {
-                // Fallback to local
-            }
-        }
-        setCrossCorrelation(crossCorrelateBatchLocally(validEntries, "CASE-CURRENT-BATCH"));
+        await runCrossCorrelation(validEntries);
     }
 
     async function handleExportToVault() {
