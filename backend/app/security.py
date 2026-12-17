@@ -363,12 +363,14 @@ def _access_principal(
 def resolve_principal(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> Principal:
-    """Resolve a signed JWT or upstream access token to its identity and scopes."""
+    """Resolve any accepted credential type (JWT, access token, officer token).
 
-    if credentials is not None and _looks_like_jwt(credentials.credentials):
-        return _jwt_principal(credentials.credentials)
+    Parity with get_current_principal: previously this resolver skipped the
+    KSHEMOS_API_TOKENS fallback, so the officer token scored 200 on
+    get_current_principal routes but 503/401 on require_permission routes.
+    """
 
-    return _access_principal(credentials)
+    return get_current_principal(credentials)
 
 
 def get_current_principal(
