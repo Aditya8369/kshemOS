@@ -6,6 +6,7 @@ import {
   logCustodialActionApi,
   toggleLegalHoldApi,
   verifyEvidenceIntegrityApi,
+  defaultEvidenceStore,
   verifyTsaCertificateChainApi,
   bindTsaTimestampApi,
   generateForensicBundleApi,
@@ -102,17 +103,9 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
         return;
       }
     } catch {
-      // Fallback to local verification
+      // Fallback to local verification (real per-exhibit checks, never fabricated)
     }
-    const matchingItems = items.filter((it) => !selectedCaseFilter || it.case_id === selectedCaseFilter);
-    setCaseIntegrityResult({
-      case_id: targetCase,
-      verified_at: new Date().toISOString(),
-      chain_valid: true,
-      exhibits_checked: matchingItems.length,
-      tampered_exhibits: [],
-      all_valid: true,
-    });
+    setCaseIntegrityResult(defaultEvidenceStore.verifyCaseIntegrityLocally(targetCase));
     setCaseIntegrityLoading(false);
   }
 
@@ -512,9 +505,11 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
             </div>
             <div className="text-xs text-[var(--mist)] mt-0.5">
               {caseIntegrityResult
-                ? caseIntegrityResult.all_valid
-                  ? `Verified ${caseIntegrityResult.exhibits_checked} exhibits for ${caseIntegrityResult.case_id} — Hash chain intact (0 tampered)`
-                  : `TAMPER ALERT: ${caseIntegrityResult.tampered_exhibits?.length || 0} exhibit(s) failed SHA-256 verification`
+                ? caseIntegrityResult.exhibits_checked === 0
+                  ? `No exhibits found for ${caseIntegrityResult.case_id} — nothing to verify`
+                  : caseIntegrityResult.all_valid
+                    ? `Verified ${caseIntegrityResult.exhibits_checked} exhibits for ${caseIntegrityResult.case_id} — Hash chain intact (0 tampered)`
+                    : `TAMPER ALERT: ${caseIntegrityResult.tampered_exhibits?.length || 0} exhibit(s) failed SHA-256 verification`
                 : 'Recompute SHA-256 digests against the immutable audit chain or package a court-ready ZIP bundle.'}
             </div>
           </div>

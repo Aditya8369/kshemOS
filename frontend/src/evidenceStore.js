@@ -646,6 +646,22 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
     };
   }
 
+  function verifyCaseIntegrityLocally(caseId) {
+    const caseItems = getEvidenceItems({ caseId });
+    const tampered = caseItems
+      .filter((item) => !verifyEvidenceIntegrity(item.id).verified)
+      .map((item) => item.id);
+    const allValid = caseItems.length > 0 && tampered.length === 0;
+    return {
+      case_id: caseId,
+      verified_at: new Date().toISOString(),
+      chain_valid: allValid,
+      exhibits_checked: caseItems.length,
+      tampered_exhibits: tampered,
+      all_valid: allValid,
+    };
+  }
+
   function generateForensicBundle(caseId, officerBadgeId = 'OFF-FORENSIC-LEAD', officerName = 'Forensic Lead') {
     // Empty case stays empty: never substitute another case's exhibits
     // (that would certify foreign evidence under this case ID).
@@ -1024,6 +1040,7 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
     logCustodialAction,
     toggleLegalHold,
     verifyEvidenceIntegrity,
+    verifyCaseIntegrityLocally,
     generateForensicBundle,
     verifyTsaCertificate,
     bindTsaTimestamp,
