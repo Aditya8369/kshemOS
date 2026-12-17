@@ -12,14 +12,20 @@ from __future__ import annotations
 import copy
 import hashlib
 import hmac
+import json
+import os
 import secrets
+import sqlite3
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from cryptography.hazmat.primitives import cmac
 from cryptography.hazmat.primitives.ciphers import algorithms
+
+from app.services import audit_ledger_db
 
 from app.models import (
     CentralIntakeVerificationRequest,
@@ -47,11 +53,270 @@ _counter = 1000
 
 # 16-byte Master Hardware Token Authentication Key for AES-128
 NFC_MASTER_KEY = b"KSHEMOS_NFC_2026"
+NFC_CHALLENGE_TTL_SECONDS = 120.0
+
+
+class _PersistentSeizureStore:
+    """WAL-backed SQLite store persisting seizure records, custody ledgers, and single-use NFC nonces."""
+
+    def __init__(self, db_path: str | Path | None = None) -> None:
+        self.db_path = str(db_path if db_path is not None else os.getenv("KSHEMOS_SEIZURE_DB", ":memory:"))
+        self._shared_conn: sqlite3.Connection | None = None
+        if self.db_path == ":memory:":
+            self._shared_conn = sqlite3.connect(":memory:", check_same_thread=False)
+        self._init_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        if self._shared_conn is not None:
+            return self._shared_conn
+        conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
+        conn.execute("PRAGMA busy_timeout=10000;")
+        return conn
+
+    def _close(self, conn: sqlite3.Connection) -> None:
+        if self._shared_conn is None:
+            conn.close()
+
+    def _init_schema(self) -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS seizure_records (
+                    seizure_id TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS seizure_custody_ledgers (
+                    seizure_id TEXT PRIMARY KEY,
+                    events_json TEXT NOT NULL
+                );
+                """
+            )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS nfc_challenges (
+                    nonce TEXT PRIMARY KEY,
+                    seizure_id TEXT NOT NULL,
+                    tag_uid TEXT NOT NULL,
+                    issued_by TEXT NOT NULL,
+                    issued_at REAL NOT NULL,
+                    expires_at REAL NOT NULL,
+                    consumed INTEGER NOT NULL DEFAULT 0
+                );
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_nfc_challenges_pair ON nfc_challenges(seizure_id, tag_uid, consumed);"
+            )
+        finally:
+            self._close(conn)
+
+    def save_record(self, rec: Dict[str, Any]) -> None:
+        sid = rec["seizure_id"]
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(
+                """
+                INSERT INTO seizure_records (seizure_id, payload_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(seizure_id) DO UPDATE SET
+                    payload_json = excluded.payload_json,
+                    updated_at = excluded.updated_at;
+                """,
+                (sid, json.dumps(rec, sort_keys=True), _now_ms()),
+            )
+            conn.execute("COMMIT;")
+        finally:
+            self._close(conn)
+
+    def load_record(self, seizure_id: str) -> Dict[str, Any] | None:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT payload_json FROM seizure_records WHERE seizure_id = ?;",
+                (seizure_id,),
+            ).fetchone()
+            return json.loads(row[0]) if row else None
+        finally:
+            self._close(conn)
+
+    def save_ledger(self, seizure_id: str, events: List[Dict[str, Any]]) -> None:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(
+                """
+                INSERT INTO seizure_custody_ledgers (seizure_id, events_json)
+                VALUES (?, ?)
+                ON CONFLICT(seizure_id) DO UPDATE SET events_json = excluded.events_json;
+                """,
+                (seizure_id, json.dumps(events)),
+            )
+            conn.execute("COMMIT;")
+        finally:
+            self._close(conn)
+
+    def load_ledger(self, seizure_id: str) -> List[Dict[str, Any]] | None:
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT events_json FROM seizure_custody_ledgers WHERE seizure_id = ?;",
+                (seizure_id,),
+            ).fetchone()
+            return json.loads(row[0]) if row else None
+        finally:
+            self._close(conn)
+
+    def save_challenge(
+        self,
+        *,
+        nonce: str,
+        seizure_id: str,
+        tag_uid: str,
+        issued_by: str,
+        issued_at: float,
+        expires_at: float,
+    ) -> None:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(
+                """
+                INSERT INTO nfc_challenges (nonce, seizure_id, tag_uid, issued_by, issued_at, expires_at, consumed)
+                VALUES (?, ?, ?, ?, ?, ?, 0);
+                """,
+                (nonce, seizure_id, tag_uid, issued_by, issued_at, expires_at),
+            )
+            conn.execute("COMMIT;")
+        finally:
+            self._close(conn)
+
+    def consume_challenge(
+        self,
+        *,
+        seizure_id: str,
+        tag_uid: str,
+        nonce: str,
+        now: float,
+    ) -> tuple[bool, str]:
+        """Atomically verify and mark single-use server-issued challenge as consumed."""
+        clean_nonce = (nonce or "").strip()
+        if not clean_nonce:
+            return False, "Missing NFC challenge nonce."
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            row = conn.execute(
+                """
+                SELECT seizure_id, tag_uid, expires_at, consumed
+                FROM nfc_challenges WHERE nonce = ?;
+                """,
+                (clean_nonce,),
+            ).fetchone()
+            if row is None:
+                conn.execute("COMMIT;")
+                return False, "Unrecognized or unissued NFC challenge nonce."
+            rec_sid, rec_uid, expires_at, consumed = row
+            if rec_sid != seizure_id or rec_uid != tag_uid:
+                conn.execute("COMMIT;")
+                return False, "NFC challenge nonce does not match seizure_id or tag_uid."
+            if int(consumed) == 1:
+                conn.execute("COMMIT;")
+                return False, "NFC challenge nonce has already been consumed (replay blocked)."
+            # Burn nonce atomically on first evaluation attempt (even if expired)
+            conn.execute("UPDATE nfc_challenges SET consumed = 1 WHERE nonce = ?;", (clean_nonce,))
+            conn.execute("COMMIT;")
+            if float(now) > float(expires_at):
+                return False, "NFC challenge nonce has expired."
+            return True, "ok"
+        finally:
+            self._close(conn)
+
+    def clear(self) -> None:
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute("DELETE FROM seizure_records;")
+            conn.execute("DELETE FROM seizure_custody_ledgers;")
+            conn.execute("DELETE FROM nfc_challenges;")
+            conn.execute("COMMIT;")
+        finally:
+            self._close(conn)
+
+
+_persistent_store = _PersistentSeizureStore()
+
+
+def configure_seizure_db(db_path: str | Path | None = None) -> None:
+    """Reconfigure persistent WAL store (used across restarts and tests)."""
+    global _persistent_store
+    with _lock:
+        _persistent_store = _PersistentSeizureStore(db_path=db_path)
+
+
+def _persist_state(seizure_id: str, rec: Dict[str, Any]) -> None:
+    _seizure_store[seizure_id] = rec
+    _persistent_store.save_record(rec)
+    ledger = _custody_ledgers.get(seizure_id)
+    if ledger is not None:
+        _persistent_store.save_ledger(seizure_id, ledger)
+
+
+def _fetch_record(seizure_id: str) -> Dict[str, Any] | None:
+    rec = _seizure_store.get(seizure_id)
+    if rec is not None:
+        return rec
+    loaded = _persistent_store.load_record(seizure_id)
+    if loaded is not None:
+        _seizure_store[seizure_id] = loaded
+        loaded_ledger = _persistent_store.load_ledger(seizure_id)
+        if loaded_ledger is not None:
+            _custody_ledgers[seizure_id] = loaded_ledger
+    return loaded
+
+
+def _audit_nfc_event(action: str, seizure_id: str, actor: str, outcome: str, metadata: Dict[str, Any]) -> None:
+    try:
+        audit_ledger_db.persistent_audit_ledger.append_event(
+            actor_id=actor or "unknown",
+            actor_role="officer",
+            action=action,
+            resource_type="field_seizure_nfc",
+            outcome=outcome,
+            metadata={"seizure_id": seizure_id, **metadata},
+        )
+    except Exception:
+        pass
+
+
+def _resolve_nfc_master_key() -> bytes:
+    env_key = os.getenv("KSHEMOS_NFC_MASTER_KEY", "").strip()
+    strict = (
+        os.getenv("KSHEMOS_STRICT_AUTH_CONFIG", "").strip() == "1"
+        or os.getenv("KSHEMOS_ENV", "").strip().lower() == "production"
+    )
+    allow_dev = os.getenv("KSHEMOS_ALLOW_DEV_SECRET", "").strip() == "1"
+    if env_key:
+        if len(env_key) < 16 and strict:
+            raise ValueError("KSHEMOS_NFC_MASTER_KEY must be at least 16 characters in strict mode.")
+        return env_key.encode("utf-8")
+    if strict and not allow_dev:
+        raise ValueError("KSHEMOS_NFC_MASTER_KEY must be configured in strict/production mode.")
+    return NFC_MASTER_KEY
 
 
 def derive_tag_key(tag_uid: str) -> bytes:
     """Derives a diversified 16-byte AES-128 key for an individual NFC hardware tag UID."""
-    seed = NFC_MASTER_KEY + b":" + tag_uid.strip().upper().encode("utf-8")
+    master = _resolve_nfc_master_key()
+    seed = master + b":" + tag_uid.strip().upper().encode("utf-8")
     return hashlib.sha256(seed).digest()[:16]
 
 
@@ -484,7 +749,7 @@ def get_field_seizure_records(
 def get_field_seizure_record(seizure_id: str) -> Optional[FieldSeizureRecord]:
     """Retrieves a single field seizure record by seizure ID."""
     with _lock:
-        rec = _seizure_store.get(seizure_id)
+        rec = _fetch_record(seizure_id)
         if rec:
             return FieldSeizureRecord(**rec)
         return None
@@ -552,8 +817,9 @@ def create_field_seizure_record(req: FieldSeizureCreateRequest) -> FieldSeizureR
             }
         ]
 
-        _seizure_store[seizure_id] = raw_dict
+        _persist_state(seizure_id, raw_dict)
         ensure_genesis_custody_event(raw_dict)
+        _persistent_store.save_ledger(seizure_id, _custody_ledgers.get(seizure_id, []))
         return FieldSeizureRecord(**raw_dict)
 
 
@@ -772,7 +1038,12 @@ def get_field_seizure_stats() -> FieldSeizureStatsResponse:
 
 def reset_field_seizure_store() -> None:
     """Resets the store back to seed state (used by test suites)."""
-    seed_default_records()
+    with _lock:
+        _persistent_store.clear()
+        _active_nfc_challenges.clear()
+        seed_default_records()
+        for sid, rec in list(_seizure_store.items()):
+            _persist_state(sid, rec)
 
 
 # ============================================================
@@ -814,25 +1085,51 @@ def ensure_genesis_custody_event(rec: Dict[str, Any]) -> None:
         _custody_ledgers[seizure_id] = [genesis_evt]
 
 
-def issue_nfc_challenge(seizure_id: str, nfc_token_uid: str, officer_badge: str) -> NfcTokenChallengeResponse:
+def issue_nfc_challenge(
+    seizure_id: str,
+    nfc_token_uid: str,
+    officer_badge: str,
+    *,
+    ttl_seconds: float = NFC_CHALLENGE_TTL_SECONDS,
+    now: float | None = None,
+) -> NfcTokenChallengeResponse:
     """
-    Issues a cryptographically secure 128-bit random challenge nonce to an NFC hardware tag.
+    Issues a single-use, time-bounded 128-bit challenge nonce to an NFC hardware tag.
     The tag must answer with an AES-128 CMAC over (tag_uid || challenge_nonce || genesis_hash).
     """
+    t = time.time() if now is None else float(now)
     with _lock:
-        rec = _seizure_store.get(seizure_id)
+        rec = _fetch_record(seizure_id)
         if not rec:
             raise KeyError(f"Seizure record not found: {seizure_id}")
 
         tag_uid = nfc_token_uid.strip().upper()
         challenge_nonce = secrets.token_hex(16)
-        issued_at = datetime.now(timezone.utc).isoformat()
+        issued_at = datetime.fromtimestamp(t, tz=timezone.utc).isoformat()
+        expires_at = t + max(1.0, float(ttl_seconds))
         challenge_key = f"{seizure_id}:{tag_uid}"
         _active_nfc_challenges[challenge_key] = {
             "nonce": challenge_nonce,
             "issued_at_iso": issued_at,
+            "expires_at": expires_at,
             "officer_badge": officer_badge,
+            "consumed": False,
         }
+        _persistent_store.save_challenge(
+            nonce=challenge_nonce,
+            seizure_id=seizure_id,
+            tag_uid=tag_uid,
+            issued_by=officer_badge,
+            issued_at=t,
+            expires_at=expires_at,
+        )
+        _audit_nfc_event(
+            "NFC_CHALLENGE_ISSUED",
+            seizure_id,
+            officer_badge,
+            "success",
+            {"nfc_token_uid": tag_uid, "expires_at": expires_at},
+        )
 
         return NfcTokenChallengeResponse(
             seizure_id=seizure_id,
@@ -843,27 +1140,44 @@ def issue_nfc_challenge(seizure_id: str, nfc_token_uid: str, officer_badge: str)
         )
 
 
-def seal_nfc_hardware_token(req: NfcSealTokenRequest) -> NfcSealTokenResponse:
+def seal_nfc_hardware_token(
+    req: NfcSealTokenRequest,
+    *,
+    now: float | None = None,
+) -> NfcSealTokenResponse:
     """
     Cryptographically binds an NFC Hardware Token UID to an on-site evidence bag and genesis hash.
-    Validates AES-128 CMAC dynamic challenge-response before sealing.
+    Enforces single-use non-expired challenge nonces and mandatory AES-128 CMAC verification.
     """
+    t = time.time() if now is None else float(now)
     with _lock:
-        rec = _seizure_store.get(req.seizure_id)
+        rec = _fetch_record(req.seizure_id)
         if not rec:
             raise KeyError(f"Seizure record not found: {req.seizure_id}")
 
         tag_uid = req.nfc_token_uid.strip().upper()
+        if not req.cmac_signature or not req.cmac_signature.strip():
+            _audit_nfc_event("NFC_SEAL_REJECTED_MISSING_CMAC", req.seizure_id, req.officer_badge, "denied", {"nfc_token_uid": tag_uid})
+            raise ValueError("Mandatory AES-128 CMAC signature is required to seal an NFC hardware token.")
+
+        challenge_ok, challenge_reason = _persistent_store.consume_challenge(
+            seizure_id=req.seizure_id,
+            tag_uid=tag_uid,
+            nonce=req.challenge_nonce,
+            now=t,
+        )
+        if not challenge_ok:
+            _audit_nfc_event("NFC_SEAL_REJECTED_CHALLENGE", req.seizure_id, req.officer_badge, "denied", {"nfc_token_uid": tag_uid, "reason": challenge_reason})
+            raise ValueError(challenge_reason)
+
         genesis_hash = rec.get("on_site_genesis_hash", "")
         expected_cmac = compute_aes_128_cmac(tag_uid, req.challenge_nonce, genesis_hash)
+        client_sig = req.cmac_signature.strip().lower()
+        if not hmac.compare_digest(client_sig, expected_cmac.lower()):
+            _audit_nfc_event("NFC_SEAL_REJECTED_INVALID_CMAC", req.seizure_id, req.officer_badge, "denied", {"nfc_token_uid": tag_uid})
+            raise ValueError("AES-128 CMAC dynamic challenge signature verification failed.")
 
-        # Validate CMAC if provided by client/tag
-        if req.cmac_signature and req.cmac_signature.strip():
-            client_sig = req.cmac_signature.strip().lower()
-            if not hmac.compare_digest(client_sig, expected_cmac.lower()):
-                raise ValueError("AES-128 CMAC dynamic challenge signature verification failed.")
-
-        now_dt = datetime.now(timezone.utc).isoformat()
+        now_dt = datetime.fromtimestamp(t, tz=timezone.utc).isoformat()
         rec["nfc_token_uid"] = tag_uid
         rec["nfc_sealed_at_iso"] = now_dt
         rec["nfc_sealed_by_badge"] = req.officer_badge
@@ -882,7 +1196,6 @@ def seal_nfc_hardware_token(req: NfcSealTokenRequest) -> NfcSealTokenResponse:
                 ),
             }
         )
-        _seizure_store[req.seizure_id] = rec
 
         # Ensure genesis ledger reflects bound NFC token
         ensure_genesis_custody_event(rec)
@@ -890,6 +1203,8 @@ def seal_nfc_hardware_token(req: NfcSealTokenRequest) -> NfcSealTokenResponse:
         if ledger:
             ledger[0]["nfc_token_uid"] = tag_uid
             ledger[0]["nfc_verified"] = True
+        _persist_state(req.seizure_id, rec)
+        _audit_nfc_event("NFC_HARDWARE_TOKEN_SEALED", req.seizure_id, req.officer_badge, "success", {"nfc_token_uid": tag_uid})
 
         return NfcSealTokenResponse(
             seizure_id=req.seizure_id,
@@ -902,17 +1217,22 @@ def seal_nfc_hardware_token(req: NfcSealTokenRequest) -> NfcSealTokenResponse:
         )
 
 
-def verify_nfc_hardware_token(req: NfcVerifyTokenRequest) -> NfcTokenVerificationResponse:
+def verify_nfc_hardware_token(
+    req: NfcVerifyTokenRequest,
+    *,
+    now: float | None = None,
+) -> NfcTokenVerificationResponse:
     """
-    Verifies physical presence of the bound NFC hardware token via dynamic AES-128 CMAC challenge.
-    Instantly raises tamper flag if token UID differs or CMAC signature fails.
+    Verifies physical presence of the bound NFC hardware token via single-use AES-128 CMAC challenge.
+    Fails closed on missing CMAC, invalid/expired/replayed nonces, UID mismatches, or CMAC mismatches.
     """
+    t = time.time() if now is None else float(now)
     with _lock:
-        rec = _seizure_store.get(req.seizure_id)
+        rec = _fetch_record(req.seizure_id)
         if not rec:
             raise KeyError(f"Seizure record not found: {req.seizure_id}")
 
-        now_dt = datetime.now(timezone.utc).isoformat()
+        now_dt = datetime.fromtimestamp(t, tz=timezone.utc).isoformat()
         bound_uid = rec.get("nfc_token_uid")
         scanned_uid = req.nfc_token_uid.strip().upper()
         genesis_hash = rec.get("on_site_genesis_hash", "")
@@ -946,7 +1266,8 @@ def verify_nfc_hardware_token(req: NfcVerifyTokenRequest) -> NfcTokenVerificatio
                     "details": reason,
                 }
             )
-            _seizure_store[req.seizure_id] = rec
+            _persist_state(req.seizure_id, rec)
+            _audit_nfc_event("NFC_TAG_MISMATCH", req.seizure_id, req.verified_by_badge, "denied", {"expected": bound_uid, "scanned": scanned_uid})
             return NfcTokenVerificationResponse(
                 seizure_id=req.seizure_id,
                 nfc_token_uid=scanned_uid,
@@ -957,11 +1278,68 @@ def verify_nfc_hardware_token(req: NfcVerifyTokenRequest) -> NfcTokenVerificatio
                 bound_genesis_hash=genesis_hash,
             )
 
+        # Mandatory CMAC signature check
+        if not req.cmac_signature or not req.cmac_signature.strip():
+            rec["tamper_flag"] = True
+            rec["nfc_tamper_evident_status"] = "TAMPER_DETECTED"
+            reason = "Missing AES-128 CMAC cryptographic proof: unauthenticated NFC verification rejected."
+            rec["tamper_reason"] = reason
+            rec["chain_of_custody_events"].append(
+                {
+                    "event_id": f"EVT-NFC-TAMPER-{_now_ms()}",
+                    "action": "NFC_CMAC_MISSING_TAMPER_FLAGGED",
+                    "badge": req.verified_by_badge,
+                    "timestamp_iso": now_dt,
+                    "details": reason,
+                }
+            )
+            _persist_state(req.seizure_id, rec)
+            _audit_nfc_event("NFC_CMAC_MISSING", req.seizure_id, req.verified_by_badge, "denied", {"nfc_token_uid": scanned_uid})
+            return NfcTokenVerificationResponse(
+                seizure_id=req.seizure_id,
+                nfc_token_uid=scanned_uid,
+                verified=False,
+                tamper_flag=True,
+                tamper_reason=reason,
+                verification_timestamp_iso=now_dt,
+                bound_genesis_hash=genesis_hash,
+            )
+
+        # Validate and consume single-use challenge nonce
+        challenge_ok, challenge_reason = _persistent_store.consume_challenge(
+            seizure_id=req.seizure_id,
+            tag_uid=scanned_uid,
+            nonce=req.challenge_nonce,
+            now=t,
+        )
+        if not challenge_ok:
+            rec["tamper_flag"] = True
+            rec["nfc_tamper_evident_status"] = "TAMPER_DETECTED"
+            rec["tamper_reason"] = challenge_reason
+            rec["chain_of_custody_events"].append(
+                {
+                    "event_id": f"EVT-NFC-REPLAY-{_now_ms()}",
+                    "action": "NFC_CHALLENGE_REPLAY_OR_EXPIRED_FLAGGED",
+                    "badge": req.verified_by_badge,
+                    "timestamp_iso": now_dt,
+                    "details": challenge_reason,
+                }
+            )
+            _persist_state(req.seizure_id, rec)
+            _audit_nfc_event("NFC_CHALLENGE_REJECTED", req.seizure_id, req.verified_by_badge, "denied", {"reason": challenge_reason})
+            return NfcTokenVerificationResponse(
+                seizure_id=req.seizure_id,
+                nfc_token_uid=scanned_uid,
+                verified=False,
+                tamper_flag=True,
+                tamper_reason=challenge_reason,
+                verification_timestamp_iso=now_dt,
+                bound_genesis_hash=genesis_hash,
+            )
+
         # AES-128 CMAC Signature Verification
         expected_cmac = compute_aes_128_cmac(scanned_uid, req.challenge_nonce, genesis_hash)
-        cmac_valid = True
-        if req.cmac_signature and req.cmac_signature.strip():
-            cmac_valid = hmac.compare_digest(req.cmac_signature.strip().lower(), expected_cmac.lower())
+        cmac_valid = hmac.compare_digest(req.cmac_signature.strip().lower(), expected_cmac.lower())
 
         if not cmac_valid:
             rec["tamper_flag"] = True
@@ -980,7 +1358,8 @@ def verify_nfc_hardware_token(req: NfcVerifyTokenRequest) -> NfcTokenVerificatio
                     "details": reason,
                 }
             )
-            _seizure_store[req.seizure_id] = rec
+            _persist_state(req.seizure_id, rec)
+            _audit_nfc_event("NFC_CMAC_FAILED", req.seizure_id, req.verified_by_badge, "denied", {"nfc_token_uid": scanned_uid})
             return NfcTokenVerificationResponse(
                 seizure_id=req.seizure_id,
                 nfc_token_uid=scanned_uid,
@@ -1001,7 +1380,8 @@ def verify_nfc_hardware_token(req: NfcVerifyTokenRequest) -> NfcTokenVerificatio
                 "details": f"Physical presence of NFC Tag {scanned_uid} verified via dynamic AES-128 CMAC challenge.",
             }
         )
-        _seizure_store[req.seizure_id] = rec
+        _persist_state(req.seizure_id, rec)
+        _audit_nfc_event("NFC_VERIFIED", req.seizure_id, req.verified_by_badge, "success", {"nfc_token_uid": scanned_uid})
         return NfcTokenVerificationResponse(
             seizure_id=req.seizure_id,
             nfc_token_uid=scanned_uid,
@@ -1077,7 +1457,7 @@ def record_custody_handover(req: CustodyHandoverRequest) -> CustodyLedgerEvent:
                 ),
             }
         )
-        _seizure_store[req.seizure_id] = rec
+        _persist_state(req.seizure_id, rec)
         return CustodyLedgerEvent(**new_event)
 
 
@@ -1087,7 +1467,7 @@ def get_custody_ledger(seizure_id: str) -> CustodyLedgerResponse:
     Verifies cryptographic hash-chain integrity across every chronological handover.
     """
     with _lock:
-        rec = _seizure_store.get(seizure_id)
+        rec = _fetch_record(seizure_id)
         if not rec:
             raise KeyError(f"Seizure record not found: {seizure_id}")
 

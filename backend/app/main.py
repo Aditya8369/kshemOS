@@ -1,4 +1,5 @@
-﻿from app.routers import threat_intelligence
+from app.routers import region_failover
+from app.routers import threat_intelligence
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.services.cfcfrms_gateway import cfcfrms_router, cfcfrms_outbox_api_router
@@ -93,6 +94,7 @@ from app.routers import (
     detection_performance,
     credential_broker,
     policy_admin,
+    url_check,
 )
 
 
@@ -209,6 +211,7 @@ app.include_router(vernacular_alerts.router)
 app.include_router(threat_pipeline.router)
 app.include_router(security_event_correlation.router)
 app.include_router(detection_performance.router)
+app.include_router(url_check.router)
 
 
 @app.get("/", tags=["Health"])
@@ -338,3 +341,6 @@ app.include_router(threat_intelligence.router)
 app.include_router(export_redaction.router)
 
 app.include_router(policy_admin.router)
+
+# Multi-region ownership and failover API.
+app.include_router(region_failover.router)

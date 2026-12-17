@@ -333,6 +333,14 @@ test('allows authorised staff to revoke links and blocks uploads on revoked link
   );
 });
 
+test('local forensic bundle for an empty case never substitutes another case', () => {
+  const store = createLocalEvidenceStore(null);
+  const bundle = store.generateForensicBundle('CASE-WITH-NO-EXHIBITS-999');
+  assert.equal(bundle.case_id, 'CASE-WITH-NO-EXHIBITS-999');
+  assert.deepEqual(bundle.evidence_items, []);
+  assert.equal(bundle.tamper_verification_passed, true);
+});
+
 test('backend evidence requests send the stored officer bearer token', async () => {
   const sessionStore = new Map();
   const sessionStorage = {
@@ -366,4 +374,18 @@ test('backend evidence requests send the stored officer bearer token', async () 
     delete globalThis.sessionStorage;
     delete globalThis.window;
   }
+});
+
+test('verifyCaseIntegrityLocally really verifies and never fabricates all_valid', () => {
+  const store = createLocalEvidenceStore(null);
+  const items = store.getEvidenceItems({ caseId: 'CASE-2026-DELHI-01' });
+  const result = store.verifyCaseIntegrityLocally('CASE-2026-DELHI-01');
+  assert.equal(result.case_id, 'CASE-2026-DELHI-01');
+  assert.equal(result.exhibits_checked, items.length);
+  assert.equal(result.all_valid, items.length > 0);
+  assert.equal(result.chain_valid, result.all_valid);
+
+  const empty = store.verifyCaseIntegrityLocally('CASE-NO-EXHIBITS-999');
+  assert.equal(empty.exhibits_checked, 0);
+  assert.equal(empty.all_valid, false);
 });

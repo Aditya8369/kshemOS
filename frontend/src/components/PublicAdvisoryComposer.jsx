@@ -214,10 +214,14 @@ export default function PublicAdvisoryComposer({ setActiveView }) {
     try {
       const dispatched = await dispatchBroadcastApi(selectedAdvisory.id);
       setSelectedAdvisory(dispatched);
-      setNotification({
-        type: 'success',
-        text: `🚀 Multi-Channel Emergency Siren Dispatched! Confirmed delivery across enabled channels.`,
-      });
+      setNotification(
+        dispatched.delivery_simulation
+          ? { type: 'info', text: 'Backend unavailable — siren simulated locally only. Nothing was sent.' }
+          : {
+              type: 'success',
+              text: `🚀 Multi-Channel Emergency Siren Dispatched! Confirmed delivery across enabled channels.`,
+            },
+      );
       loadData();
     } catch (err) {
       setNotification({ type: 'error', text: err.message || 'Dispatch failed' });

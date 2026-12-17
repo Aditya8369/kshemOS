@@ -11,6 +11,8 @@
  * - Persistent pseudonymous tokenization (CITIZEN_REF_8492) preserving graph topology.
  * - Access-controlled, role-audited Unmask Identity workflow with supervisory approvals.
  */
+import { officerAuthHeaders, promptForOfficerToken, clearOfficerToken } from './officerAuth.js';
+
 
 // Offline SHA-256 helper for browser environments
 export function sha256Sync(str) {
@@ -497,7 +499,7 @@ const API_BASE = `${BASE_URL}/api/dpdp`;
 
 /* Same sessionStorage key incidentStore.js stores the officer bearer token under. */
 function authHeaders() {
-  const token = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
+  const token = promptForOfficerToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 

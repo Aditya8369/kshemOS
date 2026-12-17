@@ -22,6 +22,7 @@ from app.models import (
     SyndicateStatsResponse,
 )
 from app.services import syndicate_triage
+from app.services.webhook_security import WebhookQuarantineError, WebhookReplayError
 
 router = APIRouter(prefix="/api/syndicate-triage", tags=["Syndicate & APK Triage"])
 webhook_router = APIRouter(prefix="/api/syndicate", tags=["Syndicate Inbound Webhook"])
@@ -48,6 +49,10 @@ async def _handle_inbound_webhook(request: Request, payload: Optional[InboundWeb
             headers=headers,
         )
         return result
+    except WebhookReplayError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except WebhookQuarantineError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     except ValueError as exc:
         if "HMAC" in str(exc) or "signature" in str(exc).lower():
             raise HTTPException(status_code=401, detail=str(exc))

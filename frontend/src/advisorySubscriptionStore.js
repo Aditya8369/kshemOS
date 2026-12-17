@@ -8,6 +8,8 @@
  * - Restricted subscriber directory for DPDP privacy compliance.
  * - Dual-mode REST API with offline localStorage fallback.
  */
+import { officerAuthHeaders, promptForOfficerToken, clearOfficerToken } from './officerAuth.js';
+
 
 const BASE_URL = import.meta.env?.VITE_API_URL || '';
 
@@ -414,7 +416,7 @@ export async function fetchSubscriberSummaryApi() {
 }
 
 export async function fetchRestrictedSubscribersApi() {
-  const token = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
+  const token = promptForOfficerToken();
   const res = await fetch(`${BASE_URL}/api/advisory-subscriptions/subscribers`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   });
@@ -426,7 +428,7 @@ export async function fetchRestrictedSubscribersApi() {
 }
 
 export async function dispatchAdvisoryToSubscribersApi(advisoryId, forceRetry = false) {
-  const token = globalThis.sessionStorage?.getItem('kshemos.officer-api-token')?.trim() || '';
+  const token = promptForOfficerToken();
   const res = await fetch(
     `${BASE_URL}/api/advisory-subscriptions/dispatch/${advisoryId}?force_retry=${forceRetry}`,
     {
