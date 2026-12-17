@@ -91,6 +91,7 @@ from app.routers import (
     security_event_correlation,
     detection_performance,
     credential_broker,
+    url_check,
 )
 
 app = FastAPI(
@@ -206,6 +207,7 @@ app.include_router(vernacular_alerts.router)
 app.include_router(threat_pipeline.router)
 app.include_router(security_event_correlation.router)
 app.include_router(detection_performance.router)
+app.include_router(url_check.router)
 
 
 @app.get("/", tags=["Health"])

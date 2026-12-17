@@ -91,6 +91,31 @@ class GuardianAlertRecord(Base):
     __table_args__ = (Index("ix_guardian_alerts_owner_created", "citizen_id", "created_at"),)
 
 
+class UrlAnalysisRecord(Base):
+    """Persist authenticated URL phishing and reputation analysis history."""
+
+    __tablename__ = "url_analyses"
+    __table_args__ = (
+        Index("ix_url_analyses_user_created", "user_subject", "created_at"),
+        Index("ix_url_analyses_domain", "domain"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_subject: Mapped[str] = mapped_column(String(128), nullable=False)
+    normalized_url: Mapped[str] = mapped_column(Text, nullable=False)
+    domain: Mapped[str] = mapped_column(String(255), nullable=False)
+    risk_score: Mapped[int] = mapped_column(Integer, nullable=False)
+    risk_level: Mapped[str] = mapped_column(String(32), nullable=False)
+    findings: Mapped[list] = mapped_column(JSON, nullable=False)
+    reputation_summary: Mapped[dict] = mapped_column(JSON, nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
 class ThreatIndicatorRecord(Base):
     """Persist privacy-preserving threat intelligence indicators."""
 
