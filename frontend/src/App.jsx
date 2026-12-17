@@ -102,6 +102,7 @@ import AudioForensicsPanel from './components/AudioForensicsPanel';
 import AdvisorySubscriptionView from './components/AdvisorySubscriptionView';
 import StageUniformInspectorView from './components/StageUniformInspectorView';
 import ScamBaitHoneypotView from './components/ScamBaitHoneypotView';
+import RecoveryJourneyView from './components/RecoveryJourneyView';
 
 export default function App() {
   const [portal, setPortal] = useState('citizen');
@@ -217,6 +218,7 @@ export default function App() {
     if (activeView === 'dpdp-redaction') return <DpdpRedactionView />;
     if (activeView === 'stage-inspector') return <StageUniformInspectorView />;
     if (activeView === 'honeypot-simulator') return <ScamBaitHoneypotView />;
+    if (activeView === 'recovery-journey') return <RecoveryJourneyView setActiveView={setActiveView} />;
     if (activeView === 'officer') return <OfficerCommandCenter />;
     if (activeView === 'portal') {
       return portal === 'citizen' ? <CitizenPortal setActiveView={setActiveView} /> : <OfficerCommandCenter />;
