@@ -1,28 +1,20 @@
-"""REST API endpoints for centralized audit logging."""
+﻿"""REST API endpoints for centralized, privacy-aware audit logging."""
 
 from typing import Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from app.audit_models import (
-    AuditEventListResponse,
-    AuditIntegrityResponse,
-)
-
+from app.audit_models import AuditEventListResponse, AuditIntegrityResponse
+from app.security import Principal, require_principal_roles
 from app.services import audit
 
-
-router = APIRouter(
-    prefix="/api/audit",
-    tags=["Audit & Compliance"],
-)
+router = APIRouter(prefix="/api/audit", tags=["Audit & Compliance"])
 
 
-@router.get(
-    "/events",
-    response_model=AuditEventListResponse,
-)
+@router.get("/events", response_model=AuditEventListResponse)
 def search_audit_events(
+    request: Request,
+    principal: Principal = Depends(require_principal_roles("admin")),
     actor_id: Optional[str] = Query(None, max_length=128),
     action: Optional[str] = Query(None, max_length=160),
     resource_type: Optional[str] = Query(None, max_length=80),
@@ -36,20 +28,15 @@ def search_audit_events(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
 ):
-    """
-    Search and filter audit events.
+    """Search audit events. Restricted to verified administrators."""
 
-    Results are returned newest first.
-    """
+    if from_ms is not None and to_ms is not None and from_ms > to_ms:
+        raise HTTPException(
+            status_code=422,
+            detail="from_ms cannot be greater than to_ms.",
+        )
 
-    if from_ms is not None and to_ms is not None:
-        if from_ms > to_ms:
-            raise HTTPException(
-                status_code=422,
-                detail="from_ms cannot be greater than to_ms.",
-            )
-
-    return audit.list_events(
+    result = audit.list_events(
         actor_id=actor_id,
         action=action,
         resource_type=resource_type,
@@ -64,16 +51,44 @@ def search_audit_events(
         page_size=page_size,
     )
 
+    audit.record_event(
+        actor_id=principal.officer_id or principal.subject,
+        actor_role=principal.role,
+        action="AUDIT_LOG_SEARCHED",
+        resource_type="audit",
+        outcome="success",
+        metadata={
+            "request_id": request.headers.get("X-Request-ID", ""),
+            "result_count": result["total"],
+            "page": page,
+        },
+        source="audit_api",
+    )
 
-@router.get(
-    "/integrity",
-    response_model=AuditIntegrityResponse,
-)
-def verify_audit_integrity():
-    """
-    Verify the SHA-256 hash chain.
+    return result
 
-    Detects modified events and broken hash links.
-    """
 
-    return audit.verify_integrity()
+@router.get("/integrity", response_model=AuditIntegrityResponse)
+def verify_audit_integrity(
+    request: Request,
+    principal: Principal = Depends(require_principal_roles("admin")),
+):
+    """Verify audit hash-chain integrity. Admin access required."""
+
+    result = audit.verify_integrity()
+
+    audit.record_event(
+        actor_id=principal.officer_id or principal.subject,
+        actor_role=principal.role,
+        action="AUDIT_INTEGRITY_VERIFIED",
+        resource_type="audit",
+        outcome="success" if result["valid"] else "failure",
+        metadata={
+            "request_id": request.headers.get("X-Request-ID", ""),
+            "valid": result["valid"],
+            "event_count": result["event_count"],
+        },
+        source="audit_api",
+    )
+
+    return result
