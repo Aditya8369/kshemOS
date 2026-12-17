@@ -10,11 +10,19 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services.jwt_auth_ratelimit import jwt_auth_service
 
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    token = jwt_auth_service.issue_token(
+        subject="audit-export-test-admin",
+        role="admin",
+    )
+    return TestClient(
+        app,
+        headers={"Authorization": f"Bearer {token}"},
+    )
 
 
 def test_registered_audit_exact_routes_still_win(client):
