@@ -1,16 +1,13 @@
- feat/479-incident-response-playbooks
 ﻿"""API endpoints for incident response playbook workflows."""
 
 from copy import deepcopy
 
 ﻿"""Authorized API for incident response playbooks."""
-from __future__ import annotations
 
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
- feat/479-incident-response-playbooks
 from app import security
 from app.security import Principal, get_current_principal, require_incident_scope
 from app.services import incidents, incident_playbooks as playbooks
