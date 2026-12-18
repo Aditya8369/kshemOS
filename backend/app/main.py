@@ -363,9 +363,7 @@ app.include_router(policy_admin.router)
 
 # Multi-region ownership and failover API.
 app.include_router(region_failover.router)
-from app.routers import incident_playbooks
-
-app.include_router(incident_playbooks.router)
+app.include_router(incident_playbooks.management_router)
 
 # Distributed trace correlation middleware.
 import time as _trace_time
