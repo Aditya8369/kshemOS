@@ -311,3 +311,69 @@ export function analyzeEmailHeader(rawHeader) {
   };
 }
 
+const API_BASE = (import.meta.env?.VITE_API_URL || '').replace(/\/$/, '');
+
+export async function analyzeEmlFileApi(file, { preserveInVault = false, token = '' } = {}) {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('preserve_in_vault', preserveInVault ? 'true' : 'false');
+
+  const headers = {};
+  const cleanToken = String(token || '').trim();
+  if (cleanToken) {
+    headers.Authorization = `Bearer ${cleanToken}`;
+  }
+
+  const resp = await fetch(`${API_BASE}/api/email-forensics/analyze-eml`, {
+    method: 'POST',
+    headers,
+    body: formData,
+  });
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok) {
+    throw new Error(data?.detail || `EML analysis failed with status ${resp.status}`);
+  }
+  return data;
+}
+
+export function formatForensicReportText(report) {
+  if (!report) return '';
+  const meta = report.metadata || {};
+  const auth = report.authentication_analysis || {};
+  const iocs = report.iocs || {};
+  const lines = [
+    'KshemOS PhishDetect — Email Forensic Investigation Report',
+    '==========================================================',
+    `File: ${report.filename} (SHA-256: ${report.sha256})`,
+    `Risk Level: ${report.risk_level} (${report.risk_score}/100)`,
+    '',
+    '1. Email Metadata',
+    `   From: ${meta.from_raw || 'N/A'}`,
+    `   To: ${meta.to || 'N/A'}`,
+    `   Subject: ${meta.subject || 'N/A'}`,
+    `   Date: ${meta.date_raw || 'N/A'}`,
+    `   Return-Path: ${meta.return_path || 'N/A'}`,
+    `   Reply-To: ${meta.reply_to || 'N/A'}`,
+    `   Message-ID: ${meta.message_id || 'N/A'}`,
+    '',
+    '2. Authentication Headers (Parsed)',
+    `   SPF: ${auth.spf?.status || 'missing'} — ${auth.spf?.meaning || ''}`,
+    `   DKIM: ${auth.dkim?.status || 'missing'} — ${auth.dkim?.meaning || ''}`,
+    `   DMARC: ${auth.dmarc?.status || 'missing'} — ${auth.dmarc?.meaning || ''}`,
+    '',
+    '3. Findings',
+    ...(report.findings?.length
+      ? report.findings.map((f) => `   - [${f.severity.toUpperCase()}] ${f.title}: ${f.description}`)
+      : ['   - No suspicious indicators triggered']),
+    '',
+    '4. Extracted IOCs',
+    `   URLs: ${(iocs.urls || []).join(', ') || 'None'}`,
+    `   Domains: ${(iocs.domains || []).join(', ') || 'None'}`,
+    `   IPs: ${(iocs.ips || []).join(', ') || 'None'}`,
+    `   Emails: ${(iocs.emails || []).join(', ') || 'None'}`,
+    '',
+    `Disclaimer: ${report.disclaimer}`,
+  ];
+  return lines.join('\n');
+}
+
