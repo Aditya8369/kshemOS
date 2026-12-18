@@ -180,7 +180,7 @@ def control_workflow(
 from app.security import Principal, get_current_principal, has_permission
 from app.services import incident_playbooks as service
 
-router = APIRouter(
+management_router = APIRouter(
     prefix="/api/incident-playbooks",
     tags=["Incident Response Playbooks"],
 )
@@ -217,7 +217,7 @@ def _translate(exc):
     return HTTPException(status_code=500, detail="Playbook operation failed")
 
 
-@router.post("", status_code=201)
+@management_router.post("", status_code=201)
 def create_playbook(
     payload: PlaybookRequest,
     principal: Principal = Depends(get_current_principal),
@@ -231,7 +231,7 @@ def create_playbook(
         raise _translate(exc) from exc
 
 
-@router.get("/{playbook_id}")
+@management_router.get("/{playbook_id}")
 def get_playbook(
     playbook_id: str,
     version: int | None = None,
@@ -244,7 +244,7 @@ def get_playbook(
         raise _translate(exc) from exc
 
 
-@router.post("/{playbook_id}/versions", status_code=201)
+@management_router.post("/{playbook_id}/versions", status_code=201)
 def create_version(
     playbook_id: str,
     payload: VersionRequest,
@@ -259,7 +259,7 @@ def create_version(
         raise _translate(exc) from exc
 
 
-@router.post("/{playbook_id}/dry-run")
+@management_router.post("/{playbook_id}/dry-run")
 def dry_run(
     playbook_id: str,
     version: int | None = None,
@@ -272,7 +272,7 @@ def dry_run(
         raise _translate(exc) from exc
 
 
-@router.post("/{playbook_id}/executions", status_code=201)
+@management_router.post("/{playbook_id}/executions", status_code=201)
 def start_execution(
     playbook_id: str,
     version: int | None = None,
@@ -285,7 +285,7 @@ def start_execution(
         raise _translate(exc) from exc
 
 
-@router.get("/executions/{execution_id}")
+@management_router.get("/executions/{execution_id}")
 def get_execution(
     execution_id: str,
     principal: Principal = Depends(get_current_principal),
@@ -297,7 +297,7 @@ def get_execution(
         raise _translate(exc) from exc
 
 
-@router.post("/executions/{execution_id}/approve")
+@management_router.post("/executions/{execution_id}/approve")
 def approve(
     execution_id: str,
     payload: ApprovalRequest,
@@ -312,7 +312,7 @@ def approve(
         raise _translate(exc) from exc
 
 
-@router.post("/executions/{execution_id}/resume")
+@management_router.post("/executions/{execution_id}/resume")
 def resume(
     execution_id: str,
     principal: Principal = Depends(get_current_principal),
@@ -324,7 +324,7 @@ def resume(
         raise _translate(exc) from exc
 
 
-@router.post("/executions/{execution_id}/pause")
+@management_router.post("/executions/{execution_id}/pause")
 def pause(
     execution_id: str,
     principal: Principal = Depends(get_current_principal),
@@ -336,7 +336,7 @@ def pause(
         raise _translate(exc) from exc
 
 
-@router.post("/executions/{execution_id}/cancel")
+@management_router.post("/executions/{execution_id}/cancel")
 def cancel(
     execution_id: str,
     principal: Principal = Depends(get_current_principal),
