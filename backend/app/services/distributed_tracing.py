@@ -133,7 +133,7 @@ def search_traces(
     return results
 
 
-def dependency_health(*, tenant_id: str | None, is_admin: bool = False):
+def dependency_health(*, tenant_id: str | None = None, is_admin: bool = False):
     with _lock:
         spans = list(_spans)
 
