@@ -98,6 +98,7 @@ from app.routers import (
     credential_broker,
     policy_admin,
     url_check,
+    distributed_tracing,
     tenant_workload,
     recovery,
 )
@@ -219,6 +220,7 @@ app.include_router(threat_pipeline.router)
 app.include_router(security_event_correlation.router)
 app.include_router(detection_performance.router)
 app.include_router(url_check.router)
+app.include_router(distributed_tracing.router)
 app.include_router(tenant_workload.router)
 app.include_router(recovery.router)
 
@@ -353,4 +355,56 @@ app.include_router(policy_admin.router)
 
 # Multi-region ownership and failover API.
 app.include_router(region_failover.router)
+# Distributed trace correlation middleware.
+import time as _trace_time
+from app.services import distributed_tracing as _tracing
+
+
+@app.middleware("http")
+async def distributed_trace_middleware(request: Request, call_next):
+    incoming = request.headers.get("traceparent")
+    trace = _tracing.start_trace(incoming)
+    token = _tracing.set_current_trace(trace)
+    started = _trace_time.perf_counter()
+    response = None
+    outcome = "ok"
+
+    try:
+        response = await call_next(request)
+        if response.status_code >= 500:
+            outcome = "error"
+        return response
+    except Exception:
+        outcome = "error"
+        raise
+    finally:
+        duration = (_trace_time.perf_counter() - started) * 1000
+        try:
+            principal = try_resolve_optional_principal(
+                request.headers.get("authorization")
+            )
+            tenant_id = principal.tenant_id if principal else None
+            _tracing.record_span(
+                trace,
+                service="api",
+                operation=request.method,
+                status=outcome,
+                duration_ms=duration,
+                tenant_id=tenant_id,
+                attributes={
+                    "route": getattr(request.scope.get("route"), "path", "/unmatched"),
+                    "method": request.method,
+                    "http_status": response.status_code if response else 500,
+                },
+            )
+            if response is not None:
+                response.headers["X-Trace-ID"] = trace["trace_id"]
+                response.headers["traceparent"] = (
+                    f"00-{trace['trace_id']}-{trace['span_id']}-"
+                    f"{'01' if trace['sampled'] else '00'}"
+                )
+        except Exception:
+            logger.exception("Trace recording failed")
+        finally:
+            _tracing.reset_current_trace(token)
 
