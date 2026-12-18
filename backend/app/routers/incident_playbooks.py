@@ -1,8 +1,8 @@
-﻿"""API endpoints for incident response playbook workflows."""
+"""API endpoints for incident response playbook workflows."""
 
 from copy import deepcopy
 
-﻿"""Authorized API for incident response playbooks."""
+"""Authorized API for incident response playbooks."""
 
 
 from fastapi import APIRouter, Depends, HTTPException
