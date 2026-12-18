@@ -37,9 +37,23 @@ def client():
 
 @pytest.fixture
 def seeded_case_id():
-    items = service.list_evidence()
-    assert items, "seeded evidence expected"
-    return items[0].get("case_id") or items[0].get("incident_id")
+    """Create evidence linked to a real, in-scope incident for bundle tests."""
+    incident = incidents.create_incident(
+        category="other",
+        description="Court bundle CI regression test incident.",
+        region="Central Zone",
+    )
+    case_id = "CASE-CI-COURT-BUNDLE"
+    service.ingest_evidence(
+        {
+            "incident_id": incident["id"],
+            "case_id": case_id,
+            "title": "Court bundle test exhibit",
+            "raw_content": "Verified court bundle test evidence.",
+            "file_name": "court-bundle-test.txt",
+        }
+    )
+    return case_id
 
 
 def test_court_bundle_requires_auth(client, seeded_case_id):
