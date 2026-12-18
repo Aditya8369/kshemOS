@@ -14,6 +14,7 @@ from app.routers import (
     officer,
     llm,
     incidents,
+    incident_playbooks,
     money_trail,
     advisory,
     jurisdiction,
@@ -98,6 +99,8 @@ from app.routers import (
     policy_admin,
     url_check,
     distributed_tracing,
+    tenant_workload,
+    recovery,
 )
 
 
@@ -135,6 +138,7 @@ app.include_router(officer.router)
 app.include_router(response_teams.router)
 app.include_router(llm.router)
 app.include_router(incidents.router)
+app.include_router(incident_playbooks.router)
 app.include_router(money_trail.router)
 app.include_router(money_trail.money_router)
 app.include_router(advisory.router)
@@ -217,6 +221,8 @@ app.include_router(security_event_correlation.router)
 app.include_router(detection_performance.router)
 app.include_router(url_check.router)
 app.include_router(distributed_tracing.router)
+app.include_router(tenant_workload.router)
+app.include_router(recovery.router)
 
 
 @app.get("/", tags=["Health"])
