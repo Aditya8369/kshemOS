@@ -98,6 +98,7 @@ from app.routers import (
     policy_admin,
     url_check,
     tenant_workload,
+    recovery,
 )
 
 
@@ -217,6 +218,7 @@ app.include_router(security_event_correlation.router)
 app.include_router(detection_performance.router)
 app.include_router(url_check.router)
 app.include_router(tenant_workload.router)
+app.include_router(recovery.router)
 
 
 @app.get("/", tags=["Health"])

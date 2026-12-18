@@ -87,6 +87,12 @@ export const VIEW_REGISTRY = {
     portal: PORTALS.CITIZEN,
     dropdown: 'citizen-tools',
   },
+  'recovery-journey': {
+    label: 'Victim Recovery Journey',
+    section: SECTIONS.CITIZEN_TOOLS,
+    portal: PORTALS.CITIZEN,
+    dropdown: 'citizen-tools',
+  },
   'voice-deepfake': {
     label: 'Voice Deepfake Detector',
     section: SECTIONS.CITIZEN_TOOLS,
@@ -319,6 +325,7 @@ export const CITIZEN_VIEWS = new Set([
   'takedown-generator',
   'field-seizure',
   'emergency-killswitch',
+  'recovery-journey',
   'voice-deepfake',
   'multilingual-speech',
   'incident-notifications',
