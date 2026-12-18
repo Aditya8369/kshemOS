@@ -217,6 +217,104 @@ class RecoveryNoteRecord(Base):
     journey: Mapped["RecoveryJourneyRecord"] = relationship(back_populates="notes")
 
 
+class CyberbullyingCaseRecord(Base):
+    """Persist cyberbullying and digital extortion cases owned by authenticated citizens."""
+
+    __tablename__ = "cyberbullying_cases"
+    __table_args__ = (
+        Index("ix_cyberbullying_cases_user_created", "user_subject", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_subject: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+    recovery_journey_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    incidents: Mapped[list["CyberbullyingIncidentRecord"]] = relationship(
+        back_populates="case",
+        cascade="all, delete-orphan",
+        order_by="CyberbullyingIncidentRecord.created_at",
+    )
+    evidence_items: Mapped[list["CyberbullyingEvidenceRecord"]] = relationship(
+        back_populates="case",
+        cascade="all, delete-orphan",
+        order_by="CyberbullyingEvidenceRecord.created_at.desc()",
+    )
+
+
+class CyberbullyingIncidentRecord(Base):
+    """Persist individual chronological incidents within a cyberbullying/extortion case."""
+
+    __tablename__ = "cyberbullying_incidents"
+    __table_args__ = (
+        Index("ix_cyberbullying_incidents_case_created", "case_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("cyberbullying_cases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    platform: Mapped[str] = mapped_column(String(80), nullable=False)
+    incident_date: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    account_handle: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    ai_classification: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    case: Mapped["CyberbullyingCaseRecord"] = relationship(back_populates="incidents")
+
+
+class CyberbullyingEvidenceRecord(Base):
+    """Persist private evidence metadata linked to the Digital Evidence Vault."""
+
+    __tablename__ = "cyberbullying_evidence"
+    __table_args__ = (
+        Index("ix_cyberbullying_evidence_case_created", "case_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("cyberbullying_cases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    incident_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    vault_artifact_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    sha256_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    case: Mapped["CyberbullyingCaseRecord"] = relationship(back_populates="evidence_items")
+
+
 class ThreatIndicatorRecord(Base):
     """Persist privacy-preserving threat intelligence indicators."""
 
