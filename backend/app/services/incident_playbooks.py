@@ -1,5 +1,4 @@
- feat/479-incident-response-playbooks
-﻿"""Incident response playbooks and workflow state transitions."""
+"""Incident response playbooks and workflow state transitions."""
 
 from __future__ import annotations
 
@@ -207,7 +206,7 @@ def _step(workflow, step_id):
     raise KeyError("Workflow step not found")
 
 
-﻿"""Durable, versioned incident response playbook orchestration."""
+"""Durable, versioned incident response playbook orchestration."""
 from __future__ import annotations
 
 import json
