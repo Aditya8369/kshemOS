@@ -102,6 +102,7 @@ from app.routers import (
     distributed_tracing,
     tenant_workload,
     recovery,
+    wallet_inspector,
     job_verify,
 )
 
@@ -226,6 +227,7 @@ app.include_router(url_check.router)
 app.include_router(distributed_tracing.router)
 app.include_router(tenant_workload.router)
 app.include_router(recovery.router)
+app.include_router(wallet_inspector.router)
 app.include_router(job_verify.router)
 
 
