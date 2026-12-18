@@ -112,13 +112,14 @@ def get_evidence(
     principal: Principal = Depends(get_current_principal),
 ):
     item = _get_authorized_evidence(evidence_id, principal)
-    evidence_service.log_custodial_action(
-        evidence_id=evidence_id,
-        action="VIEW",
-        officer_badge_id=principal.officer_id,
-        officer_name=principal.officer_id,
-        details="Secure digital viewing session initiated.",
-    )
+    if log_view:
+        evidence_service.log_custodial_action(
+            evidence_id=evidence_id,
+            action="VIEW",
+            officer_badge_id=principal.officer_id,
+            officer_name=principal.officer_id,
+            details="Secure digital viewing session initiated.",
+        )
     return item
 
 
