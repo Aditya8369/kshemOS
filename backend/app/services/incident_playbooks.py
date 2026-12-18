@@ -207,7 +207,6 @@ def _step(workflow, step_id):
 
 
 """Durable, versioned incident response playbook orchestration."""
-from __future__ import annotations
 
 import json
 import os
