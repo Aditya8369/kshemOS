@@ -97,6 +97,7 @@ from app.routers import (
     credential_broker,
     policy_admin,
     url_check,
+    recovery,
 )
 
 
@@ -215,6 +216,7 @@ app.include_router(threat_pipeline.router)
 app.include_router(security_event_correlation.router)
 app.include_router(detection_performance.router)
 app.include_router(url_check.router)
+app.include_router(recovery.router)
 
 
 @app.get("/", tags=["Health"])
