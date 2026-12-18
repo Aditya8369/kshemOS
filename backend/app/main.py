@@ -72,6 +72,7 @@ from app.routers import (
     webhook_security,
     export_redaction,
     rule_versioning,
+    custom_detection_rules,
     dpdp_retention,
     ws_pubsub,
     money_trail,
@@ -196,6 +197,7 @@ app.include_router(domain_intel.router)
 app.include_router(chunked_evidence.router)
 app.include_router(webhook_security.router)
 app.include_router(rule_versioning.router)
+app.include_router(custom_detection_rules.router)
 app.include_router(dpdp_retention.router)
 app.include_router(ws_pubsub.router)
 app.include_router(money_trail.money_trail_router)

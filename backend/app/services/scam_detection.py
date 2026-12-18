@@ -630,22 +630,32 @@ def analyze_transcript(
     version = model_version or _MODEL_CONFIG.get("active_version", "v2.0-calibrated-ensemble")
 
     if version == "v1.0-legacy-rules":
-        return _analyze_transcript_v1_legacy(transcript, caller_claims_to_be)
+        result = _analyze_transcript_v1_legacy(transcript, caller_claims_to_be)
+    else:
+        try:
+            result = analyze_transcript_v2_calibrated(
+                transcript=transcript,
+                caller_claims_to_be=caller_claims_to_be,
+                context=context,
+                thresholds=_MODEL_CONFIG["thresholds"],
+            )
+        except Exception as exc:
+            if not _MODEL_CONFIG.get("fallback_enabled", True):
+                raise
+            result = _analyze_transcript_v1_legacy(transcript, caller_claims_to_be)
+            result["explanation"] += (
+                f" (Note: Evaluated on fallback v1.0 due to: {exc})"
+            )
 
+    # Custom rules are additive: preserve all existing model output fields.
     try:
-        return analyze_transcript_v2_calibrated(
-            transcript=transcript,
-            caller_claims_to_be=caller_claims_to_be,
-            context=context,
-            thresholds=_MODEL_CONFIG["thresholds"],
-        )
-    except Exception as exc:
-        if _MODEL_CONFIG.get("fallback_enabled", True):
-            # Gracefully fall back to legacy v1.0
-            fallback = _analyze_transcript_v1_legacy(transcript, caller_claims_to_be)
-            fallback["explanation"] += f" (Note: Evaluated on fallback v1.0 due to: {exc})"
-            return fallback
-        raise exc
+        from app.services.custom_detection_rules import rule_engine
+
+        result["triggered_rules"] = rule_engine.evaluate(transcript)
+    except (ValueError, RuntimeError):
+        result["triggered_rules"] = []
+
+    return result
 
 
 # ----------------- Benchmark Suite Evaluation -----------------
