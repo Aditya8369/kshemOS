@@ -57,6 +57,35 @@ const OFFICIAL_IMPERSONATION_TERMS = [
 
 const COLLECT_MODES = new Set(["01", "03", "04", "05"]);
 
+// Concatenated forms scammers actually use, matched as whole tokens so
+// short terms ("ed", "tax", "gov") do not fire inside unrelated words
+// such as "ahmed", "reddy" or "taxi". Mirrors backend upi_parser.py.
+const COMPOUND_TOKENS = new Set([
+    "incometax", "taxrefund", "taxdesk", "cybercell", "cybercrime",
+    "policestation", "refunddesk", "supportdesk", "govindia",
+    "government", "kycupdate", "kycverification", "accountblocked",
+    "accountsuspended", "claimrefund",
+]);
+
+const VPA_RE = /^[a-z0-9][a-z0-9._-]{1,}@[a-z][a-z0-9]{1,}$/;
+const AMOUNT_RE = /^\d+(\.\d{1,2})?$/;
+
+function matchedTerms(text, terms) {
+    const tokens = String(text || "")
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter(Boolean);
+    return terms.filter((term) =>
+        tokens.some(
+            (token) =>
+                token === term ||
+                (token.includes(term) && COMPOUND_TOKENS.has(token)) ||
+                (term.length >= 4 &&
+                    (token.startsWith(term) || token.endsWith(term)))
+        )
+    );
+}
+
 export const SAMPLE_UPI_PAYLOADS = [
     {
         label: "Fake Customs Refund QR",
@@ -110,9 +139,29 @@ export function inspectUpiPayloadLocally(rawPayload) {
     const mode = getParam("mode");
     const orgid = getParam("orgid");
     const urlParam = getParam("url");
+    const currency = getParam("cu");
+    const seenKeys = new Map();
+    for (const key of searchParams.keys()) {
+        const lower = key.toLowerCase();
+        seenKeys.set(lower, (seenKeys.get(lower) || 0) + 1);
+    }
+    const duplicateKeys = [...seenKeys.entries()]
+        .filter(([, count]) => count > 1)
+        .map(([key]) => key)
+        .sort();
 
     let riskScore = 0;
     const flags = [];
+
+    if (duplicateKeys.length > 0) {
+        riskScore += 30;
+        flags.push({
+            code: "DUPLICATE_PARAMETER",
+            severity: "high",
+            title: "Duplicate Payment Parameters",
+            detail: `Parameters appear more than once (${duplicateKeys.join(", ")}). Different UPI apps resolve duplicates differently, so the payee/amount inspected here may not be the one that gets paid.`,
+        });
+    }
 
     if (intent === "collect" || COLLECT_MODES.has(mode)) {
         riskScore += 35;
@@ -127,7 +176,7 @@ export function inspectUpiPayloadLocally(rawPayload) {
 
     const [vpaUser = "", handle = ""] = pa.includes("@") ? pa.split("@") : [pa, ""];
 
-    if (!pa || !pa.includes("@")) {
+    if (!pa || !VPA_RE.test(pa)) {
         riskScore += 25;
         flags.push({
             code: "INVALID_VPA",
@@ -139,8 +188,9 @@ export function inspectUpiPayloadLocally(rawPayload) {
     }
 
     const combinedIdentity = `${vpaUser} ${pn}`.toLowerCase();
-    const impersonated = OFFICIAL_IMPERSONATION_TERMS.filter((term) =>
-        combinedIdentity.includes(term)
+    const impersonated = matchedTerms(
+        combinedIdentity,
+        OFFICIAL_IMPERSONATION_TERMS
     );
 
     if (
@@ -156,10 +206,7 @@ export function inspectUpiPayloadLocally(rawPayload) {
         });
     }
 
-    const noteLower = tn.toLowerCase();
-    const matchedLures = SENSITIVE_KEYWORDS.filter((kw) =>
-        noteLower.includes(kw)
-    );
+    const matchedLures = matchedTerms(tn, SENSITIVE_KEYWORDS);
 
     if (matchedLures.length > 0) {
         riskScore += 30;
@@ -173,7 +220,7 @@ export function inspectUpiPayloadLocally(rawPayload) {
 
     if (am) {
         const amountVal = Number(am);
-        if (Number.isFinite(amountVal)) {
+        if (AMOUNT_RE.test(am) && amountVal > 0) {
             if (amountVal >= 10000) {
                 riskScore += 20;
                 flags.push({
@@ -199,9 +246,19 @@ export function inspectUpiPayloadLocally(rawPayload) {
                 code: "MALFORMED_AMOUNT",
                 severity: "medium",
                 title: "Invalid Amount Formatting",
-                detail: `Non-numeric amount parameter detected: ${am}`,
+                detail: `Amount is not a plain positive amount with at most 2 decimal places: ${am}`,
             });
         }
+    }
+
+    if (currency && currency.toUpperCase() !== "INR") {
+        riskScore += 20;
+        flags.push({
+            code: "NON_INR_CURRENCY",
+            severity: "medium",
+            title: "Non-INR Currency in UPI Payload",
+            detail: `UPI settles in INR; this payload requests ${currency.toUpperCase()}, which no genuine domestic UPI QR should do.`,
+        });
     }
 
     if (urlParam && !urlParam.toLowerCase().startsWith("https://")) {
@@ -248,6 +305,7 @@ export function inspectUpiPayloadLocally(rawPayload) {
             merchant_code: mc || null,
             mode: mode || null,
             org_id: orgid || null,
+            currency: currency || null,
         },
         flags,
     };

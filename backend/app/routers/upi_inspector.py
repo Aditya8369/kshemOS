@@ -33,6 +33,7 @@ class UpiParsedFields(BaseModel):
     merchant_code: str | None = None
     mode: str | None = None
     org_id: str | None = None
+    currency: str | None = None
 
 
 class UpiInspectResponse(BaseModel):

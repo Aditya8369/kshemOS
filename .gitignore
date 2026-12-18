@@ -17,3 +17,7 @@ _metadata/
 # Generated local synthetic datasets
 .local-synthetic/
 backend/.local-synthetic/
+
+# SQLite databases
+*.sqlite3
+*.db
