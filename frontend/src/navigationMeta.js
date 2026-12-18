@@ -93,6 +93,12 @@ export const VIEW_REGISTRY = {
     portal: PORTALS.CITIZEN,
     dropdown: 'citizen-tools',
   },
+  'cyberbullying-center': {
+    label: 'Cyberbullying & Extortion Center',
+    section: SECTIONS.CITIZEN_TOOLS,
+    portal: PORTALS.CITIZEN,
+    dropdown: 'citizen-tools',
+  },
   'voice-deepfake': {
     label: 'Voice Deepfake Detector',
     section: SECTIONS.CITIZEN_TOOLS,
@@ -326,6 +332,7 @@ export const CITIZEN_VIEWS = new Set([
   'field-seizure',
   'emergency-killswitch',
   'recovery-journey',
+  'cyberbullying-center',
   'voice-deepfake',
   'multilingual-speech',
   'incident-notifications',

@@ -318,6 +318,7 @@ export default function Shell({
         { key: 'field-seizure', label: 'Field Seizure Companion', dotColor: 'bg-emerald-600', portal: 'citizen' },
         { key: 'emergency-killswitch', label: 'Emergency Kill-Switch', dotColor: 'bg-red-600', portal: 'citizen' },
         { key: 'recovery-journey', label: 'Victim Recovery Journey', dotColor: 'bg-emerald-600', portal: 'citizen' },
+        { key: 'cyberbullying-center', label: 'Cyberbullying & Extortion Center', dotColor: 'bg-red-600', portal: 'citizen' },
         { key: 'voice-deepfake', label: 'Voice Deepfake Detector', dotColor: 'bg-indigo-600', portal: 'citizen' },
         { key: 'audio-forensics', label: 'Audio Forensics', dotColor: 'bg-indigo-400', portal: 'citizen' },
         { key: 'multilingual-speech', label: 'Indic Speech ASR', dotColor: 'bg-purple-600', portal: 'citizen' },
