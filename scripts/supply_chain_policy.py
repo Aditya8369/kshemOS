@@ -143,10 +143,16 @@ def validate(sbom_path, policy_path, exceptions_path=None, today=None, requireme
             "licenseDeclared"
         )
 
-        if policy.get("require_package_versions") and not version:
+        # Syft represents the scanned source directory as a package named ".".
+        # It is an artifact container, not a third-party dependency, so it has
+        # no release version or Package URL to validate. Keep enforcing both
+        # requirements for actual dependency packages.
+        is_source_root = name == "." and not version and not purls
+
+        if not is_source_root and policy.get("require_package_versions") and not version:
             errors.append(f"{name}: missing package version.")
 
-        if policy.get("require_package_identifiers") and not purls:
+        if not is_source_root and policy.get("require_package_identifiers") and not purls:
             errors.append(f"{name}: missing Package URL (purl).")
 
         if license_value and license_value.lower() in blocked:
