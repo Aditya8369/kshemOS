@@ -305,7 +305,7 @@ def approve(
 ):
     _authorize(principal, "update")
     try:
-        return service.approve_step(
+        return service.approve_execution_step(
             principal, execution_id, payload.step_id, payload.decision
         )
     except Exception as exc:
