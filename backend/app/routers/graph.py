@@ -207,3 +207,20 @@ def edge_review_integrity(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc.args[0]),
         ) from exc
+@router.get("/campaigns")
+def scam_campaign_overview(
+    minimum_confidence: float = 0.35,
+    analyst_id: str = Depends(require_graph_analyst),
+):
+    from app.services.scam_campaigns import get_campaign_overview
+
+    try:
+        return get_campaign_overview({
+            "minimum_confidence": minimum_confidence,
+        })
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+

@@ -116,6 +116,107 @@ class UrlAnalysisRecord(Base):
     )
 
 
+class RecoveryJourneyRecord(Base):
+    """Persist cybercrime victim recovery journeys owned by authenticated citizens."""
+
+    __tablename__ = "recovery_journeys"
+    __table_args__ = (
+        Index("ix_recovery_journeys_user_created", "user_subject", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_subject: Mapped[str] = mapped_column(String(128), nullable=False)
+    incident_category: Mapped[str] = mapped_column(String(64), nullable=False)
+    incident_date: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    financial_loss_occurred: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    account_or_device_compromised: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    official_complaint_submitted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    complaint_reference_number: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    follow_up_date: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    summary_note: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    actions: Mapped[list["RecoveryActionRecord"]] = relationship(
+        back_populates="journey",
+        cascade="all, delete-orphan",
+        order_by="RecoveryActionRecord.sort_order",
+    )
+    notes: Mapped[list["RecoveryNoteRecord"]] = relationship(
+        back_populates="journey",
+        cascade="all, delete-orphan",
+        order_by="RecoveryNoteRecord.created_at.desc()",
+    )
+
+
+class RecoveryActionRecord(Base):
+    """Persist individual prioritized recovery actions within a recovery journey."""
+
+    __tablename__ = "recovery_actions"
+    __table_args__ = (
+        Index("ix_recovery_actions_journey_order", "journey_id", "sort_order"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    journey_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("recovery_journeys.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    action_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    priority: Mapped[str] = mapped_column(String(16), nullable=False)
+    category: Mapped[str] = mapped_column(String(40), nullable=False)
+    steps: Mapped[list] = mapped_column(JSON, nullable=False)
+    official_resource_label: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    official_resource_url: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    kshemos_view_key: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    kshemos_tool_label: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    journey: Mapped["RecoveryJourneyRecord"] = relationship(back_populates="actions")
+
+
+class RecoveryNoteRecord(Base):
+    """Persist user follow-up notes within a recovery journey."""
+
+    __tablename__ = "recovery_notes"
+    __table_args__ = (
+        Index("ix_recovery_notes_journey_created", "journey_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    journey_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("recovery_journeys.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    note_text: Mapped[str] = mapped_column(String(1000), nullable=False)
+    follow_up_date: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    journey: Mapped["RecoveryJourneyRecord"] = relationship(back_populates="notes")
+
+
 class ThreatIndicatorRecord(Base):
     """Persist privacy-preserving threat intelligence indicators."""
 
@@ -192,6 +293,7 @@ class CFCFRMSOutboxRecord(Base):
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
+
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

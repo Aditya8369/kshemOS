@@ -14,6 +14,7 @@ from app.routers import (
     officer,
     llm,
     incidents,
+    incident_playbooks,
     money_trail,
     advisory,
     jurisdiction,
@@ -71,6 +72,7 @@ from app.routers import (
     webhook_security,
     export_redaction,
     rule_versioning,
+    custom_detection_rules,
     dpdp_retention,
     ws_pubsub,
     money_trail,
@@ -97,6 +99,11 @@ from app.routers import (
     credential_broker,
     policy_admin,
     url_check,
+    distributed_tracing,
+    tenant_workload,
+    recovery,
+    wallet_inspector,
+    job_verify,
 )
 
 
@@ -134,6 +141,7 @@ app.include_router(officer.router)
 app.include_router(response_teams.router)
 app.include_router(llm.router)
 app.include_router(incidents.router)
+app.include_router(incident_playbooks.router)
 app.include_router(money_trail.router)
 app.include_router(money_trail.money_router)
 app.include_router(advisory.router)
@@ -191,6 +199,7 @@ app.include_router(domain_intel.router)
 app.include_router(chunked_evidence.router)
 app.include_router(webhook_security.router)
 app.include_router(rule_versioning.router)
+app.include_router(custom_detection_rules.router)
 app.include_router(dpdp_retention.router)
 app.include_router(ws_pubsub.router)
 app.include_router(money_trail.money_trail_router)
@@ -215,6 +224,11 @@ app.include_router(threat_pipeline.router)
 app.include_router(security_event_correlation.router)
 app.include_router(detection_performance.router)
 app.include_router(url_check.router)
+app.include_router(distributed_tracing.router)
+app.include_router(tenant_workload.router)
+app.include_router(recovery.router)
+app.include_router(wallet_inspector.router)
+app.include_router(job_verify.router)
 
 
 @app.get("/", tags=["Health"])
@@ -347,6 +361,61 @@ app.include_router(policy_admin.router)
 
 # Multi-region ownership and failover API.
 app.include_router(region_failover.router)
+ feat/479-incident-response-playbooks
 from app.routers import incident_playbooks
 
 app.include_router(incident_playbooks.router)
+
+# Distributed trace correlation middleware.
+import time as _trace_time
+from app.services import distributed_tracing as _tracing
+
+
+@app.middleware("http")
+async def distributed_trace_middleware(request: Request, call_next):
+    incoming = request.headers.get("traceparent")
+    trace = _tracing.start_trace(incoming)
+    token = _tracing.set_current_trace(trace)
+    started = _trace_time.perf_counter()
+    response = None
+    outcome = "ok"
+
+    try:
+        response = await call_next(request)
+        if response.status_code >= 500:
+            outcome = "error"
+        return response
+    except Exception:
+        outcome = "error"
+        raise
+    finally:
+        duration = (_trace_time.perf_counter() - started) * 1000
+        try:
+            principal = try_resolve_optional_principal(
+                request.headers.get("authorization")
+            )
+            tenant_id = principal.tenant_id if principal else None
+            _tracing.record_span(
+                trace,
+                service="api",
+                operation=request.method,
+                status=outcome,
+                duration_ms=duration,
+                tenant_id=tenant_id,
+                attributes={
+                    "route": getattr(request.scope.get("route"), "path", "/unmatched"),
+                    "method": request.method,
+                    "http_status": response.status_code if response else 500,
+                },
+            )
+            if response is not None:
+                response.headers["X-Trace-ID"] = trace["trace_id"]
+                response.headers["traceparent"] = (
+                    f"00-{trace['trace_id']}-{trace['span_id']}-"
+                    f"{'01' if trace['sampled'] else '00'}"
+                )
+        except Exception:
+            logger.exception("Trace recording failed")
+        finally:
+            _tracing.reset_current_trace(token)
+

@@ -1,0 +1,10 @@
+﻿{
+  "version": 1,
+  "services": [
+    {"name": "api", "owner": "platform", "depends_on": ["persistence", "security"]},
+    {"name": "persistence", "owner": "data", "depends_on": []},
+    {"name": "security", "owner": "security", "depends_on": ["persistence"]},
+    {"name": "queue", "owner": "platform", "depends_on": ["persistence"]},
+    {"name": "worker", "owner": "platform", "depends_on": ["queue", "persistence"]}
+  ]
+}
