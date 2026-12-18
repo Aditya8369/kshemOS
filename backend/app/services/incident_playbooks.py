@@ -515,7 +515,7 @@ def _execution_plan(principal, execution_id):
     return execution, plan
 
 
-def approve_step(principal, execution_id, step_id, decision):
+def approve_execution_step(principal, execution_id, step_id, decision):
     if principal.role not in _APPROVERS:
         raise Invalid("An authorized supervisor or commander must approve")
     if decision not in {"approved", "rejected"}:
