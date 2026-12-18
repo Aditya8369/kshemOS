@@ -105,6 +105,7 @@ from app.routers import (
     wallet_inspector,
     job_verify,
     cyberbullying,
+    email_forensics,
 )
 
 
@@ -231,6 +232,7 @@ app.include_router(recovery.router)
 app.include_router(wallet_inspector.router)
 app.include_router(job_verify.router)
 app.include_router(cyberbullying.router)
+app.include_router(email_forensics.router)
 
 
 @app.get("/", tags=["Health"])
