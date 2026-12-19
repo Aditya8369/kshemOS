@@ -315,6 +315,110 @@ class CyberbullyingEvidenceRecord(Base):
     case: Mapped["CyberbullyingCaseRecord"] = relationship(back_populates="evidence_items")
 
 
+class ImpersonationCaseRecord(Base):
+    """Persist cross-platform digital identity impersonation cases."""
+
+    __tablename__ = "impersonation_cases"
+    __table_args__ = (
+        Index("ix_impersonation_cases_user_created", "user_subject", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_subject: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    reference_display_name: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    reference_username: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    reference_bio: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="new", nullable=False)
+    platform_report_reference: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    profiles: Mapped[list["ImpersonationProfileRecord"]] = relationship(
+        back_populates="case",
+        cascade="all, delete-orphan",
+        order_by="ImpersonationProfileRecord.created_at",
+    )
+    evidence_items: Mapped[list["ImpersonationEvidenceRecord"]] = relationship(
+        back_populates="case",
+        cascade="all, delete-orphan",
+        order_by="ImpersonationEvidenceRecord.created_at.desc()",
+    )
+
+
+class ImpersonationProfileRecord(Base):
+    """Persist suspicious profiles linked to an impersonation case."""
+
+    __tablename__ = "impersonation_profiles"
+    __table_args__ = (
+        Index("ix_impersonation_profiles_case", "case_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("impersonation_cases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    platform: Mapped[str] = mapped_column(String(40), nullable=False)
+    profile_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    username: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    display_name: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    bio: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    access_status: Mapped[str] = mapped_column(String(32), default="public", nullable=False)
+    similarity_result: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    risk_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    risk_level: Mapped[str] = mapped_column(String(16), default="Low", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    case: Mapped["ImpersonationCaseRecord"] = relationship(back_populates="profiles")
+
+
+class ImpersonationEvidenceRecord(Base):
+    """Persist evidence metadata linked to the Digital Evidence Vault."""
+
+    __tablename__ = "impersonation_evidence"
+    __table_args__ = (
+        Index("ix_impersonation_evidence_case", "case_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("impersonation_cases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    profile_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    vault_artifact_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    sha256_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    case: Mapped["ImpersonationCaseRecord"] = relationship(back_populates="evidence_items")
+
+
 class ThreatIndicatorRecord(Base):
     """Persist privacy-preserving threat intelligence indicators."""
 
