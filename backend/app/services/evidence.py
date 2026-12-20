@@ -1622,74 +1622,9 @@ def verify_evidence_integrity(
 ) -> dict[str, Any]:
     """Revalidate evidence without modifying its original ingestion metadata."""
     with _lock:
-        item = _evidence_store.get(evidence_id)
-        if not item:
-            return {"verified": False, "error": "Evidence item not found"}
-
-        original_sha = _original_hashes.get(
-            evidence_id, item["sha256_hash"]
-        )
-        payload_exists = evidence_id in _raw_payloads
-        raw = _raw_payloads.get(evidence_id)
-
-        calculated_sha = None
-        payload_error = None
-
-        if not payload_exists or raw is None:
-            status = "MISSING"
-            sha_valid = False
-        else:
-            try:
-                if not isinstance(raw, (str, bytes)):
-                    raise TypeError("Unsupported evidence payload type")
-                calculated_sha = compute_sha256(raw)
-                sha_valid = calculated_sha == original_sha
-                status = "VALID" if sha_valid else "MODIFIED"
-            except (TypeError, ValueError, AttributeError) as exc:
-                payload_error = str(exc)
-                sha_valid = False
-                status = "CORRUPTED"
-
-        ledger = _custodial_ledgers.get(evidence_id, [])
-        ledger_valid = True
-        broken_step = None
-        expected_prev = GENESIS_HASH
-
-        try:
-            for idx, entry in enumerate(ledger):
-                if entry["previous_hash"] != expected_prev:
-                    ledger_valid = False
-                    broken_step = f"Chain break at entry #{idx}"
-                    break
-
-                recomputed = compute_log_hash(
-                    previous_hash=expected_prev,
-                    evidence_id=evidence_id,
-                    action=entry["action"],
-                    officer_badge_id=entry["officer_badge_id"],
-                    timestamp=entry["timestamp"],
-                    details=entry["details"],
-                )
-                if recomputed != entry["integrity_hash"]:
-                    ledger_valid = False
-                    broken_step = f"Tampered hash signature at entry #{idx}"
-                    break
-
-                expected_prev = entry["integrity_hash"]
-        except (KeyError, TypeError, ValueError):
-            ledger_valid = False
-            broken_step = "Malformed custodial ledger entry"
-
-        if not ledger_valid and status == "VALID":
-            status = "CORRUPTED"
-
-        overall = status == "VALID" and ledger_valid
-        timestamp = _now_ms()
-        case_id = item.get("case_id")
-
-        result = {
-
         blob_failure_reason: Optional[str] = None
+        payload_error: Optional[str] = None
+
         if _is_db_backend():
             with get_session() as session:
                 record = session.get(EvidenceRecord, evidence_id)
@@ -1702,73 +1637,96 @@ def verify_evidence_integrity(
                     .where(EvidenceCustodyEventRecord.evidence_id == evidence_id)
                     .order_by(EvidenceCustodyEventRecord.sequence_number.asc())
                 ).scalars().all()
-                ledger = [_custody_event_to_dict(e) for e in events]
+                ledger = [_custody_event_to_dict(event) for event in events]
 
+            original_sha = item.get("sha256_hash", "")
             try:
-                get_blob_store().read_bytes(blob_sha, expected_sha256=item["sha256_hash"])
-                calculated_sha = item["sha256_hash"]
+                get_blob_store().read_bytes(
+                    blob_sha,
+                    expected_sha256=original_sha,
+                )
+                calculated_sha = original_sha
                 sha_valid = True
+                status = "VALID"
             except EvidenceBlobMissingError:
                 calculated_sha = ""
                 sha_valid = False
+                status = "MISSING"
                 blob_failure_reason = "Evidence blob missing from storage"
             except EvidenceBlobCorruptedError as exc:
                 calculated_sha = exc.actual_sha256
                 sha_valid = False
+                status = "CORRUPTED"
                 blob_failure_reason = "Stored evidence blob hash mismatch"
             except EvidenceStorageError as exc:
                 calculated_sha = ""
                 sha_valid = False
+                status = "CORRUPTED"
                 blob_failure_reason = f"Storage error: {exc}"
         else:
             item = _evidence_store.get(evidence_id)
             if not item:
                 return {"verified": False, "error": "Evidence item not found"}
 
-            if evidence_id not in _raw_payloads:
+            original_sha = _original_hashes.get(
+                evidence_id,
+                item.get("sha256_hash", ""),
+            )
+            raw = _raw_payloads.get(evidence_id)
+            if raw is None:
                 calculated_sha = ""
                 sha_valid = False
-                blob_failure_reason = "Evidence payload missing"
+                status = "MISSING"
+                payload_error = "Evidence payload missing"
             else:
-                calculated_sha = compute_sha256(_raw_payloads[evidence_id])
-                sha_valid = hmac.compare_digest(calculated_sha, item["sha256_hash"])
+                try:
+                    if not isinstance(raw, (str, bytes)):
+                        raise TypeError("Unsupported evidence payload type")
+                    calculated_sha = compute_sha256(raw)
+                    sha_valid = hmac.compare_digest(calculated_sha, original_sha)
+                    status = "VALID" if sha_valid else "MODIFIED"
+                except (TypeError, ValueError, AttributeError) as exc:
+                    calculated_sha = ""
+                    sha_valid = False
+                    status = "CORRUPTED"
+                    payload_error = str(exc)
 
             ledger = _custodial_ledgers.get(evidence_id, [])
 
         ledger_valid, broken_step = _verify_custody_chain(evidence_id, ledger)
+        if not ledger_valid and status == "VALID":
+            status = "CORRUPTED"
+
         overall = sha_valid and ledger_valid
+        timestamp = _now_ms()
+        case_id = item.get("case_id")
+        token = item.get("rfc3161_token") or {}
 
-        return {
-
+        result = {
             "verified": overall,
             "evidence_id": evidence_id,
             "case_id": case_id,
             "sha256_match": sha_valid,
-            "stored_sha256": original_sha,
+            "stored_sha256": item.get("sha256_hash", original_sha),
             "original_sha256": original_sha,
             "calculated_sha256": calculated_sha,
             "custodial_ledger_intact": ledger_valid,
             "ledger_entries_verified": len(ledger),
-            "rfc3161_serial": item["rfc3161_token"]["serial_number"],
-            "rfc3161_timestamp": item["rfc3161_token"]["timestamp_iso"],
+            "rfc3161_serial": token.get("serial_number"),
+            "rfc3161_timestamp": token.get("timestamp_iso"),
             "tamper_status": (
                 "AUTHENTIC / UNALTERED"
                 if overall
-                else f"FAILED: {broken_step or payload_error or status}"
+                else f"FAILED: {broken_step or payload_error or blob_failure_reason or status}"
             ),
             "verification_status": status,
             "verification_timestamp": timestamp,
             "trigger": trigger,
             "initiated_by": initiated_by,
-
-                else f"FAILED: {broken_step or blob_failure_reason or 'Hash mismatch'}"
-            ),
-
         }
 
-        history_entry = copy.deepcopy(result)
         _verification_history.setdefault(evidence_id, []).append(
-            history_entry
+            copy.deepcopy(result)
         )
 
         if not overall:
@@ -1792,7 +1750,6 @@ def verify_evidence_integrity(
             )
 
         return copy.deepcopy(result)
-
 
 def get_evidence_verification_history(
     evidence_id: str,
