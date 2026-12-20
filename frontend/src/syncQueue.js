@@ -24,7 +24,7 @@
 
 
 
-import { detectFieldConflicts } from './incidentDashboard.js';
+import { planIncidentMerge } from './incidentDashboard.js';
 
 import {
   getCachedJson,
@@ -394,7 +394,7 @@ export function retryQueueItem(queueId) {
   const queue = getSyncQueue();
 
   const updated = queue.map((item) => {
-    if (item.queueId === queueId) {
+    if (item.queueId === queueId && item.status !== 'conflict') {
       return { ...item, status: 'pending', error: null };
     }
 
@@ -420,57 +420,66 @@ export function clearSyncHistory() {
 /* Conflict resolution                                                 */
 /* ------------------------------------------------------------------ */
 
-function replaceItem(queue, queueId, mutate) {
-  return queue.map((item) => (item.queueId === queueId ? mutate(item) : item));
+function rebase(item, server, changes, mode, choices = {}) {
+  return {
+    ...item, changes, baseVersion: server.version, baseSnapshot: server,
+    operationId: createOperationId(), force: false, status: 'pending',
+    retryCount: 0, error: null, serverConflictData: null,
+    resolutions: [...(item.resolutions || []), {
+      mode, previousOperationId: item.operationId, reviewedVersion: server.version,
+      fields: Object.keys(changes), at: Date.now(),
+      choices: mode === 'fields' ? { ...choices } : undefined,
+    }],
+  };
 }
 
-/**
- * Resolve a sync conflict for an item in the queue.
- *
- * @param {string} queueId
- * @param {'keep_mine' | 'keep_server' | 'merge'} resolution
- * @param {object} customChanges - for merge or modified changes
- */
-export async function resolveConflict(queueId, resolution, customChanges = null) {
-  const queue = getSyncQueue();
-  const item = queue.find((i) => i.queueId === queueId);
+function validSnapshot(item, server) {
+  return server?.id === item.incidentId && Number.isSafeInteger(server?.version) &&
+    server.version > 0;
+}
 
+function finishWithoutWrite(item, server, mode) {
+  writeHistory([{ ...item, status: 'synced', resolution: mode, syncedAt: Date.now(),
+    confirmedIncident: server }, ...getSyncHistory()]);
+  discardQueueItem(item.queueId);
+}
+
+export async function resolveConflict(queueId, resolution, choices = {}, reviewedVersion) {
+  const item = getSyncQueue().find(i => i.queueId === queueId);
   if (!item) throw new Error('Queue item not found');
-
+  const server = item.serverConflictData?.serverIncident;
+  if (reviewedVersion !== undefined && reviewedVersion !== server?.version) {
+    throw new Error('The incident changed. Reopen the conflict to review it.');
+  }
   if (resolution === 'keep_server') {
-    writeQueue(queue.filter((i) => i.queueId !== queueId));
+    finishWithoutWrite(item, server, 'discarded_local');
     return { resolved: true, action: 'discarded_local' };
   }
-
-  // A forced retry is a new logical operation: reusing the conflicting
-  // operation ID would replay the cached conflict result forever.
-  const forced = {
-    status: 'pending',
-    force: true,
-    operationId: createOperationId(),
-    error: null,
-    retryCount: 0,
-    serverConflictData: null,
-  };
-
-  if (resolution === 'keep_mine') {
-    writeQueue(replaceItem(queue, queueId, (current) => ({ ...current, ...forced })));
-  } else if (resolution === 'merge') {
-    writeQueue(
-      replaceItem(queue, queueId, (current) => ({
-        ...current,
-        ...forced,
-        changes: { ...current.changes, ...(customChanges || {}) },
-      })),
-    );
-  } else {
-    throw new Error(`Unknown conflict resolution: ${resolution}`);
+  if (!validSnapshot(item, server) || item.status !== 'conflict') {
+    throw new Error('A versioned server snapshot is required.');
   }
+  const { patch, conflicts } = planIncidentMerge(item.changes, server, item.baseSnapshot);
+  if (resolution === 'fields') {
+    for (const field of Object.keys(conflicts)) {
+      if (choices[field] === 'local') patch[field] = item.changes[field];
+      else if (choices[field] !== 'server') throw new Error('Choose a value for every conflict.');
+    }
+  } else if (resolution === 'keep_mine' || resolution === 'merge') {
+    for (const field of Object.keys(conflicts)) patch[field] = item.changes[field];
+    if (resolution === 'merge') {
+      for (const field of ['status', 'severity', 'assigned_to', 'linked_account', 'notes']) {
+        if (choices?.[field] != null) patch[field] = choices[field];
+      }
+    }
+  } else throw new Error('Unknown conflict resolution');
 
-  return processSyncQueue({ force: true, targetQueueId: queueId });
+  if (!Object.keys(patch).length) {
+    finishWithoutWrite(item, server, resolution);
+    return { resolved: true };
+  }
+  updateQueueItem(queueId, current => rebase(current, server, patch, resolution, choices));
+  return processSyncQueue({ targetQueueId: queueId });
 }
-
-
 
 /* ------------------------------------------------------------------ */
 /* Batch sync                                                          */
@@ -495,13 +504,7 @@ function ensureOperationIds() {
   return queue;
 }
 
-/**
- * Chain expected versions per incident so consecutive offline edits apply
- * without conflicting with each other.
- */
 function buildSyncItems(items) {
-  const nextVersion = new Map();
-
   return items.map((item) => {
     if (item.action === 'create') {
       return {
@@ -518,15 +521,6 @@ function buildSyncItems(items) {
       };
     }
 
-    const base = Number(item.baseVersion) || 1;
-    let expectedVersion;
-
-    if (!item.force) {
-      const chained = nextVersion.get(item.incidentId);
-      expectedVersion = chained === undefined ? base : Math.max(base, chained);
-      nextVersion.set(item.incidentId, expectedVersion + 1);
-    }
-
     return {
       queue_id: item.queueId,
       operation_id: item.operationId,
@@ -536,9 +530,9 @@ function buildSyncItems(items) {
         ...item.changes,
         operation_id: item.operationId,
       },
-      expected_version: expectedVersion,
+      expected_version: Number(item.baseVersion) || 1,
       client_timestamp: item.clientTimestamp ?? item.queuedAt,
-      force: Boolean(item.force),
+      force: false,
     };
   });
 }
@@ -581,153 +575,187 @@ export async function processSyncQueue({ force = false, targetQueueId = null } =
 
     const queue = getSyncQueue();
 
-    const itemsToProcess = queue
-      .map((item, index) => ({ item, index }))
-      .filter(({ item }) => {
-        if (targetQueueId) return item.queueId === targetQueueId;
-        if (item.status === 'conflict') return false; // Requires explicit user resolution
-        if (item.status === 'failed' && !force) return false;
-        return item.status !== 'syncing';
-      })
-      .sort((a, b) => {
-        const aTime = a.item.clientTimestamp ?? a.item.queuedAt ?? 0;
-        const bTime = b.item.clientTimestamp ?? b.item.queuedAt ?? 0;
-        return aTime - bTime || a.index - b.index;
-      })
-      .map(({ item }) => item);
+    const itemsToProcess = queue.filter(item => {
+      if (targetQueueId && item.queueId !== targetQueueId) return false;
+      return item.status === 'pending' || (force && item.status === 'failed');
+    });
 
     if (itemsToProcess.length === 0) {
       return { synced: 0, conflicts: 0, failed: 0 };
     }
 
-    const payload = { items: buildSyncItems(itemsToProcess) };
-
-    const token = globalThis.sessionStorage?.getItem(OFFICER_API_TOKEN_KEY)?.trim() || '';
-
-    let response;
-
-    try {
-      response = await fetch(`${BASE_URL}/api/incidents/sync`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify(payload),
-      });
-    } catch (networkError) {
-      markItems(itemsToProcess, (item) => ({
-        status: 'pending',
-        retryCount: (item.retryCount || 0) + 1,
-        error: networkError.message || 'Network disconnected during sync',
-      }));
-
-      return { synced: 0, conflicts: 0, failed: itemsToProcess.length };
-    }
-
-    if (response.status === 401) {
-      await clearOfflineData('session_revoked');
-      return { synced: 0, conflicts: 0, failed: 0, revoked: true };
-    }
-
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      const message =
-        typeof body.detail === 'string'
-          ? body.detail
-          : `Sync failed with status ${response.status}`;
-
-      markItems(itemsToProcess, (item) => ({
-        status: 'failed',
-        retryCount: (item.retryCount || 0) + 1,
-        error: message,
-      }));
-
-      return { synced: 0, conflicts: 0, failed: itemsToProcess.length };
-    }
-
-    const body = await response.json();
-    const results = Array.isArray(body.results) ? body.results : [];
-    const byQueueId = new Map(results.map((result) => [result.queue_id, result]));
-
-    const historyEntries = [];
-    const counts = { synced: 0, conflicts: 0, failed: 0, replayed: 0 };
-
-    for (const item of itemsToProcess) {
-      const result = byQueueId.get(item.queueId);
-
-      if (!result) {
-        counts.failed += 1;
-        updateQueueItem(item.queueId, (current) => ({
-          ...current,
-          status: 'failed',
-          retryCount: (current.retryCount || 0) + 1,
-          error: 'Server returned no result for this queued change',
-        }));
-        continue;
-      }
-
-      if (result.status === 'applied') {
-        counts.synced += 1;
-        if (result.replayed) counts.replayed += 1;
-
-        if (item.action === 'create') {
-          const localId =
-            item.localIncidentId || localIncidentIdFor(item.queueId);
-          remapLocalIds(localId, result.incident?.id);
+    // Never predict a later edit's version before the preceding write succeeds.
+    const remaining = new Set(itemsToProcess.map(item => item.queueId));
+    const totals = { synced: 0, conflicts: 0, failed: 0, replayed: 0 };
+    while (remaining.size && isOnline()) {
+      const seen = new Set();
+      const batch = [...getSyncQueue()].sort((a, b) =>
+        (a.clientTimestamp ?? a.queuedAt) - (b.clientTimestamp ?? b.queuedAt)
+      ).filter(item => {
+        if (item.action === 'update') {
+          if (seen.has(item.incidentId)) return false;
+          seen.add(item.incidentId);
         }
-
-        historyEntries.push({
-          ...item,
-          status: 'synced',
-          syncedAt: Date.now(),
-          confirmedIncident: result.incident,
-          replayed: Boolean(result.replayed),
-        });
-
-        deleteQueueItem(item.queueId);
-      } else if (result.status === 'conflict') {
-        counts.conflicts += 1;
-
-        const serverIncident = result.server_incident || {};
-        const conflictingFields =
-          result.conflicting_fields ||
-          Object.keys(
-            detectFieldConflicts(item.changes || {}, serverIncident, item.baseSnapshot),
-          );
-
-        updateQueueItem(item.queueId, (current) => ({
-          ...current,
-          status: 'conflict',
-          serverConflictData: {
-            serverIncident,
-            conflictingFields,
-            message:
-              result.error ||
-              'Server incident was modified by another officer',
-          },
-        }));
-      } else {
-        counts.failed += 1;
-
-        updateQueueItem(item.queueId, (current) => ({
-          ...current,
-          status: 'failed',
-          retryCount: (current.retryCount || 0) + 1,
-          error: result.error || 'Server rejected the update',
-        }));
-      }
+        return remaining.has(item.queueId);
+      });
+      if (!batch.length) break;
+      for (const item of batch) remaining.delete(item.queueId);
+      const result = await sendBatch(batch, true);
+      if (result.revoked) return result;
+      for (const key of Object.keys(totals)) totals[key] += result[key] || 0;
     }
-
-    if (historyEntries.length > 0) {
-      writeHistory([...historyEntries].reverse().concat(getSyncHistory()));
-    }
-
-    return counts;
+    return totals;
   } finally {
     isSyncing = false;
     emitSyncChange();
   }
+}
+
+async function sendBatch(itemsToProcess, allowRetry) {
+  const retries = [];
+  const payload = { items: buildSyncItems(itemsToProcess) };
+
+  const token = globalThis.sessionStorage?.getItem(OFFICER_API_TOKEN_KEY)?.trim() || '';
+
+  let response;
+
+  try {
+    response = await fetch(`${BASE_URL}/api/incidents/sync`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (networkError) {
+    markItems(itemsToProcess, (item) => ({
+      status: 'pending',
+      retryCount: (item.retryCount || 0) + 1,
+      error: networkError.message || 'Network disconnected during sync',
+    }));
+
+    return { synced: 0, conflicts: 0, failed: itemsToProcess.length };
+  }
+
+  if (response.status === 401) {
+    await clearOfflineData('session_revoked');
+    return { synced: 0, conflicts: 0, failed: 0, revoked: true };
+  }
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const message =
+      typeof body.detail === 'string'
+        ? body.detail
+        : `Sync failed with status ${response.status}`;
+
+    markItems(itemsToProcess, (item) => ({
+      status: 'failed',
+      retryCount: (item.retryCount || 0) + 1,
+      error: message,
+    }));
+
+    return { synced: 0, conflicts: 0, failed: itemsToProcess.length };
+  }
+
+  const body = await response.json();
+  const results = Array.isArray(body.results) ? body.results : [];
+  const byQueueId = new Map(results.map((result) => [result.queue_id, result]));
+
+  const historyEntries = [];
+  const counts = { synced: 0, conflicts: 0, failed: 0, replayed: 0 };
+
+  for (const item of itemsToProcess) {
+    const result = byQueueId.get(item.queueId);
+
+    if (!result) {
+      counts.failed += 1;
+      updateQueueItem(item.queueId, (current) => ({
+        ...current,
+        status: 'failed',
+        retryCount: (current.retryCount || 0) + 1,
+        error: 'Server returned no result for this queued change',
+      }));
+      continue;
+    }
+
+    if (result.status === 'applied') {
+      counts.synced += 1;
+      if (result.replayed) counts.replayed += 1;
+
+      if (item.action === 'create') {
+        const localId =
+          item.localIncidentId || localIncidentIdFor(item.queueId);
+        remapLocalIds(localId, result.incident?.id);
+      }
+
+      historyEntries.push({
+        ...item,
+        status: 'synced',
+        syncedAt: Date.now(),
+        confirmedIncident: result.incident,
+        replayed: Boolean(result.replayed),
+      });
+
+      if (item.action === 'update' && validSnapshot(item, result.incident) &&
+          result.incident.version === item.baseVersion + 1) {
+        const next = nextPendingEdit(item);
+        if (next && !item.resolutions?.length && next.baseVersion === item.baseVersion) {
+          updateQueueItem(next.queueId, current => ({
+            ...current, baseVersion: result.incident.version, baseSnapshot: result.incident,
+          }));
+        }
+      }
+      deleteQueueItem(item.queueId);
+    } else if (result.status === 'conflict') {
+      const server = result.server_incident || {};
+      const { patch, conflicts } = planIncidentMerge(item.changes, server, item.baseSnapshot);
+      const fields = Object.keys(conflicts);
+      if (allowRetry && !item.resolutions?.length && item.action === 'update' && validSnapshot(item, server) &&
+          validSnapshot(item, item.baseSnapshot) && server.version > item.baseVersion && !fields.length) {
+        if (!Object.keys(patch).length) {
+          finishWithoutWrite(item, server, 'already_current');
+          counts.synced += 1;
+        } else {
+          const next = rebase(item, server, patch, 'automatic');
+          updateQueueItem(item.queueId, () => next);
+          retries.push(next);
+        }
+        continue;
+      }
+      counts.conflicts += 1;
+      markQueueItemConflict(item.queueId, {
+        serverIncident: server, conflictingFields: fields, message: result.error,
+      });
+    } else {
+      counts.failed += 1;
+
+      updateQueueItem(item.queueId, (current) => ({
+        ...current,
+        status: 'failed',
+        retryCount: (current.retryCount || 0) + 1,
+        error: result.error || 'Server rejected the update',
+      }));
+    }
+  }
+
+  if (historyEntries.length > 0) {
+    writeHistory([...historyEntries].reverse().concat(getSyncHistory()));
+  }
+
+  if (retries.length && isOnline()) {
+    const next = await sendBatch(retries, false);
+    if (next.revoked) return next;
+    for (const key of Object.keys(counts)) counts[key] += next[key] || 0;
+  }
+  return counts;
+}
+
+function nextPendingEdit(item) {
+  return getSyncQueue().filter(other => other.incidentId === item.incidentId &&
+    other.queueId !== item.queueId && other.status === 'pending' && !other.retryCount)
+    .sort((a, b) => a.queuedAt - b.queuedAt)[0];
 }
 
 function deleteQueueItem(queueId) {

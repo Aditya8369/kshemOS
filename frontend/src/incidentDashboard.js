@@ -122,29 +122,39 @@ export function applyIncidentUpdate(incident, changes, now) {
 /**
  * Detect conflicting field values between local field unit changes and remote server state.
  */
-export function detectFieldConflicts(localChanges = {}, serverIncident = {}, baseSnapshot = {}) {
+export function planIncidentMerge(localChanges = {}, server = {}, base = null) {
+  const patch = {};
   const conflicts = {};
-  const relevantFields = ['status', 'severity', 'assigned_to', 'linked_account'];
-
-  for (const field of relevantFields) {
-    if (field in localChanges) {
-      const localVal = localChanges[field] ?? null;
-      const serverVal = serverIncident[field] ?? null;
-      const baseVal = baseSnapshot[field] ?? null;
-
-      // If local changed it, and server also changed it from base, or server differs from local
-      if (serverVal !== localVal && serverVal !== baseVal) {
-        conflicts[field] = {
-          field,
-          localValue: localVal,
-          serverValue: serverVal,
-          baseValue: baseVal,
-        };
-      }
+  for (const field of ['status', 'severity', 'assigned_to', 'linked_account']) {
+    if (localChanges[field] == null) continue;
+    const normalize = value => value === '' ? null : value;
+    const localValue = normalize(localChanges[field]);
+    const serverValue = normalize(server[field]);
+    const baseValue = normalize(base?.[field]);
+    if (localValue === serverValue || localValue === baseValue) continue;
+    // Masked identifiers can share a suffix even when the account changed.
+    const masked = field === 'linked_account' && String(serverValue).startsWith('*');
+    if (!masked && baseValue !== undefined && serverValue === baseValue) {
+      patch[field] = localChanges[field];
+    } else {
+      conflicts[field] = { field, localValue, serverValue, baseValue };
     }
   }
 
-  return conflicts;
+  // Notes are append operations. Only deduplicate against entries added since the snapshot.
+  const note = localChanges.notes?.trim();
+  if (note) {
+    const before = base?.notes;
+    const after = server.notes;
+    const hasPrefix = Array.isArray(before) && Array.isArray(after) &&
+      before.every((entry, index) => entry === after[index]);
+    if (!hasPrefix || !after.slice(before.length).includes(note)) patch.notes = note;
+  }
+  return { patch, conflicts };
+}
+
+export function detectFieldConflicts(...args) {
+  return planIncidentMerge(...args).conflicts;
 }
 
 export function isActive(incident) {

@@ -21,6 +21,7 @@ import { analyzeScamTranscript } from './ruleEngine.js';
 import {
 
   applyIncidentUpdate,
+  planIncidentMerge,
 
   createIncident,
 
@@ -203,6 +204,12 @@ export function overlaySyncQueue(baseIncidents = [], queue = getSyncQueue()) {
 
         const merged = applyIncidentUpdate(existing, item.changes, item.queuedAt || Date.now());
 
+        // A projected edit cannot confirm the next server version.
+        merged.version = existing.version;
+        if (existing._syncStatus === 'conflict') {
+          incidentMap.set(item.incidentId, merged);
+          continue;
+        }
         merged._syncStatus = item.status;
 
         merged._queueId = item.queueId;
@@ -401,10 +408,10 @@ export async function fetchIncidentFeed() {
 
       if (queue.some((i) => i.status === 'pending')) {
 
-        processSyncQueue().then(() => {
-
-          globalThis.dispatchEvent?.(new Event(INCIDENTS_CHANGED_EVENT));
-
+        processSyncQueue().then(result => {
+          if (result.synced || result.conflicts || result.revoked) {
+            globalThis.dispatchEvent?.(new Event(INCIDENTS_CHANGED_EVENT));
+          }
         });
 
       }
@@ -531,7 +538,8 @@ export async function updateIncident(id, changes, source, baseIncident = null) {
 
   // If responder is offline or in simulated offline mode:
 
-  if (!online || source === 'local' || source === 'offline' || source === 'cached_offline') {
+  const queued = getSyncQueue().some(item => item.incidentId === id);
+  if (queued || !online || source === 'local' || source === 'offline' || source === 'cached_offline') {
 
     const queueItem = enqueueUpdate({
 
@@ -545,32 +553,7 @@ export async function updateIncident(id, changes, source, baseIncident = null) {
 
     });
 
-    // Update local cache & fallback store optimistically
-
-    try {
-
-      local.update(id, changes);
-
-    } catch {
-
-      // Incident may only exist in cache
-
-    }
-
-    const cached = readCache();
-
-    if (cached) {
-
-      const updatedIncidents = cached.incidents.map((i) =>
-
-        i.id === id ? applyIncidentUpdate(i, changes, Date.now()) : i
-
-      );
-
-      writeCache({ ...cached, incidents: updatedIncidents });
-
-    }
-
+    // overlaySyncQueue applies pending edits once, keeping the confirmed cache intact.
     globalThis.dispatchEvent?.(new Event(INCIDENTS_CHANGED_EVENT));
 
     return {
@@ -648,7 +631,7 @@ export async function updateIncident(id, changes, source, baseIncident = null) {
       });
 
       // Mark queue item as conflict (without writing plaintext directly)
-      const conflictingFields = error.detail?.conflicting_fields || ['status'];
+      const conflictingFields = Object.keys(planIncidentMerge(changes, serverIncident, baseIncident).conflicts);
       const message =
         error.detail?.message ||
         'Server incident was modified by another officer';
@@ -675,7 +658,7 @@ export async function updateIncident(id, changes, source, baseIncident = null) {
 
           serverIncident,
 
-          conflictingFields: error.detail?.conflicting_fields || ['status'],
+          conflictingFields,
 
         },
 
@@ -693,20 +676,6 @@ export async function updateIncident(id, changes, source, baseIncident = null) {
         baseIncident,
         operationId,
       });
-
-      const cached = readCache();
-
-      if (cached) {
-
-        const updatedIncidents = cached.incidents.map((i) =>
-
-          i.id === id ? applyIncidentUpdate(i, changes, Date.now()) : i
-
-        );
-
-        writeCache({ ...cached, incidents: updatedIncidents });
-
-      }
 
       globalThis.dispatchEvent?.(new Event(INCIDENTS_CHANGED_EVENT));
 

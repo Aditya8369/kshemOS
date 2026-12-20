@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { overlaySyncQueue, updateIncident } from './incidentStore.js';
 import assert from 'node:assert/strict';
 import {
   clearOfflineData,
@@ -130,12 +131,14 @@ test('consecutive offline edits chain expected versions instead of conflicting',
     baseIncident: { id: 'INC-0200', version: 1 },
   });
 
-  let payload;
+  const payload = { items: [] };
   globalThis.fetch = async (url, options) => {
-    payload = JSON.parse(options.body);
+    const batch = JSON.parse(options.body);
+    assert.equal(batch.items.length, 1);
+    payload.items.push(...batch.items);
     return installedResponse({
-      'INC-0200': { id: 'INC-0200', version: 3 },
-    })(payload);
+      'INC-0200': { id: 'INC-0200', version: payload.items.length + 1 },
+    })(batch);
   };
 
   const result = await processSyncQueue();
@@ -177,10 +180,12 @@ test('out-of-order queue entries are sent by authoring timestamp', async () => {
     ]),
   );
 
-  let payload;
+  const payload = { items: [] };
   globalThis.fetch = async (url, options) => {
-    payload = JSON.parse(options.body);
-    return installedResponse({})(payload);
+    const batch = JSON.parse(options.body);
+    assert.equal(batch.items.length, 1);
+    payload.items.push(...batch.items);
+    return installedResponse({})(batch);
   };
 
   await processSyncQueue();
@@ -282,7 +287,8 @@ test('merge resolution creates a fresh operation ID and sends merged fields', as
 
   const sent = payload.items[0];
   assert.notEqual(sent.operation_id, item.operationId);
-  assert.equal(sent.force, true);
+  assert.equal(sent.force, false);
+  assert.equal(sent.expected_version, 2);
   assert.equal(sent.changes.status, 'triaged');
   assert.equal(sent.changes.notes, 'Local note');
   assert.equal(getSyncQueue().length, 0);
@@ -397,4 +403,124 @@ test('the sync batch sends the stored officer bearer token', async () => {
   } finally {
     delete globalThis.sessionStorage;
   }
+});
+
+const base = { id: 'INC-77', version: 1, status: 'new', severity: 'medium', assigned_to: null, notes: [] };
+
+function simulateSync(changes, respond) {
+  resetStorage();
+  const item = enqueueUpdate({ incidentId: base.id, changes, baseIncident: base });
+  const sent = [];
+  globalThis.fetch = async (_, options) => {
+    const [request] = JSON.parse(options.body).items;
+    sent.push(request);
+    return jsonResponse({ results: [{ queue_id: request.queue_id, ...respond(sent.length) }] });
+  };
+  return { sent, item };
+}
+
+function conflict(version, changes) {
+  return { status: 'conflict', server_incident: { ...base, version, ...changes } };
+}
+
+test('independent edits rebase once and append a note without resending stale fields', async () => {
+  const { sent } = simulateSync({ status: 'new', severity: 'high', notes: 'Field' }, n =>
+    n === 1 ? conflict(2, { status: 'escalated', notes: ['HQ'] }) :
+      { status: 'applied', incident: { ...base, version: 3, notes: ['HQ', 'Field'] } });
+  const result = await processSyncQueue();
+  assert.equal(result.synced, 1);
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].expected_version, 2);
+  assert.equal(sent[1].force, false);
+  assert.notEqual(sent[0].operation_id, sent[1].operation_id);
+  assert.deepEqual(sent[1].changes, { severity: 'high', notes: 'Field', operation_id: sent[1].operation_id });
+  assert.equal(getSyncHistory()[0].resolutions[0].mode, 'automatic');
+});
+
+test('identical values and an already appended note finish without a second write', async () => {
+  const { sent } = simulateSync({ severity: 'high', notes: 'Seen' }, () =>
+    conflict(2, { severity: 'high', notes: ['Seen'] }));
+  await processSyncQueue();
+  assert.equal(sent.length, 1);
+  assert.equal(getSyncQueue().length, 0);
+  assert.equal(getSyncHistory()[0].resolution, 'already_current');
+});
+
+test('manual review sends only selected fields and detects a further concurrent edit', async () => {
+  const { item, sent } = simulateSync({ status: 'resolved', assigned_to: 'A', notes: 'Field' }, n =>
+    conflict(n + 1, { status: n === 1 ? 'escalated' : 'in_progress', assigned_to: 'B' }));
+  await processSyncQueue();
+  assert.deepEqual(getSyncQueue()[0].serverConflictData.conflictingFields, ['status', 'assigned_to']);
+  await assert.rejects(resolveConflict(item.queueId, 'fields', {}, 2), /Choose/);
+  await resolveConflict(item.queueId, 'fields', { status: 'local', assigned_to: 'server' }, 2);
+  assert.equal(sent[1].changes.assigned_to, undefined);
+  assert.equal(sent[1].changes.status, 'resolved');
+  assert.equal(sent[1].changes.notes, 'Field');
+  assert.equal(sent[1].expected_version, 2);
+  assert.equal(sent[1].force, false);
+  assert.equal(getSyncQueue()[0].serverConflictData.serverIncident.version, 3);
+  await assert.rejects(resolveConflict(item.queueId, 'keep_mine', {}, 2), /changed/);
+});
+
+test('a network failure during merge preserves the rebased operation for reconnect', async () => {
+  const { sent } = simulateSync({ notes: 'Field' }, n => {
+    if (n === 1) return conflict(2, { assigned_to: 'HQ' });
+    if (n === 2) throw new Error('Disconnected');
+    return { status: 'applied', incident: { ...base, version: 3 } };
+  });
+  await processSyncQueue();
+  assert.equal(getSyncQueue()[0].status, 'pending');
+  await processSyncQueue();
+  assert.equal(sent[1].operation_id, sent[2].operation_id);
+  assert.equal(getSyncQueue().length, 0);
+});
+
+test('a second version mismatch stops automatic retries and blocks dependent updates', async () => {
+  const { sent } = simulateSync({ severity: 'high' }, n => conflict(n + 1, { assigned_to: 'HQ' }));
+  enqueueUpdate({ incidentId: base.id, baseIncident: base, changes: { status: 'resolved' } });
+  await processSyncQueue();
+  await processSyncQueue();
+  assert.equal(sent.length, 2);
+  assert.deepEqual(getSyncQueue().map(i => i.status), ['conflict', 'pending']);
+});
+
+test('masked accounts require review even with matching visible suffixes', async () => {
+  resetStorage();
+  const snapshot = { ...base, linked_account: '****1234' };
+  const item = enqueueUpdate({ incidentId: base.id, baseIncident: snapshot, changes: { linked_account: '' } });
+  globalThis.fetch = async () => jsonResponse({
+    results: [{ queue_id: item.queueId, ...conflict(2, { linked_account: '****1234' }) }],
+  });
+  await processSyncQueue();
+  assert.deepEqual(getSyncQueue()[0].serverConflictData.conflictingFields, ['linked_account']);
+});
+
+test('pending notes appear once and dependent edits retain the confirmed version', async () => {
+  resetStorage();
+  await updateIncident(base.id, { notes: 'Field' }, 'offline', base);
+  const [projected] = overlaySyncQueue([base]);
+  assert.deepEqual(projected.notes, ['Field']);
+  assert.equal(projected.version, 1);
+  assert.deepEqual(base.notes, []);
+  await updateIncident(base.id, { status: 'resolved' }, 'backend', projected);
+  const [first, second] = getSyncQueue();
+  assert.equal(second.baseVersion, 1);
+  markQueueItemConflict(first.queueId, { serverIncident: { ...base, version: 2 } });
+  const [shown] = overlaySyncQueue([base]);
+  assert.equal(shown._syncStatus, 'conflict');
+  assert.equal(shown._queueId, first.queueId);
+  assert.deepEqual(shown.notes, ['Field']);
+});
+
+test('field choices retain safe edits and record the reviewed version in history', async () => {
+  const { sent, item } = simulateSync({ assigned_to: 'A', status: 'resolved', severity: 'high' },
+    n => n === 1 ? conflict(2, { assigned_to: 'B', status: 'escalated' }) :
+      { status: 'applied', incident: { ...base, version: 3, assigned_to: 'B', status: 'resolved', severity: 'high' } });
+  await processSyncQueue();
+  const choices = { assigned_to: 'server', status: 'local' };
+  await resolveConflict(item.queueId, 'fields', choices, 2);
+  assert.deepEqual(sent[1].changes, { status: 'resolved', severity: 'high', operation_id: sent[1].operation_id });
+  const [entry] = getSyncHistory()[0].resolutions;
+  assert.equal(entry.reviewedVersion, 2);
+  assert.deepEqual(entry.choices, choices);
 });
