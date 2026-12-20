@@ -74,7 +74,6 @@ _STATION_PUB_HEX = _STATION_PUBLIC_KEY.public_bytes(
 _evidence_store: dict[str, dict[str, Any]] = {}
 _custodial_ledgers: dict[str, list[dict[str, Any]]] = {}
 _raw_payloads: dict[str, str | bytes] = {}
- feat/568-evidence-revalidation
 _original_hashes: dict[str, str] = {}
 _verification_history: dict[str, list[dict[str, Any]]] = {}
 
@@ -814,7 +813,6 @@ def init_defaults():
             for item in DEFAULT_SAMPLE_EVIDENCE:
                 _ingest_internal(dict(item))
 
- feat/568-evidence-revalidation
 def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
     now = _now_ms()
     e_id = data.get("id") or f"EVID-{time.strftime('%Y%m%d', time.gmtime(now / 1000))}-{next(_evidence_counter)}"
@@ -1624,7 +1622,6 @@ def verify_evidence_integrity(
 ) -> dict[str, Any]:
     """Revalidate evidence without modifying its original ingestion metadata."""
     with _lock:
- feat/568-evidence-revalidation
         item = _evidence_store.get(evidence_id)
         if not item:
             return {"verified": False, "error": "Evidence item not found"}
@@ -1757,7 +1754,6 @@ def verify_evidence_integrity(
             "tamper_status": (
                 "AUTHENTIC / UNALTERED"
                 if overall
- feat/568-evidence-revalidation
                 else f"FAILED: {broken_step or payload_error or status}"
             ),
             "verification_status": status,
@@ -2158,7 +2154,6 @@ def reset(seed_defaults: bool | None = None):
         _evidence_store.clear()
         _custodial_ledgers.clear()
         _raw_payloads.clear()
-feat/568-evidence-revalidation
         _original_hashes.clear()
         _verification_history.clear()
         init_defaults()
