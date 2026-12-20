@@ -1,0 +1,10 @@
+﻿{
+  "schema_version": 1,
+  "sbom_format": "SPDX-2.3",
+  "blocked_licenses": [],
+  "minimum_severity": "high",
+  "require_package_versions": true,
+  "require_package_identifiers": true,
+  "require_pinned_python_dependencies": false,
+  "exceptions_file": "policy/exceptions.json"
+}

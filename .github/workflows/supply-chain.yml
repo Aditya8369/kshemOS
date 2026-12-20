@@ -1,0 +1,157 @@
+name: Supply Chain Security
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: supply-chain-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    name: Dependency vulnerability review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+
+  sbom-policy:
+    name: Generate and validate SBOM
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate SPDX SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: sbom.spdx.json
+          artifact-name: kshemOS-sbom
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate SBOM policy
+        run: |
+          python scripts/supply_chain_policy.py \
+            --sbom sbom.spdx.json \
+            --policy policy/supply-chain-policy.json \
+            --exceptions policy/exceptions.json
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v4
+        with:
+          name: supply-chain-sbom
+          path: sbom.spdx.json
+          retention-days: 90
+
+  release-attestation:
+    name: Build and attest release candidate
+    if: github.event_name == 'release'
+    needs: sbom-policy
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build production frontend
+        run: npm run build --workspace frontend
+
+      - name: Generate release SBOM
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: spdx-json
+          output-file: sbom.spdx.json
+          artifact-name: release-sbom
+
+      - name: Validate release SBOM
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run release policy
+        run: |
+          python scripts/supply_chain_policy.py \
+            --sbom sbom.spdx.json \
+            --policy policy/supply-chain-policy.json \
+            --exceptions policy/exceptions.json
+
+      - name: Assemble release package
+        run: |
+          mkdir -p release-package/backend release-package/frontend
+          cp -r backend/app release-package/backend/
+          cp -r frontend/dist release-package/frontend/
+          cp package.json package-lock.json LICENSE README.md release-package/
+          cp frontend/package.json frontend/package-lock.json release-package/frontend/
+          cp backend/requirements.txt backend/requirements-dev.txt release-package/backend/
+          cp sbom.spdx.json release-package/
+          cd release-package
+          zip -r ../kshemOS-${{ github.event.release.tag_name }}.zip .
+
+      - name: Generate SHA-256 checksum
+        run: |
+          sha256sum kshemOS-${{ github.event.release.tag_name }}.zip \
+            > kshemOS-${{ github.event.release.tag_name }}.zip.sha256
+
+      - name: Attest release provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: kshemOS-${{ github.event.release.tag_name }}.zip
+
+      - name: Attest release SBOM
+        uses: actions/attest@v4
+        with:
+          subject-path: kshemOS-${{ github.event.release.tag_name }}.zip
+          sbom-path: sbom.spdx.json
+
+      - name: Attach artifacts to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ github.event.release.tag_name }}" "kshemOS-${{ github.event.release.tag_name }}.zip" "kshemOS-${{ github.event.release.tag_name }}.zip.sha256" sbom.spdx.json --repo "${{ github.repository }}"
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kshemOS-${{ github.event.release.tag_name }}
+          path: |
+            kshemOS-${{ github.event.release.tag_name }}.zip
+            kshemOS-${{ github.event.release.tag_name }}.zip.sha256
+            sbom.spdx.json
+          retention-days: 90

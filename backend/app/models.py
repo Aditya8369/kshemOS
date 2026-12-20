@@ -269,6 +269,10 @@ class Incident(BaseModel):
         default=None,
         description="Acoustic syndicate voiceprint fingerprint match details and repeat caller cross-links",
     )
+    triage: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Automated risk assessment, contributing factors, and override history",
+    )
 
 
 class IncidentCreateRequest(BaseModel):
@@ -439,7 +443,7 @@ class TriageScoreRequest(BaseModel):
 class SeverityOverrideRequest(BaseModel):
     new_severity: Literal["low", "medium", "high", "critical"]
     reason: str
-    officer_id: str
+    officer_id: Optional[str] = None
 
 
 class IncidentTriageResponse(BaseModel):

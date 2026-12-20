@@ -5,6 +5,8 @@ import {
   AVAILABLE_ZONES,
   AVAILABLE_TOPICS,
   DEFAULT_SEED_SUBSCRIBERS,
+  fetchRestrictedSubscribersApi,
+  dispatchAdvisoryToSubscribersApi,
 } from './advisorySubscriptionStore.js';
 
 describe('AdvisorySubscriptionStore & Public Advisory Subscriptions (Issue #43)', () => {
@@ -102,6 +104,36 @@ describe('AdvisorySubscriptionStore & Public Advisory Subscriptions (Issue #43)'
     assert.ok(summary.by_channel.email >= 2);
     assert.ok(summary.by_channel.in_app >= 2);
     assert.ok(summary.by_area['Central Zone'] >= 1);
+  });
+
+  it('restricted subscribers + dispatch send the officer bearer, never an invented badge', async () => {
+    const sessionStore = new Map([['kshemos.officer-api-token', 'officer-token-123']]);
+    const sessionStorage = {
+      getItem: (k) => sessionStore.get(k) ?? null,
+      setItem: (k, v) => sessionStore.set(k, String(v)),
+      removeItem: (k) => sessionStore.delete(k),
+    };
+
+    const calls = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (url, options = {}) => {
+      calls.push({ url, options });
+      return { ok: true, status: 200, json: async () => [] };
+    };
+    globalThis.sessionStorage = sessionStorage;
+
+    try {
+      await fetchRestrictedSubscribersApi();
+      assert.equal(calls[0].options.headers.Authorization, 'Bearer officer-token-123');
+      assert.equal(calls[0].options.headers['X-Officer-Badge'], undefined);
+
+      await dispatchAdvisoryToSubscribersApi('ADV-1');
+      assert.equal(calls[1].options.headers.Authorization, 'Bearer officer-token-123');
+      assert.equal(calls[1].options.method, 'POST');
+    } finally {
+      globalThis.fetch = originalFetch;
+      delete globalThis.sessionStorage;
+    }
   });
 });
 

@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.services.upi_parser import inspect_upi_payload
 
@@ -8,6 +8,14 @@ router = APIRouter(prefix="/api/upi", tags=["UPI & QR Inspector"])
 
 class UpiInspectRequest(BaseModel):
     payload: str = Field(..., min_length=3, max_length=2048)
+
+    @field_validator("payload")
+    @classmethod
+    def strip_and_validate_payload(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 3:
+            raise ValueError("UPI payload must contain at least 3 non-whitespace characters")
+        return cleaned
 
 
 class UpiFlag(BaseModel):
@@ -25,6 +33,7 @@ class UpiParsedFields(BaseModel):
     merchant_code: str | None = None
     mode: str | None = None
     org_id: str | None = None
+    currency: str | None = None
 
 
 class UpiInspectResponse(BaseModel):

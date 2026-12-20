@@ -236,3 +236,229 @@ def audit_currency_batch(
         "report": report,
         "html": _render_seizure_log_html(report),
     }
+
+
+# ---------------------------------------------------------------------------
+# Cross-Case Serial-Range Index & Print-Batch Heatmap Correlation
+# ---------------------------------------------------------------------------
+
+SERIAL_SCAN_INDEX: list[dict] = [
+    {
+        "normalized_serial": "9AC 440125",
+        "prefix": "9AC",
+        "numeric_part": 440125,
+        "denomination": 500,
+        "case_id": "CASE-2026-PUNE-041",
+        "station_id": "PS-PUNE-EOU-01",
+        "station_name": "Pune Economic Offences Wing",
+        "scanned_at": "2026-12-01T11:20:00Z",
+    },
+    {
+        "normalized_serial": "9AC 440128",
+        "prefix": "9AC",
+        "numeric_part": 440128,
+        "denomination": 500,
+        "case_id": "CASE-2026-THANE-019",
+        "station_id": "PS-THANE-CYB-02",
+        "station_name": "Thane Cyber & Cash Forensics",
+        "scanned_at": "2026-12-03T15:45:00Z",
+    },
+    {
+        "normalized_serial": "2BN 781450",
+        "prefix": "2BN",
+        "numeric_part": 781450,
+        "denomination": 500,
+        "case_id": "CASE-2026-SURAT-008",
+        "station_id": "PS-SURAT-EOU-03",
+        "station_name": "Surat Crime Branch",
+        "scanned_at": "2026-12-05T09:10:00Z",
+    },
+    {
+        "normalized_serial": "4KD 112205",
+        "prefix": "4KD",
+        "numeric_part": 112205,
+        "denomination": 200,
+        "case_id": "CASE-2026-MUM-112",
+        "station_id": "PS-MUM-BKC-01",
+        "station_name": "Mumbai BKC Cyber Unit",
+        "scanned_at": "2026-12-07T18:30:00Z",
+    },
+    {
+        "normalized_serial": "7PL 550112",
+        "prefix": "7PL",
+        "numeric_part": 550112,
+        "denomination": 100,
+        "case_id": "CASE-2026-DEL-077",
+        "station_id": "PS-DEL-IFSO-01",
+        "station_name": "Delhi IFSO Special Cell",
+        "scanned_at": "2026-12-09T14:05:00Z",
+    },
+]
+
+
+def cross_correlate_serial_batch(
+    notes: list[dict],
+    case_id: str = "CASE-CURRENT-BATCH",
+    station_id: str = "PS-LOCAL-DESK",
+    station_name: str = "Local Field Seizure Desk",
+    record_to_index: bool = True,
+) -> dict:
+    """
+    Cross-correlate a batch of scanned currency notes against previously scanned
+    serial numbers, prefixes, denominations, and station IDs.
+    Returns duplicate matches, sequential gap anomalies, linked case IDs, and
+    a denomination/prefix print-batch heatmap.
+    """
+    now_iso = datetime.now(timezone.utc).isoformat()
+    duplicate_matches: list[dict] = []
+    linked_case_ids: set[str] = set()
+    prefix_groups: dict[tuple[int, str], list[dict]] = {}
+
+    for idx, entry in enumerate(notes, start=1):
+        raw_serial = str(entry.get("serial_number", "")).strip()
+        denom = int(entry.get("denomination") or 500)
+        norm = _normalize_serial(raw_serial)
+        match = SERIAL_PATTERN.match(norm.replace(" ", ""))
+        if not match:
+            continue
+
+        prefix, num_str = match.groups()
+        num_val = int(num_str)
+
+        # 1. Check against historical index for exact serial duplicates
+        for hist in SERIAL_SCAN_INDEX:
+            if hist["normalized_serial"] == norm and hist["denomination"] == denom:
+                if hist["case_id"] != case_id:
+                    linked_case_ids.add(hist["case_id"])
+                duplicate_matches.append({
+                    "batch_index": idx,
+                    "normalized_serial": norm,
+                    "denomination": denom,
+                    "matched_case_id": hist["case_id"],
+                    "matched_station_id": hist["station_id"],
+                    "matched_station_name": hist["station_name"],
+                    "previously_scanned_at": hist["scanned_at"],
+                })
+
+        # Group by (denomination, prefix) for sequential gap & heatmap analysis
+        key = (denom, prefix)
+        prefix_groups.setdefault(key, []).append({
+            "normalized_serial": norm,
+            "numeric_part": num_val,
+            "source": "current_batch",
+            "case_id": case_id,
+            "station_id": station_id,
+        })
+
+    # Include historical entries for the same (denom, prefix) to detect cross-case sequential gaps
+    for (denom, prefix), group_items in prefix_groups.items():
+        for hist in SERIAL_SCAN_INDEX:
+            if hist["denomination"] == denom and hist["prefix"] == prefix:
+                group_items.append({
+                    "normalized_serial": hist["normalized_serial"],
+                    "numeric_part": hist["numeric_part"],
+                    "source": "historical_index",
+                    "case_id": hist["case_id"],
+                    "station_id": hist["station_id"],
+                })
+                if hist["case_id"] != case_id:
+                    linked_case_ids.add(hist["case_id"])
+
+    # 2. Detect sequential gap anomalies & build denomination/prefix cluster heatmap
+    sequential_gap_anomalies: list[dict] = []
+    heatmap_clusters: list[dict] = []
+
+    for (denom, prefix), items in sorted(prefix_groups.items(), key=lambda x: (-len(x[1]), x[0][0], x[0][1])):
+        sorted_items = sorted(items, key=lambda x: x["numeric_part"])
+        nums = [x["numeric_part"] for x in sorted_items]
+        cases_in_cluster = sorted({x["case_id"] for x in sorted_items})
+        stations_in_cluster = sorted({x["station_id"] for x in sorted_items})
+
+        # Check consecutive gaps <= 10 (tight print-batch clustering) or identical numeric parts
+        tight_pairs = 0
+        for i in range(1, len(sorted_items)):
+            gap = sorted_items[i]["numeric_part"] - sorted_items[i - 1]["numeric_part"]
+            if 0 < gap <= 10:
+                tight_pairs += 1
+                sequential_gap_anomalies.append({
+                    "denomination": denom,
+                    "prefix": prefix,
+                    "serial_a": sorted_items[i - 1]["normalized_serial"],
+                    "serial_b": sorted_items[i]["normalized_serial"],
+                    "gap": gap,
+                    "cross_case": sorted_items[i - 1]["case_id"] != sorted_items[i]["case_id"],
+                    "cases": sorted({sorted_items[i - 1]["case_id"], sorted_items[i]["case_id"]}),
+                    "detail": f"Tight sequential proximity (gap={gap}) in {denom}-INR {prefix} series.",
+                })
+
+        # Check known counterfeit range overlap
+        known_hit = any(
+            ks["denomination"] == denom
+            and ks["prefix"] == prefix
+            and any(ks["range_start"] <= n <= ks["range_end"] for n in nums)
+            for ks in KNOWN_COUNTERFEIT_SERIES
+        )
+
+        # Compute cluster risk intensity (0 - 100)
+        intensity = min(
+            100,
+            (len(sorted_items) * 15)
+            + (tight_pairs * 20)
+            + (25 if len(cases_in_cluster) > 1 else 0)
+            + (30 if known_hit else 0),
+        )
+        risk_tier = "CRITICAL" if intensity >= 75 else "HIGH" if intensity >= 45 else "MODERATE"
+
+        heatmap_clusters.append({
+            "denomination": denom,
+            "prefix": prefix,
+            "note_count": len(sorted_items),
+            "current_batch_count": sum(1 for x in sorted_items if x["source"] == "current_batch"),
+            "historical_count": sum(1 for x in sorted_items if x["source"] == "historical_index"),
+            "range_min": f"{prefix} {min(nums):06d}",
+            "range_max": f"{prefix} {max(nums):06d}",
+            "linked_cases": cases_in_cluster,
+            "station_ids": stations_in_cluster,
+            "known_counterfeit_series_hit": known_hit,
+            "intensity_score": intensity,
+            "risk_tier": risk_tier,
+        })
+
+    # 3. Optionally record current batch into SERIAL_SCAN_INDEX
+    if record_to_index:
+        existing_keys = {(h["normalized_serial"], h["denomination"], h["case_id"]) for h in SERIAL_SCAN_INDEX}
+        for entry in notes:
+            raw_serial = str(entry.get("serial_number", "")).strip()
+            denom = int(entry.get("denomination") or 500)
+            norm = _normalize_serial(raw_serial)
+            match = SERIAL_PATTERN.match(norm.replace(" ", ""))
+            if not match:
+                continue
+            prefix, num_str = match.groups()
+            key = (norm, denom, case_id)
+            if key not in existing_keys:
+                SERIAL_SCAN_INDEX.append({
+                    "normalized_serial": norm,
+                    "prefix": prefix,
+                    "numeric_part": int(num_str),
+                    "denomination": denom,
+                    "case_id": case_id,
+                    "station_id": station_id,
+                    "station_name": station_name,
+                    "scanned_at": now_iso,
+                })
+                existing_keys.add(key)
+
+    return {
+        "correlated_at": now_iso,
+        "case_id": case_id,
+        "station_id": station_id,
+        "total_notes_checked": len(notes),
+        "duplicate_matches_count": len(duplicate_matches),
+        "duplicate_matches": duplicate_matches,
+        "sequential_gap_anomalies_count": len(sequential_gap_anomalies),
+        "sequential_gap_anomalies": sequential_gap_anomalies,
+        "linked_case_ids": sorted(linked_case_ids),
+        "heatmap_clusters": heatmap_clusters,
+        "index_size": len(SERIAL_SCAN_INDEX),
+    }

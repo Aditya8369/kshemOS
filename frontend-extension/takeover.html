@@ -67,6 +67,43 @@
     .btn-killswitch:hover {
       background: #ef4444;
     }
+    .voice-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .btn-voice {
+      background: rgba(56, 189, 248, 0.15);
+      border: 1px solid #38bdf8;
+      color: #e0f2fe;
+      font-weight: 600;
+      font-size: 13px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .btn-voice:hover:not(:disabled) {
+      background: rgba(56, 189, 248, 0.28);
+    }
+    .btn-voice:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    :focus-visible {
+      outline: 3px solid #38bdf8;
+      outline-offset: 2px;
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      border: 0;
+    }
     .footer {
       display: flex;
       justify-content: space-between;
@@ -80,28 +117,34 @@
   </style>
 </head>
 <body>
-  <div class="card">
+  <main class="card" role="alertdialog" aria-labelledby="takeover-heading" aria-describedby="takeover-desc">
     <div class="header">
-      <div style="font-size: 40px;">🚨</div>
+      <div style="font-size: 40px;" aria-hidden="true">🚨</div>
       <div>
         <div class="badge">KSHEMOS THREAT MESH // DECLARATIVE NET REQUEST BLOCK</div>
-        <h1>Warning: Fake Bank Portal Detected by kshemOS</h1>
+        <h1 id="takeover-heading">Warning: Fake Bank Portal Detected by kshemOS</h1>
       </div>
     </div>
-    <p>
+    <p id="takeover-desc">
       This connection was terminated because the destination domain matches an active phishing campaign or fake bank lookalike registered in kshemOS's Takedown Database.
     </p>
     <p>
       If you entered any passwords, card details, or Aadhaar OTPs prior to this warning, trigger the emergency financial killswitch immediately.
     </p>
+    <div class="voice-controls" role="group" aria-label="Spoken warning controls">
+      <button type="button" id="btn-read-warning" class="btn-voice">🔊 Read Warning Aloud</button>
+      <button type="button" id="btn-stop-warning" class="btn-voice" disabled>⏹ Stop Reading</button>
+    </div>
+    <div id="sr-status" class="sr-only" aria-live="polite"></div>
     <a href="http://localhost:5173/?view=emergency-killswitch" class="btn-killswitch">
-      ⚡ ACTIVATE EMERGENCY KILL-SWITCH (Freeze Cards & Lock Aadhaar)
+      ⚡ ACTIVATE EMERGENCY KILL-SWITCH (Freeze Cards &amp; Lock Aadhaar)
     </a>
-    <div class="footer">
+    <footer class="footer">
       <span>Helpline: <strong>1930</strong></span>
       <span>Universal AePS Block: <strong>*99*99*1#</strong></span>
       <span>kshemOS Takedown Mesh</span>
-    </div>
-  </div>
+    </footer>
+  </main>
+  <script type="module" src="takeover.js"></script>
 </body>
 </html>

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
     CAMPAIGN_CATEGORIES,
     SAMPLE_REPUTATION_QUERIES,
+    fetchTrendingBackend,
     listTrendingLocally,
     lookupReputationLocally,
     normalizeIdentifier,
@@ -53,6 +54,17 @@ export default function ReputationLookupCard() {
             if (!active) return;
             setRecord(initial);
             setTrending(topList);
+            if (API_BASE) {
+                try {
+                    const backendTrending = await fetchTrendingBackend(5);
+                    if (active && backendTrending.length > 0) {
+                        setTrending(backendTrending);
+                        setEngineMode("backend");
+                    }
+                } catch {
+                    // Keep local trending when backend is unavailable.
+                }
+            }
         }
         init();
         return () => {
@@ -133,6 +145,11 @@ export default function ReputationLookupCard() {
                     setRecord(updated);
                     setEngineMode("backend");
                     setStatusNote("SHA-256 hash report recorded in live registry.");
+                    try {
+                        setTrending(await fetchTrendingBackend(5));
+                    } catch {
+                        // Trending refresh is best-effort; report already recorded.
+                    }
                     setReporting(false);
                     return;
                 }

@@ -16,6 +16,59 @@ let _threatCache = {
   threatDomains: [],
 };
 
+// Per-tab detected phishing state (cleared when tab closes or navigates)
+const _tabThreats = {};
+const _recentSpokenAlerts = new Map();
+const ALERT_DEDUP_WINDOW_MS = 8000;
+const SETTINGS_KEY = 'kshemosAccessibilitySettings';
+
+function formatBackgroundThreatMessage(data = {}) {
+  const host = data.hostname ? `Suspicious website detected: ${data.hostname}.` : 'A suspicious website has been detected.';
+  const brand = data.impersonatedBrand ? ` This page appears to impersonate ${data.impersonatedBrand}.` : '';
+  const risks =
+    Array.isArray(data.detectedRisks) && data.detectedRisks.length > 0
+      ? ` Flagged because it requests sensitive credentials: ${data.detectedRisks.join(', ')}.`
+      : '';
+  return (
+    `Security warning from kshemOS Citizen Digital Safety Guardian. ${host}${brand}${risks} ` +
+    'Do not enter any card PIN, CVV, NetBanking password, or Aadhaar OTP. ' +
+    'Close this tab immediately or use the Emergency Kill-Switch.'
+  );
+}
+
+function speakWithChromeTts(text, options = {}) {
+  if (!chrome.tts || typeof chrome.tts.speak !== 'function' || !text) return false;
+
+  const dedupKey = options.dedupKey || '';
+  if (!options.force && dedupKey) {
+    const now = Date.now();
+    const prev = _recentSpokenAlerts.get(dedupKey);
+    if (prev && now - prev < ALERT_DEDUP_WINDOW_MS) {
+      return false;
+    }
+    _recentSpokenAlerts.set(dedupKey, now);
+  }
+
+  chrome.storage.local.get([SETTINGS_KEY], (res) => {
+    const settings = (res && res[SETTINGS_KEY]) || {};
+    const rate = Number(settings.speechRate);
+    const ttsOpts = {
+      lang: settings.preferredLanguage || 'en-IN',
+      rate: Number.isFinite(rate) ? Math.min(2.0, Math.max(0.5, rate)) : 1.0,
+      enqueue: false,
+    };
+    if (settings.selectedVoice) {
+      ttsOpts.voiceName = settings.selectedVoice;
+    }
+    try {
+      chrome.tts.speak(text, ttsOpts);
+    } catch (err) {
+      console.warn('[kshemOS Guardian] chrome.tts.speak failed:', err);
+    }
+  });
+  return true;
+}
+
 // 1. Synchronize DeclarativeNetRequest Rules from kshemOS Backend
 async function syncDeclarativeRules() {
   let data = null;
@@ -128,12 +181,80 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 
   if (request.action === 'PHISHING_PORTAL_DETECTED') {
     console.warn('[kshemOS Guardian Alert] Phishing portal detected:', request.data);
+    const tabId = sender.tab?.id;
+    if (tabId !== undefined) {
+      _tabThreats[tabId] = {
+        ...(request.data || {}),
+        detectedAt: Date.now(),
+      };
+    }
     // Optionally create badge or notification
     if (chrome.action && chrome.action.setBadgeText) {
-      chrome.action.setBadgeText({ text: '!', tabId: sender.tab?.id });
-      chrome.action.setBadgeBackgroundColor({ color: '#ef4444', tabId: sender.tab?.id });
+      chrome.action.setBadgeText({ text: '!', tabId });
+      chrome.action.setBadgeBackgroundColor({ color: '#ef4444', tabId });
     }
+
+    // Auto-read critical warning only when Voice Mode & Auto-Read are explicitly enabled
+    chrome.storage.local.get([SETTINGS_KEY], (res) => {
+      const settings = (res && res[SETTINGS_KEY]) || {};
+      if (settings.voiceModeEnabled === true && settings.autoReadCriticalWarnings !== false) {
+        const msg = formatBackgroundThreatMessage(request.data || {});
+        const host = request.data?.hostname || 'unknown';
+        speakWithChromeTts(msg, { dedupKey: `phish:${host}` });
+      }
+    });
+
     sendResponse({ status: 'ACKNOWLEDGED' });
     return true;
   }
+
+  if (request.action === 'GET_TAB_THREAT_STATE') {
+    const tabId = request.tabId;
+    chrome.storage.local.get(['threatCache'], (result) => {
+      const cache = result.threatCache || _threatCache;
+      sendResponse({
+        status: 'OK',
+        cache,
+        tabThreat: tabId !== undefined ? _tabThreats[tabId] || null : null,
+      });
+    });
+    return true;
+  }
+
+  if (request.action === 'SPEAK_SECURITY_ALERT') {
+    const msg = request.text || formatBackgroundThreatMessage(request.data || {});
+    const spoken = speakWithChromeTts(msg, {
+      force: Boolean(request.force),
+      dedupKey: request.dedupKey || '',
+    });
+    sendResponse({ status: spoken ? 'SPEAKING' : 'UNAVAILABLE' });
+    return true;
+  }
+
+  if (request.action === 'STOP_SECURITY_ALERT') {
+    if (chrome.tts && typeof chrome.tts.stop === 'function') {
+      try {
+        chrome.tts.stop();
+      } catch {}
+    }
+    sendResponse({ status: 'STOPPED' });
+    return true;
+  }
 });
+
+if (chrome.tabs && chrome.tabs.onRemoved) {
+  chrome.tabs.onRemoved.addListener((tabId) => {
+    delete _tabThreats[tabId];
+  });
+}
+
+if (chrome.tabs && chrome.tabs.onUpdated) {
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+    if (changeInfo.url) {
+      delete _tabThreats[tabId];
+      if (chrome.action && chrome.action.setBadgeText) {
+        chrome.action.setBadgeText({ text: '', tabId });
+      }
+    }
+  });
+}

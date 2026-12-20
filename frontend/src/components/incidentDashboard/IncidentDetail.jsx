@@ -327,6 +327,162 @@ function IncidentActions({ incident, onUpdate }) {
   );
 }
 
+
+function RiskAssessmentPanel({ incident }) {
+  const assessment = incident.triage;
+  const [severity, setSeverity] = useState('high');
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState('');
+
+  async function submitOverride(event) {
+    event.preventDefault();
+    if (!reason.trim() || saving) return;
+
+    setSaving(true);
+    setFeedback('');
+
+    try {
+      const response = await fetch(
+        `/api/triage/${encodeURIComponent(incident.id)}/override`,
+        {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            new_severity: severity,
+            reason: reason.trim(),
+          }),
+        }
+      );
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.detail || 'Unable to save severity override.');
+      }
+
+      setReason('');
+      setFeedback('Override saved. Refresh the incident to view the updated assessment.');
+    } catch (error) {
+      setFeedback(error.message || 'Override failed.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="mt-4 rounded-xl border border-[var(--navy-line)] bg-[var(--navy)]/50 p-3 min-w-0">
+      <h4 className="text-xs font-mono uppercase tracking-widest text-[var(--saffron)] mb-3">
+        Automated Risk Assessment
+      </h4>
+
+      {!assessment ? (
+        <p className="text-sm text-[var(--mist)]">
+          No risk assessment is available yet. Submit incident factors through the triage scoring API to generate one.
+        </p>
+      ) : (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="rounded-lg bg-[var(--ink)] p-2">
+              <p className="text-xs text-[var(--mist)]">Risk score</p>
+              <p className="text-xl font-semibold text-white">{assessment.risk_score}/100</p>
+            </div>
+            <div className="rounded-lg bg-[var(--ink)] p-2">
+              <p className="text-xs text-[var(--mist)]">Queue priority</p>
+              <p className="text-xl font-semibold text-white">{assessment.priority_score}/100</p>
+            </div>
+            <div className="rounded-lg bg-[var(--ink)] p-2">
+              <p className="text-xs text-[var(--mist)]">Calculated</p>
+              <p className="text-lg font-semibold text-white capitalize">{assessment.calculated_severity}</p>
+            </div>
+            <div className="rounded-lg bg-[var(--ink)] p-2">
+              <p className="text-xs text-[var(--mist)]">Current</p>
+              <p className="text-lg font-semibold text-white capitalize">{assessment.current_severity}</p>
+            </div>
+          </div>
+
+          {assessment.is_overridden && (
+            <p className="text-xs text-[var(--saffron)]">
+              Manual severity override is active. Automated scoring remains visible.
+            </p>
+          )}
+
+          <div>
+            <p className="text-xs text-[var(--mist)] mb-1">Contributing factors</p>
+            <div className="space-y-1">
+              {Object.entries(assessment.factors || {}).map(([name, value]) => (
+                <div key={name} className="flex justify-between gap-3 text-sm">
+                  <span className="text-[var(--mist)] capitalize">{name.replaceAll('_', ' ')}</span>
+                  <span className="text-white">{value == null ? 'Missing' : `${value}/100`}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {assessment.missing_factors?.length > 0 && (
+            <p className="text-xs text-amber-300">
+              Incomplete data: {assessment.missing_factors.join(', ')}
+            </p>
+          )}
+
+          <div>
+            <p className="text-xs text-[var(--mist)] mb-1">Why this score?</p>
+            <ul className="list-disc list-inside text-sm text-white/90 space-y-1">
+              {(assessment.rationale || []).map((item, index) => (
+                <li key={`${index}-${item}`} className="break-words">{item}</li>
+              ))}
+            </ul>
+          </div>
+
+          {assessment.history?.length > 0 && (
+            <details className="text-sm">
+              <summary className="cursor-pointer text-[var(--saffron)]">Scoring and override history ({assessment.history.length})</summary>
+              <ul className="mt-2 space-y-2">
+                {assessment.history.slice().reverse().map((entry, index) => (
+                  <li key={`${entry.timestamp}-${index}`} className="border-l border-[var(--navy-line)] pl-2">
+                    <p className="text-white">{entry.action_type}: {entry.previous_severity || 'new'} ? {entry.new_severity}</p>
+                    <p className="text-xs text-[var(--mist)]">{entry.reason}</p>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+
+          <form onSubmit={submitOverride} className="border-t border-[var(--navy-line)] pt-3 space-y-2">
+            <p className="text-xs font-mono uppercase tracking-widest text-[var(--saffron)]">Supervisor severity override</p>
+            <select
+              value={severity}
+              onChange={(event) => setSeverity(event.target.value)}
+              className="w-full rounded-lg bg-[var(--ink)] border border-[var(--navy-line)] p-2 text-sm text-white"
+              aria-label="Override severity"
+            >
+              {['low', 'medium', 'high', 'critical'].map((value) => (
+                <option key={value} value={value}>{value.toUpperCase()}</option>
+              ))}
+            </select>
+            <textarea
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+              placeholder="Reason for override (required)"
+              required
+              rows={2}
+              className="w-full rounded-lg bg-[var(--ink)] border border-[var(--navy-line)] p-2 text-sm text-white"
+            />
+            <button
+              type="submit"
+              disabled={saving || !reason.trim()}
+              className="rounded-full bg-[var(--saffron)] px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+            >
+              {saving ? 'Saving...' : 'Apply override'}
+            </button>
+            {feedback && <p role="status" className="text-xs text-[var(--mist)]">{feedback}</p>}
+          </form>
+        </div>
+      )}
+    </section>
+  );
+}
+
 // Main incident detail component.
 export default function IncidentDetail({
   incident,
@@ -335,11 +491,13 @@ export default function IncidentDetail({
   onUpdate,
   onOpenConflict,
   onOpenOutbox,
+  analystToken = '',
 }) {
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [ring, setRing] = useState(null);
+  const [ringStatus, setRingStatus] = useState('idle');
 
   // Look up fraud ring information when an account is linked.
   useEffect(() => {
@@ -347,16 +505,31 @@ export default function IncidentDetail({
 
     setRing(null);
 
-    if (incident.linked_account) {
-      lookupFraudRing(incident.linked_account).then(
-        (r) => !cancelled && setRing(r)
-      );
+    if (incident.linked_account && analystToken.trim()) {
+      setRingStatus('loading');
+      lookupFraudRing(incident.linked_account, analystToken)
+        .then((r) => {
+          if (!cancelled) {
+            setRing(r);
+            setRingStatus('loaded');
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setRing(null);
+            setRingStatus('error');
+          }
+        });
+    } else if (incident.linked_account) {
+      setRingStatus('auth-required');
+    } else {
+      setRingStatus('idle');
     }
 
     return () => {
       cancelled = true;
     };
-  }, [incident.linked_account]);
+  }, [incident.linked_account, analystToken]);
 
   // Generate AI-assisted case summary.
   async function summarize() {
@@ -614,6 +787,8 @@ export default function IncidentDetail({
         </div>
       )}
 
+      <RiskAssessmentPanel incident={incident} />
+
       {/* Field Responder Quick Actions */}
       <FieldResponderBar incident={incident} onUpdate={onUpdate} />
 
@@ -766,6 +941,14 @@ export default function IncidentDetail({
                 Connected: {ring.connected_accounts.join(', ') || 'none'}
               </div>
             </div>
+          ) : ringStatus === 'auth-required' ? (
+            <p className="text-sm text-[var(--mist)]">
+              Enter the analyst token in the Fraud Graph panel to load ring data.
+            </p>
+          ) : ringStatus === 'error' ? (
+            <p className="text-sm text-[var(--mist)]">
+              Fraud-graph lookup failed. Check the analyst token and retry.
+            </p>
           ) : (
             <p className="text-sm text-[var(--mist)]">
               Loading fraud-graph data…

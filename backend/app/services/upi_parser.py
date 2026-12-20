@@ -1,3 +1,4 @@
+import re
 from urllib.parse import parse_qs, unquote, urlparse
 
 SENSITIVE_KEYWORDS = {
@@ -59,6 +60,43 @@ OFFICIAL_IMPERSONATION_TERMS = {
 
 COLLECT_MODES = {"01", "03", "04", "05"}
 
+# Concatenated forms scammers actually use, matched as whole tokens so
+# short terms ("ed", "tax", "gov") do not fire inside unrelated words
+# such as "ahmed", "reddy" or "taxi".
+_COMPOUND_TOKENS = {
+    "incometax", "taxrefund", "taxdesk", "cybercell", "cybercrime",
+    "policestation", "refunddesk", "supportdesk", "govindia",
+    "government", "kycupdate", "kycverification", "accountblocked",
+    "accountsuspended", "claimrefund",
+}
+
+_VPA_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,}@[a-z][a-z0-9]{1,}$")
+_AMOUNT_RE = re.compile(r"^\d+(\.\d{1,2})?$")
+
+
+def _matched_terms(text: str, terms) -> list[str]:
+    """Match terms on token boundaries, not raw substrings.
+
+    A term matches a whole token, a known compound token, or — for
+    terms of 4+ characters — a token it prefixes/suffixes
+    ("refunddesk", "cybercell", "blocked"). Short terms such as "ed"
+    and "tax" only match whole tokens/compounds, so ordinary payees
+    like "ahmed.reddy" or "taxi.service" are not flagged.
+    """
+    tokens = [t for t in re.split(r"[^a-z0-9]+", text.lower()) if t]
+    matched = []
+    for term in terms:
+        for token in tokens:
+            if token == term or (term in token and token in _COMPOUND_TOKENS):
+                matched.append(term)
+                break
+            if len(term) >= 4 and (
+                token.startswith(term) or token.endswith(term)
+            ):
+                matched.append(term)
+                break
+    return matched
+
 
 def _first_param(params: dict[str, list[str]], key: str) -> str:
     values = params.get(key) or params.get(key.upper()) or []
@@ -92,9 +130,28 @@ def inspect_upi_payload(raw_payload: str) -> dict:
     mode = _first_param(params, "mode")
     orgid = _first_param(params, "orgid")
     url_param = _first_param(params, "url")
+    currency = _first_param(params, "cu")
+    duplicate_keys = sorted({
+        key.lower() for key, values in params.items() if len(values) > 1
+    })
 
     risk_score = 0
     flags = []
+
+    if duplicate_keys:
+        risk_score += 30
+        flags.append({
+            "code": "DUPLICATE_PARAMETER",
+            "severity": "high",
+            "title": "Duplicate Payment Parameters",
+            "detail": (
+                "Parameters appear more than once ("
+                + ", ".join(duplicate_keys)
+                + "). Different UPI apps resolve duplicates differently, "
+                "so the payee/amount inspected here may not be the one "
+                "that gets paid."
+            ),
+        })
 
     if intent == "collect" or mode in COLLECT_MODES:
         risk_score += 35
@@ -108,7 +165,7 @@ def inspect_upi_payload(raw_payload: str) -> dict:
     handle = pa.split("@", 1)[1] if "@" in pa else ""
     vpa_user = pa.split("@", 1)[0] if "@" in pa else pa
 
-    if not pa or "@" not in pa:
+    if not pa or not _VPA_RE.match(pa):
         risk_score += 25
         flags.append({
             "code": "INVALID_VPA",
@@ -118,9 +175,7 @@ def inspect_upi_payload(raw_payload: str) -> dict:
         })
 
     combined_identity = f"{vpa_user} {pn}".lower()
-    impersonated = [
-        term for term in OFFICIAL_IMPERSONATION_TERMS if term in combined_identity
-    ]
+    impersonated = _matched_terms(combined_identity, OFFICIAL_IMPERSONATION_TERMS)
     if impersonated and (handle in PERSONAL_HANDLES or not mc or mc == "0000"):
         risk_score += 35
         flags.append({
@@ -130,8 +185,7 @@ def inspect_upi_payload(raw_payload: str) -> dict:
             "detail": f"Uses official terms ({', '.join(sorted(set(impersonated)))}) without a verified merchant code.",
         })
 
-    note_lower = tn.lower()
-    matched_lures = [kw for kw in SENSITIVE_KEYWORDS if kw in note_lower]
+    matched_lures = _matched_terms(tn, SENSITIVE_KEYWORDS)
     if matched_lures:
         risk_score += 30
         flags.append({
@@ -143,7 +197,11 @@ def inspect_upi_payload(raw_payload: str) -> dict:
 
     if am:
         try:
+            if not _AMOUNT_RE.match(am):
+                raise ValueError("amount is not a plain positive decimal")
             amount_val = float(am)
+            if amount_val <= 0:
+                raise ValueError("amount must be positive")
             if amount_val >= 10000:
                 risk_score += 20
                 flags.append({
@@ -166,8 +224,17 @@ def inspect_upi_payload(raw_payload: str) -> dict:
                 "code": "MALFORMED_AMOUNT",
                 "severity": "medium",
                 "title": "Invalid Amount Formatting",
-                "detail": f"Non-numeric amount parameter detected: {am}",
+                "detail": f"Amount is not a plain positive amount with at most 2 decimal places: {am}",
             })
+
+    if currency and currency.upper() != "INR":
+        risk_score += 20
+        flags.append({
+            "code": "NON_INR_CURRENCY",
+            "severity": "medium",
+            "title": "Non-INR Currency in UPI Payload",
+            "detail": f"UPI settles in INR; this payload requests {currency.upper()}, which no genuine domestic UPI QR should do.",
+        })
 
     if url_param and not url_param.lower().startswith("https://"):
         risk_score += 15
@@ -207,6 +274,7 @@ def inspect_upi_payload(raw_payload: str) -> dict:
             "merchant_code": mc or None,
             "mode": mode or None,
             "org_id": orgid or None,
+            "currency": currency or None,
         },
         "flags": flags,
     }

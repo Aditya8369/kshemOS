@@ -148,14 +148,13 @@ def get_evidence_content_bytes(
     if raw_bytes is None:
         raise HTTPException(status_code=404, detail="Evidence not found")
 
-    if log_download:
-        evidence_service.log_custodial_action(
-            evidence_id=evidence_id,
-            action="DOWNLOAD",
-            officer_badge_id=principal.officer_id,
-            officer_name=principal.officer_id,
-            details="Verified evidence bytes retrieved.",
-        )
+    evidence_service.log_custodial_action(
+        evidence_id=evidence_id,
+        action="DOWNLOAD",
+        officer_badge_id=principal.officer_id,
+        officer_name=principal.officer_id,
+        details="Verified evidence bytes retrieved.",
+    )
 
     return Response(
         content=raw_bytes,
@@ -246,9 +245,47 @@ def verify_integrity(
 ):
     _get_authorized_evidence(evidence_id, principal)
     result = evidence_service.verify_evidence_integrity(evidence_id)
+    evidence_service.log_custodial_action(
+        evidence_id=evidence_id,
+        action="INTEGRITY_VERIFICATION",
+        officer_badge_id=principal.officer_id,
+        officer_name=principal.officer_id,
+        details=(
+            "Evidence integrity verification completed: "
+            + ("passed." if result.get("verified") else "failed.")
+        ),
+    )
     if not result.get("verified") and result.get("error"):
         raise HTTPException(status_code=404, detail=result["error"])
     return result
+
+
+@router.get("/items/{evidence_id}/verification-history")
+def get_verification_history(evidence_id: str):
+    """Return previous integrity verification results for an evidence item."""
+    item = evidence_service.get_evidence(evidence_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Evidence item not found")
+    return evidence_service.get_evidence_verification_history(evidence_id)
+
+
+@router.post("/cases/{case_id}/revalidate")
+def revalidate_case_evidence(
+    case_id: str,
+    initiated_by: str = Query("OFF-ADMIN", description="Authorizing officer"),
+):
+    """Manually revalidate all evidence associated with a case."""
+    if not evidence_service.list_evidence(case_id=case_id):
+        raise HTTPException(
+            status_code=404,
+            detail="No evidence found for this case",
+        )
+
+    return evidence_service.revalidate_case_evidence(
+        case_id=case_id,
+        initiated_by=initiated_by,
+        trigger="admin",
+    )
 
 
 @router.get("/forensic-bundle", response_model=ForensicExportBundle)
@@ -413,4 +450,36 @@ def bind_tsa_timestamp_endpoint(
         return evidence_service.bind_pending_tsa_timestamp(evidence_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
+
+
+@router.get("/cases/{case_id}/verify-integrity")
+def verify_case_integrity_endpoint(
+    case_id: str,
+    principal: Principal = Depends(get_current_principal),
+):
+    """
+    Recompute and validate every exhibit's SHA-256 hash against the immutable audit chain.
+    """
+    _require_case_access(case_id, principal)
+    return evidence_service.verify_case_evidence_integrity(case_id)
+
+
+@router.get("/cases/{case_id}/court-bundle")
+def download_case_court_bundle_endpoint(
+    case_id: str,
+    principal: Principal = Depends(get_current_principal),
+):
+    """
+    Assemble exhibits, JSON manifest, custody log, and Section 63 BSA certificate
+    into a downloadable ZIP archive.
+    """
+    _require_case_access(case_id, principal)
+    zip_bytes = evidence_service.build_case_court_bundle_zip(case_id)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="Court_Bundle_{case_id}.zip"',
+        },
+    )
 

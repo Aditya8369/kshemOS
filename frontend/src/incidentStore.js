@@ -16,6 +16,7 @@
 
  */
 
+import { officerAuthHeaders, promptForOfficerToken, clearOfficerToken } from './officerAuth.js';
 import { analyzeScamTranscript } from './ruleEngine.js';
 
 import {
@@ -64,27 +65,15 @@ const INCIDENTS_KEY = 'kshemos.incidents.v1';
 const STAFFING_KEY = 'kshemos.staffing.v1';
 
 const CACHE_KEY = 'kshemos.cache.incidents.v2';
-const OFFICER_API_TOKEN_KEY = 'kshemos.officer-api-token';
 
 export const INCIDENTS_CHANGED_EVENT = 'kshemos:incidents-changed';
 
 const BACKEND_RETRY_MS = 15 * 1000;
 
 let backendDownUntil = 0;
-let authPromptShown = false;
 
 function getOfficerApiToken() {
-  if (typeof window === 'undefined') return '';
-
-  let token = window.sessionStorage.getItem(OFFICER_API_TOKEN_KEY)?.trim() || '';
-  if (!token && !authPromptShown) {
-    authPromptShown = true;
-    token = window.prompt('Enter the Officer API bearer token')?.trim() || '';
-    if (token) {
-      window.sessionStorage.setItem(OFFICER_API_TOKEN_KEY, token);
-    }
-  }
-  return token;
+  return promptForOfficerToken();
 }
 
 async function backendRequest(path, options = {}) {
@@ -103,11 +92,8 @@ async function backendRequest(path, options = {}) {
 
   });
 
-  if (res.status === 401) {
-    if (token) {
-      window.sessionStorage.removeItem(OFFICER_API_TOKEN_KEY);
-      authPromptShown = false;
-    }
+  if (res.status === 401 && token) {
+    clearOfficerToken();
   }
 
   if (!(res.headers.get('content-type') || '').includes('application/json')) {
@@ -712,4 +698,102 @@ export async function setRegionStaffing(region, officersOnDuty, source) {
   });
 
 }
+
+const WS_CURSOR_KEY = 'kshemos.ws_last_seq.v1';
+
+function readCursorMap() {
+  try {
+    const raw = globalThis.sessionStorage?.getItem(WS_CURSOR_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeCursor(channel, seq) {
+  try {
+    const map = readCursorMap();
+    map[channel] = seq;
+    globalThis.sessionStorage?.setItem(WS_CURSOR_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage quota or SSR errors.
+  }
+}
+
+export function getLastStreamSeq(channel = 'incidents:all') {
+  const map = readCursorMap();
+  const val = map[channel];
+  return Number.isInteger(val) && val >= 0 ? val : 0;
+}
+
+export function applyRealtimeIncidentEvent(event, { onResync } = {}) {
+  if (!event || typeof event !== 'object') return false;
+  if (event.type === 'resync_required') {
+    onResync?.(event);
+    return false;
+  }
+
+  const channel = event.channel || 'incidents:all';
+  if (Number.isInteger(event.seq)) {
+    const prev = getLastStreamSeq(channel);
+    if (event.seq <= prev) return false;
+    writeCursor(channel, event.seq);
+  }
+
+  const payload = event.payload || {};
+  const incidentId = payload.incident_id;
+  if (!incidentId) return false;
+
+  const cached = readCache();
+  if (cached && Array.isArray(cached.incidents)) {
+    const idx = cached.incidents.findIndex((i) => i.id === incidentId);
+    if (idx !== -1) {
+      const patch = {};
+      if (payload.new_severity || payload.severity) {
+        patch.severity = payload.new_severity || payload.severity;
+      }
+      if (payload.status) patch.status = payload.status;
+      if (payload.assigned_to !== undefined) patch.assigned_to = payload.assigned_to;
+      if (payload.version !== undefined) patch.version = payload.version;
+      const next = [...cached.incidents];
+      next[idx] = { ...next[idx], ...patch };
+      writeCache({ ...cached, incidents: next });
+      globalThis.dispatchEvent?.(new Event(INCIDENTS_CHANGED_EVENT));
+      return true;
+    }
+  }
+  return false;
+}
+
+export async function syncCrdtOperations(operations = []) {
+  return backendRequest('/api/incidents/crdt-sync', {
+    method: 'POST',
+    body: JSON.stringify({ operations }),
+  });
+}
+
+export function connectIncidentRealtimeStream(
+  channel = 'incidents:all',
+  { WebSocketImpl = globalThis.WebSocket, onEvent, onResync } = {},
+) {
+  if (!WebSocketImpl) return null;
+  const lastSeq = getLastStreamSeq(channel);
+  const httpBase = BASE_URL.replace(/\/+$/, '');
+  const wsBase = httpBase
+    ? httpBase.replace(/^http/i, 'ws')
+    : 'ws://localhost';
+  const url = `${wsBase}/api/ws-pubsub/ws/${encodeURIComponent(channel)}?last_seq=${lastSeq}`;
+  const socket = new WebSocketImpl(url);
+  socket.onmessage = (msg) => {
+    try {
+      const parsed = typeof msg.data === 'string' ? JSON.parse(msg.data) : msg.data;
+      applyRealtimeIncidentEvent(parsed, { onResync });
+      onEvent?.(parsed);
+    } catch {
+      // Ignore malformed stream frame.
+    }
+  };
+  return socket;
+}
+
 

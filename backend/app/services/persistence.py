@@ -14,6 +14,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Float,
     Index,
     Integer,
     JSON,
@@ -30,6 +31,31 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship,
 
 class Base(DeclarativeBase):
     pass
+
+
+class SecurityEventRecord(Base):
+    __tablename__ = "security_events"
+
+    event_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class SecurityCampaignRecord(Base):
+    __tablename__ = "security_campaigns"
+
+    campaign_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class SecurityEventAuditRecord(Base):
+    __tablename__ = "security_event_audit"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
 class ReportRecord(Base):
@@ -65,6 +91,358 @@ class GuardianAlertRecord(Base):
     __table_args__ = (Index("ix_guardian_alerts_owner_created", "citizen_id", "created_at"),)
 
 
+class UrlAnalysisRecord(Base):
+    """Persist authenticated URL phishing and reputation analysis history."""
+
+    __tablename__ = "url_analyses"
+    __table_args__ = (
+        Index("ix_url_analyses_user_created", "user_subject", "created_at"),
+        Index("ix_url_analyses_domain", "domain"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_subject: Mapped[str] = mapped_column(String(128), nullable=False)
+    normalized_url: Mapped[str] = mapped_column(Text, nullable=False)
+    domain: Mapped[str] = mapped_column(String(255), nullable=False)
+    risk_score: Mapped[int] = mapped_column(Integer, nullable=False)
+    risk_level: Mapped[str] = mapped_column(String(32), nullable=False)
+    findings: Mapped[list] = mapped_column(JSON, nullable=False)
+    reputation_summary: Mapped[dict] = mapped_column(JSON, nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class RecoveryJourneyRecord(Base):
+    """Persist cybercrime victim recovery journeys owned by authenticated citizens."""
+
+    __tablename__ = "recovery_journeys"
+    __table_args__ = (
+        Index("ix_recovery_journeys_user_created", "user_subject", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_subject: Mapped[str] = mapped_column(String(128), nullable=False)
+    incident_category: Mapped[str] = mapped_column(String(64), nullable=False)
+    incident_date: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    financial_loss_occurred: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    account_or_device_compromised: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    official_complaint_submitted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    complaint_reference_number: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    follow_up_date: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    summary_note: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    actions: Mapped[list["RecoveryActionRecord"]] = relationship(
+        back_populates="journey",
+        cascade="all, delete-orphan",
+        order_by="RecoveryActionRecord.sort_order",
+    )
+    notes: Mapped[list["RecoveryNoteRecord"]] = relationship(
+        back_populates="journey",
+        cascade="all, delete-orphan",
+        order_by="RecoveryNoteRecord.created_at.desc()",
+    )
+
+
+class RecoveryActionRecord(Base):
+    """Persist individual prioritized recovery actions within a recovery journey."""
+
+    __tablename__ = "recovery_actions"
+    __table_args__ = (
+        Index("ix_recovery_actions_journey_order", "journey_id", "sort_order"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    journey_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("recovery_journeys.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    action_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    priority: Mapped[str] = mapped_column(String(16), nullable=False)
+    category: Mapped[str] = mapped_column(String(40), nullable=False)
+    steps: Mapped[list] = mapped_column(JSON, nullable=False)
+    official_resource_label: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    official_resource_url: Mapped[Optional[str]] = mapped_column(String(300), nullable=True)
+    kshemos_view_key: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    kshemos_tool_label: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
+
+    journey: Mapped["RecoveryJourneyRecord"] = relationship(back_populates="actions")
+
+
+class RecoveryNoteRecord(Base):
+    """Persist user follow-up notes within a recovery journey."""
+
+    __tablename__ = "recovery_notes"
+    __table_args__ = (
+        Index("ix_recovery_notes_journey_created", "journey_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    journey_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("recovery_journeys.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    note_text: Mapped[str] = mapped_column(String(1000), nullable=False)
+    follow_up_date: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    journey: Mapped["RecoveryJourneyRecord"] = relationship(back_populates="notes")
+
+
+class CyberbullyingCaseRecord(Base):
+    """Persist cyberbullying and digital extortion cases owned by authenticated citizens."""
+
+    __tablename__ = "cyberbullying_cases"
+    __table_args__ = (
+        Index("ix_cyberbullying_cases_user_created", "user_subject", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_subject: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="active", nullable=False)
+    recovery_journey_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    incidents: Mapped[list["CyberbullyingIncidentRecord"]] = relationship(
+        back_populates="case",
+        cascade="all, delete-orphan",
+        order_by="CyberbullyingIncidentRecord.created_at",
+    )
+    evidence_items: Mapped[list["CyberbullyingEvidenceRecord"]] = relationship(
+        back_populates="case",
+        cascade="all, delete-orphan",
+        order_by="CyberbullyingEvidenceRecord.created_at.desc()",
+    )
+
+
+class CyberbullyingIncidentRecord(Base):
+    """Persist individual chronological incidents within a cyberbullying/extortion case."""
+
+    __tablename__ = "cyberbullying_incidents"
+    __table_args__ = (
+        Index("ix_cyberbullying_incidents_case_created", "case_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("cyberbullying_cases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    platform: Mapped[str] = mapped_column(String(80), nullable=False)
+    incident_date: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    account_handle: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    ai_classification: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    case: Mapped["CyberbullyingCaseRecord"] = relationship(back_populates="incidents")
+
+
+class CyberbullyingEvidenceRecord(Base):
+    """Persist private evidence metadata linked to the Digital Evidence Vault."""
+
+    __tablename__ = "cyberbullying_evidence"
+    __table_args__ = (
+        Index("ix_cyberbullying_evidence_case_created", "case_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("cyberbullying_cases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    incident_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    vault_artifact_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    sha256_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    case: Mapped["CyberbullyingCaseRecord"] = relationship(back_populates="evidence_items")
+
+
+class ImpersonationCaseRecord(Base):
+    """Persist cross-platform digital identity impersonation cases."""
+
+    __tablename__ = "impersonation_cases"
+    __table_args__ = (
+        Index("ix_impersonation_cases_user_created", "user_subject", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_subject: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    reference_display_name: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    reference_username: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    reference_bio: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="new", nullable=False)
+    platform_report_reference: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    profiles: Mapped[list["ImpersonationProfileRecord"]] = relationship(
+        back_populates="case",
+        cascade="all, delete-orphan",
+        order_by="ImpersonationProfileRecord.created_at",
+    )
+    evidence_items: Mapped[list["ImpersonationEvidenceRecord"]] = relationship(
+        back_populates="case",
+        cascade="all, delete-orphan",
+        order_by="ImpersonationEvidenceRecord.created_at.desc()",
+    )
+
+
+class ImpersonationProfileRecord(Base):
+    """Persist suspicious profiles linked to an impersonation case."""
+
+    __tablename__ = "impersonation_profiles"
+    __table_args__ = (
+        Index("ix_impersonation_profiles_case", "case_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("impersonation_cases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    platform: Mapped[str] = mapped_column(String(40), nullable=False)
+    profile_url: Mapped[str] = mapped_column(String(500), nullable=False)
+    username: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    display_name: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    bio: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    access_status: Mapped[str] = mapped_column(String(32), default="public", nullable=False)
+    similarity_result: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    risk_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    risk_level: Mapped[str] = mapped_column(String(16), default="Low", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    case: Mapped["ImpersonationCaseRecord"] = relationship(back_populates="profiles")
+
+
+class ImpersonationEvidenceRecord(Base):
+    """Persist evidence metadata linked to the Digital Evidence Vault."""
+
+    __tablename__ = "impersonation_evidence"
+    __table_args__ = (
+        Index("ix_impersonation_evidence_case", "case_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    case_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("impersonation_cases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    profile_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    vault_artifact_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    sha256_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    evidence_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_url: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    notes: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    case: Mapped["ImpersonationCaseRecord"] = relationship(back_populates="evidence_items")
+
+
+class ThreatIndicatorRecord(Base):
+    """Persist privacy-preserving threat intelligence indicators."""
+
+    __tablename__ = "threat_indicators"
+    __table_args__ = (
+        UniqueConstraint("fingerprint", name="uq_threat_indicators_fingerprint"),
+        Index("ix_threat_indicators_status_expiry", "status", "expires_at"),
+        Index("ix_threat_indicators_verification", "verification_status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64), nullable=False)
+    indicator_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    value_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.5)
+    verification_status: Mapped[str] = mapped_column(String(16), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False)
+    source: Mapped[str] = mapped_column(String(100), nullable=False)
+    publisher: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    expires_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    revoked_at: Mapped[Optional[int]] = mapped_column(BigInteger, nullable=True)
+
+
 class IDCounter(Base):
     __tablename__ = "id_counters"
 
@@ -92,6 +470,38 @@ class SyncOperationRecord(Base):
     operation_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False)
     applied_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class CFCFRMSOutboxRecord(Base):
+    """Persistent CFCFRMS (1930) outbox dispatch jobs and bank liaison acknowledgments."""
+
+    __tablename__ = "cfcfrms_outbox_jobs"
+    __table_args__ = (
+        Index("ix_cfcfrms_outbox_status_retry", "status", "next_retry_at"),
+    )
+
+    job_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    acknowledgement_no: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    incident_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING")  # PENDING, ACKNOWLEDGED, RETRYING, DLQ
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    next_retry_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    liaison_ack: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
 
 
 class EvidenceBlobRecord(Base):
@@ -211,6 +621,27 @@ class EvidenceCustodyEventRecord(Base):
     evidence: Mapped["EvidenceRecord"] = relationship(
         back_populates="custody_events",
     )
+
+
+class IncidentDomainEventRecord(Base):
+    """Transactional domain-event outbox written alongside incident/triage/CRDT commits."""
+
+    __tablename__ = "incident_domain_events"
+    __table_args__ = (
+        Index("ix_incident_domain_events_channel_id", "channel", "id"),
+        Index("ix_incident_domain_events_incident", "incident_id", "id"),
+    )
+
+    id: Mapped[int] = mapped_column(
+        Integer().with_variant(BigInteger(), "postgresql"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    channel: Mapped[str] = mapped_column(String(128), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    incident_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
 
 
 _DATABASE_BACKENDS = {"postgres", "postgresql", "sqlite", "db", "database"}

@@ -1,5 +1,5 @@
 import time
-from app.services.scam_detection import analyze_scam_transcript
+from app.services.scam_detection import analyze_transcript as analyze_scam_transcript
 
 BENCHMARK_TEST_SUITE = [
     {

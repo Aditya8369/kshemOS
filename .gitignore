@@ -11,3 +11,13 @@ backend/response_teams.db*
 
 # Backend virtual environment
 backend/venv/
+
+# Chrome extension generated metadata
+_metadata/
+# Generated local synthetic datasets
+.local-synthetic/
+backend/.local-synthetic/
+
+# SQLite databases
+*.sqlite3
+*.db

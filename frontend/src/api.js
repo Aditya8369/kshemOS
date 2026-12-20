@@ -1,5 +1,6 @@
 import emailjs from '@emailjs/browser';
 
+import { officerAuthHeaders } from './officerAuth.js';
 import {
   analyzeScamTranscript as analyzeLocally,
   askCitizenAssistantLocally,
@@ -101,6 +102,18 @@ const EMAILJS_TEMPLATE_ID =
 const EMAILJS_PUBLIC_KEY =
   import.meta.env.VITE_EMAILJS_PUBLIC_KEY || '';
 
+export function getOfficerAuthHeaders() {
+  return officerAuthHeaders();
+}
+
+export async function authorizedFetch(url, options = {}) {
+  const headers = {
+    ...getOfficerAuthHeaders(),
+    ...(options.headers || {}),
+  };
+  return fetch(url, { ...options, headers });
+}
+
 async function handle(res) {
   if (!res.ok) {
     let detail = res.statusText;
@@ -112,7 +125,17 @@ async function handle(res) {
       // Ignore JSON parsing errors.
     }
 
-    throw new Error(detail);
+    const retryAfter = res.headers?.get?.('Retry-After');
+    if (res.status === 429 && retryAfter) {
+      detail = `${detail} (Retry after ${retryAfter}s)`;
+    }
+
+    const error = new Error(detail);
+    error.status = res.status;
+    if (retryAfter) {
+      error.retryAfter = Number(retryAfter);
+    }
+    throw error;
   }
 
   return res.json();
@@ -150,18 +173,14 @@ export async function scanCurrencyImage(file) {
   return handle(response);
 }
 
-export async function lookupFraudRing(accountId) {
+export async function lookupFraudRing(accountId, analystToken) {
   const normalizedAccountId = String(accountId ?? '').trim();
 
   if (!normalizedAccountId) {
     throw new Error('Account ID is required');
   }
 
-  const response = await fetch(
-    `${BASE_URL.replace(/\/+$/, '')}/api/graph/ring/${encodeURIComponent(normalizedAccountId)}`
-  );
-
-  return handle(response);
+  return graphReviewRequest(`/ring/${encodeURIComponent(normalizedAccountId)}`, analystToken);
 }
 
 // ======================================================
@@ -716,41 +735,64 @@ export {
   JURISDICTION_REGION_MAP,
 } from './incidentNotificationStore.js';
 
-export async function fetchIncidentNotificationsApi() {
-  const state = defaultIncidentNotificationStore.getState();
+import {
+  fetchIncidentNotificationsBackend,
+  fetchNotificationDirectoryBackend,
+  updateOfficerPreferencesBackend,
+  retryIncidentNotificationBackend,
+  dispatchIncidentNotificationBackend,
+} from './incidentNotificationStore.js';
 
-  return {
-    notifications: state.notifications,
-    ...state.stats,
-  };
+export async function fetchIncidentNotificationsApi() {
+  try {
+    return await fetchIncidentNotificationsBackend();
+  } catch {
+    const state = defaultIncidentNotificationStore.getState();
+    return {
+      notifications: state.notifications,
+      ...state.stats,
+    };
+  }
 }
 
 export async function fetchNotificationDirectoryApi() {
-  return defaultIncidentNotificationStore.getState().officers;
+  try {
+    return await fetchNotificationDirectoryBackend();
+  } catch {
+    return defaultIncidentNotificationStore.getState().officers;
+  }
 }
 
 export async function updateOfficerPreferencesApi(officerId, preferences) {
-  return defaultIncidentNotificationStore.updateOfficerPreferences(
-    officerId,
-    preferences
-  );
+  try {
+    return await updateOfficerPreferencesBackend(officerId, preferences);
+  } catch {
+    return defaultIncidentNotificationStore.updateOfficerPreferences(
+      officerId,
+      preferences
+    );
+  }
 }
 
 export async function retryIncidentNotificationApi(notificationId) {
   try {
-    const notification =
-      defaultIncidentNotificationStore.retryNotification(notificationId);
+    return await retryIncidentNotificationBackend(notificationId);
+  } catch {
+    try {
+      const notification =
+        defaultIncidentNotificationStore.retryNotification(notificationId);
 
-    return {
-      success: notification.delivery_status === 'delivered',
-      notification,
-      message: notification.delivery_status,
-    };
-  } catch (error) {
-    return {
-      success: false,
-      message: error.message,
-    };
+      return {
+        success: notification.delivery_status === 'delivered',
+        notification,
+        message: notification.delivery_status,
+      };
+    } catch (error) {
+      return {
+        success: false,
+        message: error.message,
+      };
+    }
   }
 }
 
@@ -761,20 +803,24 @@ export async function dispatchIncidentNotificationApi(
   actorId = null,
   nowMs = Date.now()
 ) {
-  const notifications =
-    defaultIncidentNotificationStore.dispatchNotifications(
-      incident,
-      eventType,
-      previousAssignedTo,
-      actorId,
-      nowMs
-    );
+  try {
+    return await dispatchIncidentNotificationBackend(incident.id, eventType);
+  } catch {
+    const notifications =
+      defaultIncidentNotificationStore.dispatchNotifications(
+        incident,
+        eventType,
+        previousAssignedTo,
+        actorId,
+        nowMs
+      );
 
-  return {
-    success: true,
-    notifications,
-    count: notifications.length,
-  };
+    return {
+      success: true,
+      notifications,
+      count: notifications.length,
+    };
+  }
 }
 
 // ======================================================
@@ -921,6 +967,8 @@ import {
   defaultMuleFreezeStore,
   parseFinancialEntities as parseFinancialEntitiesLocal,
   evaluateMuleRisk as evaluateMuleRiskLocal,
+  normalizeParseResponse,
+  normalizeStatsResponse,
 } from './muleFreezeStore.js';
 
 export async function parseFinancialEntitiesApi(text) {
@@ -930,7 +978,7 @@ export async function parseFinancialEntitiesApi(text) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
     });
-    if (res.ok) return await res.json();
+    if (res.ok) return normalizeParseResponse(await res.json());
   } catch {
     // Fallback to local
   }
@@ -1020,7 +1068,7 @@ export async function revokeMuleFreezeApi(freezeId, revokingOfficerBadgeId, revo
 export async function fetchMuleFreezeStatsApi() {
   try {
     const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/stats`);
-    if (res.ok) return await res.json();
+    if (res.ok) return normalizeStatsResponse(await res.json());
   } catch {
     // Fallback to local store
   }

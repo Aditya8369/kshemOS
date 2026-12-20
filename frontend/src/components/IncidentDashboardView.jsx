@@ -1,6 +1,7 @@
+import DetectionPerformancePanel from './DetectionPerformancePanel';
 import { useMemo, useRef, useState } from 'react';
 
-import { Clock, Inbox, Radio, WifiOff, ShieldAlert, Users, Network, ArrowRightLeft, X, Filter, RotateCcw } from 'lucide-react';
+import { Clock, Inbox, Radio, WifiOff, ShieldAlert, Users, Network, ArrowRightLeft, X, Filter, RotateCcw, Download } from 'lucide-react';
 import MutualAidRebalanceView from './jurisdiction/MutualAidRebalanceView';
 import IncidentNotificationConsole from './incidentDashboard/IncidentNotificationConsole';
 import { Mail } from 'lucide-react';
@@ -24,6 +25,7 @@ import {
   filterIncidents,
 
   getDashboardSnapshot,
+  incidentsToCsv,
 
 } from '../incidentDashboard';
 
@@ -44,6 +46,7 @@ import useIncidentFeed, { POLL_MS } from './incidentDashboard/useIncidentFeed';
 import { FilterChips, IncidentList } from './incidentDashboard/CaseList';
 
 import SyncStatusBanner from './incidentDashboard/SyncStatusBanner';
+import SecurityCampaignPanel from './incidentDashboard/SecurityCampaignPanel';
 
 import SyncQueueDrawer from './incidentDashboard/SyncQueueDrawer';
 
@@ -71,7 +74,7 @@ function FeedStatus({ source, now, error }) {
 
         <Clock size={12} aria-hidden="true" />
 
-        Updated {formatClock(now)} · refreshes every {POLL_MS / 1000}s
+        Updated {formatClock(now)} Â· refreshes every {POLL_MS / 1000}s
 
       </span>
 
@@ -107,7 +110,7 @@ function FeedStatus({ source, now, error }) {
 
           {live ? <Radio size={12} aria-hidden="true" /> : <WifiOff size={12} aria-hidden="true" />}
 
-          {live ? 'Live · HQ Synced Feed' : 'Field Mode · Local Cache Active'}
+          {live ? 'Live Â· HQ Synced Feed' : 'Field Mode Â· Local Cache Active'}
 
         </span>
 
@@ -121,7 +124,7 @@ function FeedStatus({ source, now, error }) {
 
 
 
-export default function IncidentDashboardView() {
+export default function IncidentDashboardView({ analystToken = '' }) {
 
   const { feed, error, now, refresh } = useIncidentFeed();
 
@@ -168,7 +171,7 @@ export default function IncidentDashboardView() {
 
       <p className="text-sm text-[var(--mist)] py-10 text-center">
 
-        {error ? `Could not load incidents: ${error}` : 'Connecting to the incident feed…'}
+        {error ? `Could not load incidents: ${error}` : 'Connecting to the incident feedâ€¦'}
 
       </p>
 
@@ -178,6 +181,21 @@ export default function IncidentDashboardView() {
 
 
 
+  function handleExportCsv() {
+    const csv = incidentsToCsv(visible);
+    const blob = new Blob(["\uFEFF", csv], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+
+    link.href = url;
+    link.download = `incidents-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   async function handleUpdate(id, changes, baseIncident = null) {
 
     try {
@@ -304,6 +322,7 @@ export default function IncidentDashboardView() {
     <div className="space-y-5">
 
       <FeedStatus source={feed.source} now={now} error={error} />
+      <DetectionPerformancePanel analystToken={analystToken} />
 
 
 
@@ -362,7 +381,7 @@ export default function IncidentDashboardView() {
                 {snapshot.coverage
                   .filter((c) => c.load_ratio >= 1.5)
                   .map((c) => `${c.region} (${Math.round(c.load_ratio * 100)}% load, ${c.weighted_load} pts)`)
-                  .join(' · ')} — Reinforcement from adjacent commands recommended.
+                  .join(' Â· ')} â€” Reinforcement from adjacent commands recommended.
               </div>
             </div>
           </div>
@@ -390,6 +409,8 @@ export default function IncidentDashboardView() {
 
       {/* Field Units Offline Sync & Connectivity Banner */}
 
+      <SecurityCampaignPanel />
+
       <SyncStatusBanner
 
         onOpenOutbox={() => setOutboxOpen(true)}
@@ -397,6 +418,17 @@ export default function IncidentDashboardView() {
         onOpenConflict={handleOpenConflict}
 
       />
+      <div className="flex justify-end">
+        <button
+          type="button"
+          onClick={handleExportCsv}
+          className="inline-flex items-center gap-2 rounded-lg border border-[var(--navy-line)] px-3 py-2 text-xs font-semibold text-[var(--cream)] hover:bg-white/5 transition-colors"
+          aria-label={`Export ${visible.length} visible incidents as CSV`}
+        >
+          <Download size={14} aria-hidden="true" />
+          Export CSV ({visible.length})
+        </button>
+      </div>
 
 
 
@@ -495,7 +527,7 @@ export default function IncidentDashboardView() {
 
             <p>
 
-              Reports filed through the Citizen Portal (Verify → File a report) appear here within{' '}
+              Reports filed through the Citizen Portal (Verify â†’ File a report) appear here within{' '}
 
               {POLL_MS / 1000} seconds, grouped by severity and region. Set how many officers are on duty in each
 
@@ -537,7 +569,7 @@ export default function IncidentDashboardView() {
 
           Load = severity-weighted open cases (critical {SEVERITY_WEIGHT.critical}, high {SEVERITY_WEIGHT.high}, medium{' '}
 
-          {SEVERITY_WEIGHT.medium}, low {SEVERITY_WEIGHT.low}) ÷ officers on duty × {CASE_CAPACITY_PER_OFFICER}. Trend
+          {SEVERITY_WEIGHT.medium}, low {SEVERITY_WEIGHT.low}) Ã· officers on duty Ã— {CASE_CAPACITY_PER_OFFICER}. Trend
 
           lines show the last 12 hours at current staffing.
 
@@ -611,6 +643,7 @@ export default function IncidentDashboardView() {
                     onUpdate={handleUpdate}
                     onOpenConflict={handleOpenConflict}
                     onOpenOutbox={() => setOutboxOpen(true)}
+                    analystToken={analystToken}
                   />
 
                 </div>
@@ -702,4 +735,3 @@ export default function IncidentDashboardView() {
   );
 
 }
-

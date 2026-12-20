@@ -3,7 +3,7 @@ import { useState, useMemo } from 'react';
 const TOOLBOX_ITEMS = [
   // === Original 15 tools ===
   { key: 'qr-guardian', title: 'QR Guardian', description: 'Inspect QR payment requests for suspicious UPI ids, merchant impersonation, and risky links.', accent: 'var(--saffron)' },
-  { key: 'link-shield', title: 'LinkShield', description: 'Check URLs for typosquatting, HTTPS issues, and common phishing patterns.', accent: 'var(--navy)' },
+  { key: 'link-shield', title: 'Scam Website & URL Checker (LinkShield)', description: 'Check URLs for lookalike domains, Punycode, HTTPS/TLS issues, redirect chains, and threat intelligence.', accent: 'var(--navy)' },
   { key: 'sms-analyzer', title: 'SMS Analyzer', description: 'Review SMS messages for urgency, payment pressure, and scam links.', accent: 'var(--alert)' },
   { key: 'phish-detect', title: 'PhishDetect', description: 'Analyze suspicious emails for spoofed senders, aggressive subjects, and risky links.', accent: 'var(--safe)' },
   { key: 'upi-fraud-shield', title: 'UPI Fraud Shield', description: 'Evaluate UPI payments for odd amounts, suspect handles, and unusual reasons.', accent: 'var(--caution)' },
@@ -74,6 +74,8 @@ const TOOLBOX_ITEMS = [
   { key: 'regional-threat-mesh', title: 'Regional Threat Mesh & Advisories', description: 'Localized geofenced threat alerts aggregated by pin code and circle with commander sign-off.', accent: 'var(--safe)' },
   { key: 'field-seizure', title: 'Field Seizure & Device Triage Companion', description: 'Ruggedized offline PWA for seized device intake, SHA-256 genesis receipts, and vault sync.', accent: 'var(--safe)' },
   { key: 'emergency-killswitch', title: 'Aadhaar Lock & Financial Kill-Switch', description: 'Instant bank freeze codes, *99# USSD block, Aadhaar biometric lock, and RBI Zero-Liability mitigation receipts.', accent: 'var(--alert)' },
+  { key: 'recovery-journey', title: 'Cybercrime Victim Recovery Journey & Tracker', description: 'Personalized post-incident recovery plan, 1930/NCRP guidance, and progress-tracking dashboard.', accent: 'var(--navy)' },
+  { key: 'cyberbullying-center', title: 'Cyberbullying & Digital Extortion Response Center', description: 'Document harassment, stalking, or blackmail, preserve Evidence Vault hashes, and draft complaints.', accent: 'var(--alert)' },
   { key: 'stage-inspector', title: 'Video Call Stage & Uniform Inspector', description: 'Analyze screenshots of suspicious video calls for synthetic blur, green-screen chroma fringes, perspective warps, and forged uniforms.', accent: 'var(--alert)' },
   { key: 'honeypot-simulator', title: 'Scam-Baiting Honeypot & Roleplay Simulator', description: 'Practice defending against adaptive Digital Arrest, KYC, Courier, and Task scam personas with live Tactic X-Ray tags and IOC harvesting.', accent: 'var(--alert)' },
 ];

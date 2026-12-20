@@ -12,6 +12,12 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.services import audit, incident_notifications
+from app.services.jwt_auth_ratelimit import (
+    AuthConfigError,
+    AuthTokenError,
+    jwt_auth_service,
+    rate_limiter,
+)
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -21,6 +27,18 @@ ROLE_LEVELS = {
     "commander": 3,
 }
 
+ROLE_RANKS = {
+    "citizen": 0,
+    "bank": 1,
+    "telecom": 1,
+    "responder": 1,
+    "officer": 1,
+    "supervisor": 2,
+    "commander": 3,
+    "command_officer": 3,
+    "admin": 4,
+}
+
 PERMISSION_MATRIX = {
     "citizen": {
         "citizen_reports": {"create"},
@@ -28,6 +46,26 @@ PERMISSION_MATRIX = {
     "officer": {
         "incidents": {"read", "create", "update", "sync"},
         "dpdp": {"sanitize", "pseudonymize", "request_unmask", "reveal"},
+        "triage": {"read", "score"},
+        "sla": {"read", "write"},
+        "graph_occ": {"read", "write"},
+        "cfcfrms": {"read", "write"},
+        "evidence_vault": {"read", "write", "verify"},
+        "merkle_affidavit": {"compile", "verify"},
+        "audit_ledger": {"read", "verify"},
+        "crdt": {"sync"},
+        "ws_pubsub": {"publish", "subscribe"},
+    },
+    "responder": {
+        "incidents": {"read", "create", "update", "sync"},
+        "triage": {"read", "score"},
+        "sla": {"read", "write"},
+        "graph_occ": {"read", "write"},
+        "cfcfrms": {"read", "write"},
+        "evidence_vault": {"read", "write", "verify"},
+        "merkle_affidavit": {"compile", "verify"},
+        "crdt": {"sync"},
+        "ws_pubsub": {"publish", "subscribe"},
     },
     "supervisor": {
         "incidents": {"read", "create", "update", "sync", "manage_staffing"},
@@ -35,6 +73,42 @@ PERMISSION_MATRIX = {
             "sanitize", "pseudonymize", "list_unmask",
             "review_unmask", "read_audit",
         },
+        "triage": {"read", "score", "override"},
+        "sla": {"read", "write"},
+        "graph_occ": {"read", "write"},
+        "cfcfrms": {"read", "write", "replay"},
+        "evidence_vault": {"read", "write", "verify"},
+        "merkle_affidavit": {"compile", "verify"},
+        "audit_ledger": {"read", "write", "verify"},
+        "crdt": {"sync"},
+        "ws_pubsub": {"publish", "subscribe"},
+        "auth": {"issue", "revoke"},
+    },
+    "commander": {
+        "incidents": {"read", "create", "update", "sync", "manage_staffing"},
+        "triage": {"read", "score", "override"},
+        "sla": {"read", "write"},
+        "graph_occ": {"read", "write"},
+        "cfcfrms": {"read", "write", "replay"},
+        "evidence_vault": {"read", "write", "verify"},
+        "merkle_affidavit": {"compile", "verify"},
+        "audit_ledger": {"read", "write", "verify"},
+        "crdt": {"sync"},
+        "ws_pubsub": {"publish", "subscribe"},
+        "auth": {"issue", "revoke"},
+    },
+    "command_officer": {
+        "incidents": {"read", "create", "update", "sync", "manage_staffing"},
+        "triage": {"read", "score", "override"},
+        "sla": {"read", "write"},
+        "graph_occ": {"read", "write"},
+        "cfcfrms": {"read", "write", "replay"},
+        "evidence_vault": {"read", "write", "verify"},
+        "merkle_affidavit": {"compile", "verify"},
+        "audit_ledger": {"read", "write", "verify"},
+        "crdt": {"sync"},
+        "ws_pubsub": {"publish", "subscribe"},
+        "auth": {"issue", "revoke"},
     },
     "bank": {
         "dpdp": {"sanitize", "pseudonymize"},
@@ -48,6 +122,16 @@ PERMISSION_MATRIX = {
             "sanitize", "pseudonymize", "list_unmask",
             "request_unmask", "review_unmask", "reveal", "read_audit",
         },
+        "triage": {"read", "score", "override"},
+        "sla": {"read", "write"},
+        "graph_occ": {"read", "write"},
+        "cfcfrms": {"read", "write", "replay"},
+        "evidence_vault": {"read", "write", "verify"},
+        "merkle_affidavit": {"compile", "verify"},
+        "audit_ledger": {"read", "write", "verify"},
+        "crdt": {"sync"},
+        "ws_pubsub": {"publish", "subscribe"},
+        "auth": {"issue", "revoke"},
     },
 }
 
@@ -67,6 +151,99 @@ class Principal:
     officer_id: str | None = None
     jurisdiction_id: str | None = None
     regions: tuple[str, ...] = ()
+    jti: str | None = None
+    auth_method: str = "token"
+    tenant_id: str | None = None
+    service_id: str | None = None
+
+
+def _looks_like_jwt(token: str) -> bool:
+    return token.count(".") == 2 and token.startswith("eyJ")
+
+
+def _jwt_principal(token: str) -> Principal:
+    try:
+        claims = jwt_auth_service.verify_token(token)
+    except AuthConfigError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=str(exc),
+        ) from exc
+    except AuthTokenError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(exc),
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+    role = claims.get("role")
+    sub = claims.get("sub")
+    if not isinstance(sub, str) or not sub.strip() or role not in ROLE_RANKS:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid JWT identity claims",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    allowed, _, retry_after = rate_limiter.check(f"jwt:{sub}")
+    if not allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Rate limit exceeded",
+            headers={"Retry-After": str(retry_after), "X-RateLimit-Remaining": "0"},
+        )
+
+    tenant_id = claims.get("tenant_id")
+    service_id = claims.get("service_id")
+    if (tenant_id is not None and (not isinstance(tenant_id, str) or not tenant_id.strip())) or (service_id is not None and (not isinstance(service_id, str) or not service_id.strip())):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid tenant or service identity claims", headers={"WWW-Authenticate": "Bearer"})
+
+    jurisdictions = claims.get("jurisdictions") or []
+    case_ids = claims.get("case_ids") or []
+    if (
+        not isinstance(jurisdictions, list)
+        or not all(isinstance(v, str) for v in jurisdictions)
+        or not isinstance(case_ids, list)
+        or not all(isinstance(v, str) for v in case_ids)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid JWT scope claims",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return Principal(
+        subject=sub.strip(),
+        role=role,
+        jurisdictions=frozenset(jurisdictions),
+        case_ids=frozenset(case_ids),
+        officer_id=sub.strip() if role != "citizen" else None,
+        jti=str(claims.get("jti")) if claims.get("jti") else None,
+        auth_method="jwt",
+        tenant_id=claims.get("tenant_id") if isinstance(claims.get("tenant_id"), str) else None,
+        service_id=claims.get("service_id") if isinstance(claims.get("service_id"), str) else None,
+    )
+
+
+def try_resolve_optional_principal(auth_header: str | None) -> Principal | None:
+    """Best-effort principal resolution for audit attribution without raising HTTP errors."""
+    if not auth_header or not isinstance(auth_header, str):
+        return None
+    parts = auth_header.split(" ", 1)
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        return None
+    creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=parts[1].strip())
+    if not creds.credentials:
+        return None
+    if _looks_like_jwt(creds.credentials):
+        try:
+            return _jwt_principal(creds.credentials)
+        except HTTPException:
+            return None
+    try:
+        return get_current_principal(creds)
+    except HTTPException:
+        return None
 
 
 def _deny(
@@ -155,6 +332,11 @@ def _access_principal(
             detail="Configured access identity is invalid",
         )
 
+    tenant_id = matched.get("tenant_id")
+    service_id = matched.get("service_id")
+    if (tenant_id is not None and (not isinstance(tenant_id, str) or not tenant_id.strip())) or (service_id is not None and (not isinstance(service_id, str) or not service_id.strip())):
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Configured tenant or service identity is invalid")
+
     jurisdictions = matched.get("jurisdictions", [])
     case_ids = matched.get("case_ids", [])
     if (
@@ -173,24 +355,39 @@ def _access_principal(
         role=role,
         jurisdictions=frozenset(jurisdictions),
         case_ids=frozenset(case_ids),
+        tenant_id=matched.get("tenant_id") if isinstance(matched.get("tenant_id"), str) else None,
+        service_id=matched.get("service_id") if isinstance(matched.get("service_id"), str) else None,
     )
 
 
 def resolve_principal(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> Principal:
-    """Resolve an upstream access token to its configured identity and scopes."""
+    """Resolve any accepted credential type (JWT, access token, officer token).
 
-    return _access_principal(credentials)
+    Parity with get_current_principal: previously this resolver skipped the
+    KSHEMOS_API_TOKENS fallback, so the officer token scored 200 on
+    get_current_principal routes but 503/401 on require_permission routes.
+    """
+
+    return get_current_principal(credentials)
 
 
 def get_current_principal(
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> Principal:
-    """Resolve either an upstream scoped token or a registered-officer token."""
+    """Resolve a signed JWT, upstream scoped token, or registered-officer token."""
 
     if credentials is None:
         _deny("Authentication is required", status.HTTP_401_UNAUTHORIZED)
+
+    if _looks_like_jwt(credentials.credentials):
+        try:
+            return _jwt_principal(credentials.credentials)
+        except HTTPException as exc:
+            if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+                _deny(str(exc.detail), status.HTTP_401_UNAUTHORIZED)
+            raise
 
     if os.getenv("KSHEMOS_ACCESS_TOKENS", ""):
         try:
@@ -308,6 +505,26 @@ def require_roles(*allowed_roles: str):
         role not in ROLE_LEVELS for role in allowed_roles
     ):
         raise ValueError("A valid allowed role is required")
+
+    def dependency(
+        principal: Principal = Depends(get_current_principal),
+    ) -> Principal:
+        if principal.role not in allowed_roles:
+            _deny(
+                "Insufficient role permissions",
+                status.HTTP_403_FORBIDDEN,
+                actor_id=principal.officer_id or principal.subject,
+                action="authorization_role_denied",
+            )
+        return principal
+
+    return dependency
+
+
+def require_principal_roles(*allowed_roles: str) -> Callable:
+    """Enforce verified role membership across all canonical KshemOS roles."""
+    if not allowed_roles or any(role not in ROLE_RANKS for role in allowed_roles):
+        raise ValueError("A valid role is required")
 
     def dependency(
         principal: Principal = Depends(get_current_principal),

@@ -41,6 +41,12 @@ class VersionedFraudGraphStore:
                 edges=copy.deepcopy(self._edges),
             )
 
+    def reset(self) -> None:
+        with self._lock:
+            self._version = 0
+            self._nodes.clear()
+            self._edges.clear()
+
     def add_edge_occ(
         self,
         *,
@@ -50,6 +56,9 @@ class VersionedFraudGraphStore:
         jurisdiction: str,
         case_id: str,
         expected_version: int | None = None,
+        confidence: float = 1.0,
+        source_engine: str = "manual",
+        observed_at: str | None = None,
     ) -> GraphSnapshot:
         """Atomically add nodes + edge if expected_version matches current version."""
         with self._lock:
@@ -77,10 +86,49 @@ class VersionedFraudGraphStore:
                     "relationship_type": relationship_type,
                     "jurisdiction": jurisdiction,
                     "case_id": case_id,
+                    "confidence": float(confidence),
+                    "source_engine": source_engine,
+                    "observed_at": observed_at,
                 }
             )
             self._version += 1
             return self.get_snapshot()
+
+    def add_edge_with_retry(
+        self,
+        *,
+        source: str,
+        target: str,
+        relationship_type: str,
+        jurisdiction: str,
+        case_id: str,
+        confidence: float = 1.0,
+        source_engine: str = "threat_pipeline",
+        observed_at: str | None = None,
+        max_retries: int = 8,
+    ) -> tuple[GraphSnapshot, int]:
+        """Optimistically add edge using current snapshot version with bounded CAS retry."""
+        retries = 0
+        for attempt in range(max_retries):
+            snap = self.get_snapshot()
+            try:
+                updated = self.add_edge_occ(
+                    source=source,
+                    target=target,
+                    relationship_type=relationship_type,
+                    jurisdiction=jurisdiction,
+                    case_id=case_id,
+                    expected_version=snap.version,
+                    confidence=confidence,
+                    source_engine=source_engine,
+                    observed_at=observed_at,
+                )
+                return updated, retries
+            except GraphVersionConflictError:
+                retries += 1
+                if attempt + 1 >= max_retries:
+                    raise
+        raise GraphVersionConflictError(-1, self._version)
 
     def project_subgraph(
         self,

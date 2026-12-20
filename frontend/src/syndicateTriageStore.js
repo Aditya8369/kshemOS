@@ -389,7 +389,8 @@ export function analyzeApkLocally(filename, contentTextOrBytes, incidentId = nul
 // Backend API Connectors
 // -----------------------------------------------------------------------------
 
-const API_BASE = '/api/syndicate-triage';
+const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
+const API_BASE = `${BASE_URL}/api/syndicate-triage`;
 
 export async function parseSyndicateChatApi(payload) {
   try {
@@ -589,7 +590,7 @@ export async function dispatchInboundWebhookApi(payload, hmacToken = DEFAULT_WEB
       headers['X-Webhook-Signature'] = hmacToken;
     }
 
-    const res = await fetch('/api/syndicate/webhook/inbound', {
+    const res = await fetch(`${BASE_URL}/api/syndicate/webhook/inbound`, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),

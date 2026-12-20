@@ -11,6 +11,9 @@ export default function PageHeader({
   description,
   badge,
   actions,
+  breadcrumbs,
+  onBack,
+  backLabel = 'Back',
   variant = 'card', // 'card' | 'hero' | 'tool' | 'officer' | 'unboxed'
   className = '',
   icon: Icon
@@ -61,6 +64,53 @@ export default function PageHeader({
       )}
 
       <div className="relative z-10 max-w-3xl space-y-2">
+        {/* Optional Back Button & Breadcrumb Navigation */}
+        {(onBack || (Array.isArray(breadcrumbs) && breadcrumbs.length > 0)) && (
+          <div className="flex flex-wrap items-center gap-3 pb-1">
+            {onBack && (
+              <button
+                type="button"
+                onClick={onBack}
+                className="inline-flex items-center gap-1.5 min-h-[44px] px-2.5 -ml-2.5 rounded-lg text-sm font-medium text-[var(--ink-muted)] hover:text-[var(--ink)] hover:bg-black/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--navy)] transition-colors"
+                aria-label={backLabel}
+              >
+                <span aria-hidden="true">&larr;</span>
+                <span>{backLabel}</span>
+              </button>
+            )}
+            {Array.isArray(breadcrumbs) && breadcrumbs.length > 0 && (
+              <nav aria-label="Breadcrumb">
+                <ol className="flex flex-wrap items-center gap-1.5 text-xs sm:text-sm text-[var(--ink-muted)]">
+                  {breadcrumbs.map((crumb, idx) => {
+                    const isLast = idx === breadcrumbs.length - 1;
+                    return (
+                      <li key={`${crumb.label}-${idx}`} className="inline-flex items-center gap-1.5">
+                        {idx > 0 && <span aria-hidden="true">/</span>}
+                        {isLast || !crumb.onClick ? (
+                          <span
+                            aria-current={isLast ? 'page' : undefined}
+                            className={isLast ? 'font-semibold text-[var(--ink)]' : ''}
+                          >
+                            {crumb.label}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={crumb.onClick}
+                            className="hover:text-[var(--ink)] underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--navy)] rounded"
+                          >
+                            {crumb.label}
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ol>
+              </nav>
+            )}
+          </div>
+        )}
+
         {/* Eyebrow and Optional Badge */}
         {(eyebrow || badge || Icon) && (
           <div className="flex flex-wrap items-center gap-2">

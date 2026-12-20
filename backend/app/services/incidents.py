@@ -11,8 +11,9 @@ from sqlalchemy import select, delete
 
 from app.services.scam_detection import analyze_transcript
 from app.services.incident_notifications import dispatch_incident_notifications
-from app.services import idempotency
+from app.services import idempotency, incident_event_bridge
 from app.services.persistence import (
+    IncidentDomainEventRecord,
     IncidentRecord,
     StaffingRecord,
     SyncOperationRecord,
@@ -191,6 +192,21 @@ def create_incident(
                     updated_at=now,
                 )
             )
+            incident_event_bridge.record_outbox_in_session(
+                session,
+                channel=f"region:{incident['region']}",
+                event_type="incident.created",
+                incident_id=incident_id,
+                payload={
+                    "event_type": "incident.created",
+                    "incident_id": incident_id,
+                    "region": incident["region"],
+                    "severity": incident["severity"],
+                    "status": incident["status"],
+                    "version": incident["version"],
+                },
+                created_at=now,
+            )
             session.commit()
 
     else:
@@ -226,6 +242,14 @@ def create_incident(
             )
         except Exception:
             pass
+
+    try:
+        incident_event_bridge.on_incident_created(
+            incident,
+            outbox_recorded=_is_postgres(),
+        )
+    except Exception:
+        pass
 
     return dict(incident)
 
@@ -387,6 +411,23 @@ def update_incident(
 
             record.payload = updated
             record.updated_at = now
+            incident_event_bridge.record_outbox_in_session(
+                session,
+                channel=f"region:{updated['region']}",
+                event_type="incident.updated",
+                incident_id=incident_id,
+                payload={
+                    "event_type": "incident.updated",
+                    "incident_id": incident_id,
+                    "region": updated["region"],
+                    "previous_severity": incident.get("severity"),
+                    "severity": updated.get("severity"),
+                    "previous_status": incident.get("status"),
+                    "status": updated.get("status"),
+                    "version": updated.get("version", 1),
+                },
+                created_at=now,
+            )
             session.commit()
 
     else:
@@ -412,7 +453,126 @@ def update_incident(
 
     _dispatch_update_notifications(incident, updated, now)
 
+    try:
+        incident_event_bridge.on_incident_updated(
+            incident,
+            updated,
+            outbox_recorded=_is_postgres(),
+        )
+    except Exception:
+        pass
+
+    # Keep an existing automated assessment synchronized with incident changes.
+    try:
+        existing_triage = updated.get("triage")
+        if existing_triage:
+            from app.services import incident_risk_scoring
+
+            factors = existing_triage.get("factors") or {}
+            assessment = incident_risk_scoring.score_incident(
+                updated,
+                factors,
+                now_ms=now,
+            )
+            previous_severity = existing_triage.get("calculated_severity")
+            history = list(existing_triage.get("history", []))
+            history.append({
+                "timestamp": __import__("datetime").datetime.now(
+                    __import__("datetime").timezone.utc
+                ).isoformat(),
+                "previous_severity": previous_severity,
+                "new_severity": assessment["calculated_severity"],
+                "updated_by": "SYSTEM_AUTO_RECALCULATION",
+                "action_type": "AUTOMATED_RECALCULATION",
+                "reason": "; ".join(assessment["rationale"]),
+                "risk_score": assessment["risk_score"],
+            })
+
+            updated_triage = {
+                **existing_triage,
+                **assessment,
+                "auto_calculated_severity": assessment["calculated_severity"],
+                "calculated_severity": assessment["calculated_severity"],
+                "current_severity": (
+                    existing_triage.get("current_severity")
+                    if existing_triage.get("is_overridden")
+                    else assessment["calculated_severity"]
+                ),
+                "confidence": round(
+                    (4 - len(assessment["missing_factors"])) / 4, 2
+                ),
+                "history": history,
+            }
+            save_triage_record(incident_id, updated_triage)
+            updated["triage"] = updated_triage
+    except Exception:
+        # Scoring must not prevent an otherwise valid incident update.
+        pass
+
     return dict(updated)
+
+
+def get_incident(incident_id: str) -> dict[str, Any] | None:
+    """Fetch a single incident across Postgres/SQLite or in-memory backends."""
+    if _is_postgres():
+        with get_session() as session:
+            record = session.execute(
+                select(IncidentRecord).where(IncidentRecord.id == incident_id)
+            ).scalar_one_or_none()
+            if record is not None:
+                return dict(record.payload)
+    with _lock:
+        found = _incidents.get(incident_id)
+        return dict(found) if found is not None else None
+
+
+def merge_crdt_fields(
+    incident_id: str,
+    *,
+    direct_changes: dict[str, Any],
+    extra_fields: dict[str, Any],
+    conflicts: list[dict[str, Any]],
+    now: int | None = None,
+) -> dict[str, Any] | None:
+    """Persist CRDT-converged fields and semantic conflict metadata into the canonical incident."""
+    ts = now if now is not None else _now_ms()
+    if _is_postgres():
+        with get_session() as session:
+            record = session.execute(
+                select(IncidentRecord)
+                .where(IncidentRecord.id == incident_id)
+                .with_for_update()
+            ).scalar_one_or_none()
+            if record is None:
+                return None
+            current = dict(record.payload)
+            updated = apply_update(current, direct_changes, ts) if direct_changes else dict(current)
+            if extra_fields:
+                updated.update(extra_fields)
+            if conflicts:
+                updated["open_conflicts"] = list(conflicts)
+            if not direct_changes:
+                updated["version"] = current.get("version", 1) + 1
+                updated["updated_at"] = ts
+            record.payload = updated
+            record.updated_at = ts
+            session.commit()
+            return dict(updated)
+
+    with _lock:
+        current = _incidents.get(incident_id)
+        if current is None:
+            return None
+        updated = apply_update(current, direct_changes, ts) if direct_changes else dict(current)
+        if extra_fields:
+            updated.update(extra_fields)
+        if conflicts:
+            updated["open_conflicts"] = list(conflicts)
+        if not direct_changes:
+            updated["version"] = current.get("version", 1) + 1
+            updated["updated_at"] = ts
+        _incidents[incident_id] = updated
+        return dict(updated)
 
 
 def create_incident_idempotent(
@@ -757,9 +917,13 @@ def reset() -> None:
     global _incident_id_counter
 
     idempotency.reset()
+    incident_event_bridge.reset_bridge_state()
+    incident_event_bridge.sla_engine.reset()
+    incident_event_bridge.crdt_sync_engine.reset()
 
     if _is_postgres():
         with get_session() as session:
+            session.execute(delete(IncidentDomainEventRecord))
             session.execute(delete(IncidentRecord))
             session.execute(delete(StaffingRecord))
             session.execute(delete(SyncOperationRecord))
@@ -784,3 +948,74 @@ def reset() -> None:
         _incidents.clear()
         _staffing.update({region: 0 for region in REGIONS})
         _incident_id_counter = itertools.count(1)
+
+def save_triage_record(incident_id: str, triage: dict[str, Any]) -> bool:
+    """Persist triage assessment and override history on the canonical incident."""
+    if _is_postgres():
+        with get_session() as session:
+            record = session.execute(
+                select(IncidentRecord)
+                .where(IncidentRecord.id == incident_id)
+                .with_for_update()
+            ).scalar_one_or_none()
+            if record is None:
+                return False
+
+            payload = dict(record.payload)
+            payload["triage"] = dict(triage)
+            record.payload = payload
+            session.commit()
+            return True
+
+    with _lock:
+        incident = _incidents.get(incident_id)
+        if incident is None:
+            return False
+        incident["triage"] = dict(triage)
+        return True
+
+
+def update_incident_idempotent_authorized(
+    principal,
+    incident_id: str,
+    changes: dict[str, Any],
+    subject: str | None = None,
+    operation_id: str | None = None,
+    expected_version: int | None = None,
+    force: bool = False,
+    now: int | None = None,
+) -> dict[str, Any]:
+    """Authorize an incident update before applying its idempotent mutation."""
+    from fastapi import HTTPException
+    from app.security import has_permission, require_incident_scope
+
+    if not has_permission(principal, "incidents", "update"):
+        raise HTTPException(status_code=403, detail="Access forbidden")
+
+    current = next(
+        (item for item in get_feed().get("incidents", []) if item.get("id") == incident_id),
+        None,
+    )
+    if current is None:
+        return {
+            "status": "failed",
+            "incident": None,
+            "server_incident": None,
+            "conflicting_fields": None,
+            "error": f"Incident {incident_id} not found on server",
+            "replayed": False,
+        }
+
+    require_incident_scope(principal, current)
+    if force and principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Forced version overrides are not permitted")
+
+    return update_incident_idempotent(
+        incident_id,
+        changes,
+        subject=subject or principal.subject,
+        operation_id=operation_id,
+        expected_version=expected_version,
+        force=force,
+        now=now,
+    )

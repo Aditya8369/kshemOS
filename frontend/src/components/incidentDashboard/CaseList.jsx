@@ -118,7 +118,7 @@ export function FilterChips({
             type="text"
             value={filters.query || ''}
             onChange={(e) => onFilterChange && onFilterChange('query', e.target.value)}
-            placeholder="Search title, ID, or officer…"
+            placeholder="Search report ID or description..."
             className="w-full bg-[var(--ink)] border border-[var(--navy-line)] rounded-lg pl-8 pr-7 py-1.5 text-xs text-white placeholder:text-[var(--mist)]/60 focus:outline-none focus:border-[var(--saffron)] transition-colors"
             aria-label="Filter incidents by keyword or ID"
           />

@@ -1,5 +1,7 @@
 const STORAGE_KEY = "kshemos_reputation_registry_v1";
 
+const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/$/, "") || "";
+
 export const CAMPAIGN_CATEGORIES = [
     { id: "digital_arrest", label: "Digital Arrest / Fake Police" },
     { id: "customs", label: "Customs / Seized Parcel" },
@@ -248,4 +250,12 @@ export async function listTrendingLocally(limit = 6) {
         .sort((a, b) => (b.report_count || 0) - (a.report_count || 0))
         .slice(0, limit)
         .map(scoreRecord);
+}
+
+/* Backend trending: GET /api/reputation/trending -> { items: [...] } envelope. */
+export async function fetchTrendingBackend(limit = 5) {
+    const res = await fetch(`${BASE_URL}/api/reputation/trending?limit=${limit}`);
+    if (!res.ok) throw new Error(`Trending fetch failed (${res.status}).`);
+    const body = await res.json();
+    return body?.items ?? body ?? [];
 }

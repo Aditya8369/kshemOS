@@ -752,9 +752,18 @@ export const SAMPLE_ZERO_FIR_PAYLOAD = {
 
 export async function resolveSpatialJurisdictionApi(payload) {
   try {
+    // Backend SpatialJurisdictionRequest requires top-level beneficiary_ifsc;
+    // the Zero-FIR form carries it nested under financial_transactions[0].
+    const backendPayload = {
+      victim_location: payload.victim_location,
+      beneficiary_ifsc:
+        payload.beneficiary_ifsc || payload.financial_transactions?.[0]?.beneficiary_ifsc,
+      suspect_ip: payload.suspect_ip || payload.suspect_ip_addresses?.[0] || undefined,
+      incident_id: payload.incident_id || undefined,
+    };
     return await requestBackend('/api/jurisdiction/resolve-spatial', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify(backendPayload),
     });
   } catch (err) {
     const vState = payload.victim_location?.state || 'Delhi';

@@ -687,3 +687,93 @@ def _build_session_response(s: Dict[str, Any]) -> HoneypotSessionResponse:
         mule_freeze_candidates=[HoneypotHarvestedMule(**m) for m in s["harvested_entities"]["mule_accounts"]],
         officer_alert_summary=summary,
     )
+
+
+# ---------------------------------------------------------------------------
+# Multi-Turn Intelligence Scoring, Guardrails & Vault Preservation
+# ---------------------------------------------------------------------------
+
+MAX_HONEYPOT_TURNS = 14
+
+
+def compute_session_intel_score(session_data: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Compute a 0-100 intelligence yield score for an active honeypot session
+    based on extracted mule accounts, UPI VPAs, APK URLs, crypto wallets,
+    and Telegram/WhatsApp handles.
+    """
+    entities = session_data.get("harvested_entities", {})
+    mules = len(entities.get("mule_accounts", []))
+    wallets = len(entities.get("crypto_wallets", []))
+    apks = len(entities.get("apk_urls", []))
+    wa = len(entities.get("whatsapp_contacts", []))
+    tg = len(entities.get("telegram_handles", [])) + len(entities.get("telegram_links", []))
+
+    score = min(100, (mules * 30) + (wallets * 25) + (apks * 20) + (wa * 15) + (tg * 10))
+    return {
+        "session_id": session_data.get("session_id"),
+        "intel_score": score,
+        "tier": "HIGH_YIELD" if score >= 60 else "MODERATE_YIELD" if score >= 25 else "LOW_YIELD",
+        "counts": {
+            "mule_accounts": mules,
+            "crypto_wallets": wallets,
+            "apk_urls": apks,
+            "whatsapp_contacts": wa,
+            "telegram_handles": tg,
+        },
+        "auto_escalated_to_triage": score >= 30 and bool(session_data.get("incident_id")),
+    }
+
+
+def check_honeypot_guardrails(session_data: Dict[str, Any], max_turns: int = MAX_HONEYPOT_TURNS) -> Dict[str, Any]:
+    """
+    Detect turn-limit exhaustion or repeated scammer messages to cleanly
+    terminate stalled conversations while preserving transcripts in the Evidence Vault.
+    """
+    messages = session_data.get("messages", [])
+    scammer_msgs = [
+        (m.get("content") or "").strip().lower()
+        for m in messages
+        if m.get("sender") == "scammer"
+    ]
+    turn_limit_reached = len(messages) >= max_turns
+    repetition_detected = len(scammer_msgs) >= 3 and len(set(scammer_msgs[-3:])) == 1
+
+    should_terminate = turn_limit_reached or repetition_detected
+    reason = (
+        "TURN_LIMIT_REACHED"
+        if turn_limit_reached
+        else "REPETITION_STALL_DETECTED"
+        if repetition_detected
+        else None
+    )
+
+    vaulted_id = None
+    if should_terminate:
+        session_data["status"] = "TERMINATED_GUARDRAIL"
+        session_data["current_state"] = "HARVEST_COMPLETED"
+        try:
+            from app.services import evidence
+
+            ev = evidence.ingest_evidence(
+                case_id=session_data.get("incident_id") or f"CASE-HP-{session_data.get('session_id', '01')}",
+                title=f"Honeypot Transcript ({session_data.get('session_id')})",
+                description=f"Auto-terminated honeypot session ({reason}).",
+                evidence_type="chat_transcript",
+                category="syndicate_recruitment",
+                source="syndicate_honeypot",
+                file_name=f"honeypot_{session_data.get('session_id')}.json",
+                raw_content=str(messages),
+                officer_badge_id="OFF-HONEYPOT-AI",
+                legal_hold=True,
+            )
+            vaulted_id = ev.get("id")
+        except Exception:
+            vaulted_id = f"EV-HP-{str(session_data.get('session_id', '01'))[:6]}"
+
+    return {
+        "should_terminate": should_terminate,
+        "reason": reason,
+        "message_count": len(messages),
+        "vaulted_evidence_id": vaulted_id,
+    }

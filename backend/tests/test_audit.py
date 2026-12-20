@@ -5,9 +5,16 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services import audit
+from app.services.jwt_auth_ratelimit import jwt_auth_service
 
 
-client = TestClient(app)
+ADMIN_TOKEN = jwt_auth_service.issue_token(
+    subject="audit-test-admin",
+    role="admin",
+)
+ADMIN_HEADERS = {"Authorization": f"Bearer {ADMIN_TOKEN}"}
+
+client = TestClient(app, headers=ADMIN_HEADERS)
 
 
 @pytest.fixture(autouse=True)
@@ -315,7 +322,7 @@ def test_audit_api_rejects_invalid_timestamp_range():
 
 
 def test_audit_middleware_records_api_requests():
-    response = client.post(
+    response = TestClient(app).post(
         "/api/scam/analyze",
         json={},
         headers={
@@ -338,3 +345,102 @@ def test_audit_middleware_records_api_requests():
     assert event["actor_id"] == "anonymous"
     assert event["outcome"] == "failure"
     assert event["metadata"]["http_status"] == 422
+from app.services.audit import sanitize_metadata
+
+
+def test_embedded_bearer_token_is_redacted():
+    result = sanitize_metadata({
+        "message": "Authorization: Bearer abc.def.ghi"
+    })
+    assert "Bearer [REDACTED]" in result["message"]
+    assert "abc.def.ghi" not in result["message"]
+
+
+def test_embedded_api_key_is_redacted():
+    result = sanitize_metadata({
+        "message": "Request failed api_key=super-secret-value"
+    })
+    assert "super-secret-value" not in result["message"]
+    assert "api_key=[REDACTED]" in result["message"]
+
+
+def test_embedded_password_is_redacted():
+    result = sanitize_metadata({
+        "message": "Authentication failed password=my-secret-password"
+    })
+    assert "my-secret-password" not in result["message"]
+
+
+def test_jwt_inside_text_is_redacted():
+    token = (
+        "eyJhbGciOiJIUzI1NiJ9."
+        "eyJzdWIiOiJ1c2VyIn0."
+        "abcdefghijklmnopqrstuvwxyz123456"
+    )
+    result = sanitize_metadata({"message": f"Invalid token: {token}"})
+    assert token not in result["message"]
+    assert "[REDACTED_JWT]" in result["message"]
+from fastapi.testclient import TestClient
+
+from app.main import app
+from app.services.jwt_auth_ratelimit import jwt_auth_service
+
+
+def test_audit_events_rejects_unauthenticated_access():
+    response = TestClient(app).get("/api/audit/events")
+    assert response.status_code == 401
+
+
+def test_audit_integrity_rejects_unauthenticated_access():
+    response = TestClient(app).get("/api/audit/integrity")
+    assert response.status_code == 401
+
+
+def test_audit_events_rejects_non_admin():
+    token = jwt_auth_service.issue_token(
+        subject="audit-test-officer",
+        role="officer",
+    )
+    response = TestClient(app).get(
+        "/api/audit/events",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 403
+
+
+def test_audit_integrity_rejects_non_admin():
+    token = jwt_auth_service.issue_token(
+        subject="audit-test-supervisor",
+        role="supervisor",
+    )
+    response = TestClient(app).get(
+        "/api/audit/integrity",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 403
+
+
+def test_admin_can_search_audit_events():
+    token = jwt_auth_service.issue_token(
+        subject="audit-test-admin",
+        role="admin",
+    )
+    response = TestClient(app).get(
+        "/api/audit/events",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    assert "items" in response.json()
+
+
+def test_admin_can_verify_audit_integrity():
+    token = jwt_auth_service.issue_token(
+        subject="audit-test-admin",
+        role="admin",
+    )
+    response = TestClient(app).get(
+        "/api/audit/integrity",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    assert "valid" in response.json()

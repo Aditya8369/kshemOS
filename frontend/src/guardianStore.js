@@ -21,16 +21,45 @@ export function setGuardianToken(token) {
 }
 
 async function request(path, method = 'GET', payload) {
+    const token = getGuardianToken();
     const response = await fetch(`${API_BASE}/api/guardian${path}`, {
         method,
         headers: {
-            Authorization: `Bearer ${getGuardianToken()}`,
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
             'Content-Type': 'application/json',
         },
         body: payload === undefined ? undefined : JSON.stringify(payload),
     });
-    if (!response.ok) throw new Error('Guardian service could not complete the request.');
+    if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        throw new Error(err.detail || `Guardian service request failed (${response.status}).`);
+    }
     return response.json();
+}
+
+/*
+ * Exchange a presented credential (supervisor/officer bearer or pasted
+ * citizen token) for a short-lived citizen JWT via POST /api/auth/token.
+ * The guardian gate requires role "citizen"; raw officer tokens get 403.
+ * On success the JWT replaces the stored guardian token.
+ */
+export async function exchangeCitizenToken(credential) {
+    const presented = String(credential || '').trim();
+    if (!presented) throw new Error('A credential is required to obtain a citizen token.');
+    const response = await fetch(`${API_BASE}/api/auth/token`, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${presented}`,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ subject: 'citizen-guardian', role: 'citizen' }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || !body.access_token) {
+        throw new Error(body.detail || `Citizen token exchange failed (${response.status}).`);
+    }
+    setGuardianToken(body.access_token);
+    return body.access_token;
 }
 
 export async function fetchGuardians() {
@@ -86,6 +115,9 @@ export async function fetchSosHistory() {
     return getGuardianToken() ? (await request('/alerts')).alerts : readDemo(ALERTS_KEY);
 }
 
-export function refreshSosAlert(id, retry = false) {
+export async function refreshSosAlert(id, retry = false) {
+    if (!getGuardianToken()) {
+        throw new Error('Connect a guardian token first, then retry.');
+    }
     return request(`/alerts/${encodeURIComponent(id)}${retry ? '/retry' : ''}`, retry ? 'POST' : 'GET');
 }

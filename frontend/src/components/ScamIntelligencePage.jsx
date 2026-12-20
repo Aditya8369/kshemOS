@@ -1,8 +1,13 @@
-﻿
+
 import { useState } from 'react';
 import { analyzeScamTranscript } from '../api';
 import RuleCoverageView from './RuleCoverageView';
 import { recordRuleAnalysis } from '../ruleCoverageStore';
+ feat/332-scam-analysis-states
+import { getScamAnalysisErrorMessage } from '../scamAnalysisState';
+
+import { buildScamAnalysisSummary } from '../scamAnalysisSummary';
+
 
 const featureCards = [
   {
@@ -62,8 +67,10 @@ export default function ScamIntelligencePage({ setActiveView }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [expandedEvidence, setExpandedEvidence] = useState(null);
+  const [copyStatus, setCopyStatus] = useState('');
 
   async function runAnalysis() {
+    if (loading) return;
     setError(null);
     setLoading(true);
     setExpandedEvidence(null);
@@ -74,9 +81,10 @@ export default function ScamIntelligencePage({ setActiveView }) {
         callerClaimsToBe: claim,
       });
       setResult(res);
+      setCopyStatus('');
       recordRuleAnalysis(res.rule_coverage?.matched_rule_ids || []);
     } catch (e) {
-      setError(e.message);
+      setError(getScamAnalysisErrorMessage(e));
       setResult(null);
     } finally {
       setLoading(false);
@@ -84,6 +92,22 @@ export default function ScamIntelligencePage({ setActiveView }) {
   }
 
   const evidenceSpans = result?.evidence_spans || [];
+
+  async function copyAnalysisResults() {
+    setCopyStatus('');
+
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('Clipboard API unavailable');
+      }
+
+      const summary = buildScamAnalysisSummary(result, evidenceSpans);
+      await navigator.clipboard.writeText(summary);
+      setCopyStatus('Analysis summary copied successfully.');
+    } catch {
+      setCopyStatus('Unable to copy results. Please check clipboard permissions.');
+    }
+  }
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8 sm:space-y-10 w-full">
@@ -121,6 +145,7 @@ export default function ScamIntelligencePage({ setActiveView }) {
           <textarea
             aria-label="Suspicious call or message transcript"
             value={transcript}
+            disabled={loading}
             onChange={(e) => setTranscript(e.target.value)}
             className="w-full min-h-[180px] rounded-3xl border border-[var(--paper-line)] p-4 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[var(--saffron)]"
           />
@@ -128,6 +153,7 @@ export default function ScamIntelligencePage({ setActiveView }) {
           <input
             aria-label="Caller claimed identity or organization"
             value={claim}
+            disabled={loading}
             onChange={(e) => setClaim(e.target.value)}
             className="mt-4 w-full rounded-3xl border border-[var(--paper-line)] p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px]"
             placeholder="Caller claims to be (e.g. CBI officer)"
@@ -143,14 +169,34 @@ export default function ScamIntelligencePage({ setActiveView }) {
           </button>
 
           {error && (
-            <p className="mt-3 text-sm text-[var(--alert)]">{error}</p>
+            <div className="mt-4 rounded-2xl border border-red-200 bg-red-50 p-4" role="alert"><p className="font-semibold text-red-800">Analysis failed</p><p className="mt-1 text-sm text-red-700">{error}</p><button type="button" onClick={runAnalysis} disabled={loading || !transcript.trim()} className="mt-3 rounded-full bg-red-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">Try again</button></div>
           )}
         </div>
 
         <div className="rounded-[2rem] border border-[var(--paper-line)] bg-[var(--paper)] p-6 shadow-sm">
           <h2 className="text-xs font-mono uppercase tracking-[0.25em] text-[var(--ink-text)]/70 mb-3 font-semibold">Intelligence Results</h2>
-          {result ? (
+          {loading ? (
+            <div className="flex min-h-48 flex-col items-center justify-center rounded-3xl bg-white p-6 text-center" role="status" aria-live="polite">
+              <span className="mb-4 h-10 w-10 animate-spin rounded-full border-4 border-[var(--paper-line)] border-t-[var(--saffron)]" aria-hidden="true" />
+              <p className="font-semibold text-[var(--ink)]">Analyzing suspicious content...</p>
+              <p className="mt-2 text-sm text-[var(--ink-text)]/70">Please wait while the analysis runs.</p>
+            </div>
+          ) : result ? (
             <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={copyAnalysisResults}
+                  className="rounded-xl border border-[var(--paper-line)] bg-white px-4 py-2 text-sm font-semibold text-[var(--ink)] transition hover:border-[var(--saffron)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--saffron)]"
+                >
+                  Copy analysis results
+                </button>
+                {copyStatus && (
+                  <p role="status" aria-live="polite" className="text-sm text-[var(--ink)]">
+                    {copyStatus}
+                  </p>
+                )}
+              </div>
               <div className="rounded-3xl bg-white p-4">
                 <div className="text-sm font-semibold text-[var(--ink)]">
                   Risk band
@@ -402,7 +448,7 @@ export default function ScamIntelligencePage({ setActiveView }) {
             </div>
           ) : (
             <p className="text-sm text-[var(--ink-text)]/75">
-              Enter a suspicious script above and run the intelligence engine to view the type, motive, and risk factors.
+              Ready to analyze a suspicious message? Enter a transcript above and run the intelligence engine to view its risk level, motive, and supporting evidence.
             </p>
           )}
         </div>

@@ -135,5 +135,32 @@ class RuleVersionRegistry:
         with self._lock:
             return self._active_version
 
+    @staticmethod
+    def _require_policy_manager(principal) -> None:
+        from fastapi import HTTPException
+        if getattr(principal, "role", None) not in {"commander", "command_officer", "admin"}:
+            raise HTTPException(status_code=403, detail="Access forbidden")
+
+    def register_bundle_authorized(self, principal, version: str, weights: dict[str, int], threshold: int) -> RuleBundle:
+        """Register a bundle only for command-level policy managers."""
+        self._require_policy_manager(principal)
+        return self.register_bundle(version, weights, threshold)
+
+    def shadow_evaluate_authorized(self, principal, version: str) -> dict[str, Any]:
+        """Run candidate evaluation for an authenticated policy manager."""
+        self._require_policy_manager(principal)
+        return self.shadow_evaluate(version)
+
+    def promote_authorized(self, principal, version: str, *, min_f1: float = 0.8, max_fpr: float = 0.2) -> dict[str, Any]:
+        """Promote a candidate only after command-level authorization and metric gates."""
+        self._require_policy_manager(principal)
+        return self.promote(version, min_f1=min_f1, max_fpr=max_fpr)
+
+    def rollback_authorized(self, principal) -> dict[str, Any]:
+        """Roll back the active rule bundle only for command-level policy managers."""
+        self._require_policy_manager(principal)
+        return self.rollback()
+
+
 
 rule_registry = RuleVersionRegistry()

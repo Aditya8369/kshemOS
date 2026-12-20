@@ -75,6 +75,20 @@ class ClusterPubSubBus:
                 return []
             return [ev for ev in ring if ev["seq"] > last_seq]
 
+    def needs_resync(self, channel: str, last_seq: int) -> bool:
+        """Return True if events after last_seq were evicted from the bounded replay ring."""
+        with self._lock:
+            ring = self._history.get(channel)
+            if not ring:
+                return False
+            earliest_seq = int(ring[0]["seq"])
+            return last_seq + 1 < earliest_seq
+
+    def reset(self) -> None:
+        with self._lock:
+            self._seq.clear()
+            self._history.clear()
+
 
 class EventBroker:
     """Worker-local broker connected to a ClusterPubSubBus."""

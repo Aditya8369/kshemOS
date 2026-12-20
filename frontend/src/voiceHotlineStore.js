@@ -494,10 +494,23 @@ export function getLocalDispatchedSms() {
   return readStorage(STORAGE_KEY_DISPATCHED_SMS, []);
 }
 
+/* Backend session records -> dispatched-SMS tab shape (local mode parity). */
+export function getDispatchedSmsFromSessions(sessions = []) {
+  return sessions
+    .filter((s) => s?.sms_dispatched && s?.sms_text)
+    .map((s) => ({
+      session_id: s.session_id,
+      recipient_phone: s.caller_phone_masked,
+      sms_text: s.sms_text,
+      dispatched_at: new Date(s.updated_at || s.created_at || Date.now()).toISOString(),
+    }));
+}
+
 // -----------------------------------------------------------------------------
 // Backend API Connectors
 // -----------------------------------------------------------------------------
-const API_BASE = '/api/voice-hotline';
+const BASE_URL = import.meta.env?.VITE_API_URL?.replace(/\/+$/, '') || '';
+const API_BASE = `${BASE_URL}/api/voice-hotline`;
 
 export async function fetchVoiceHotlineLanguagesApi() {
   const res = await fetch(`${API_BASE}/languages`);

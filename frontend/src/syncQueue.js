@@ -24,6 +24,7 @@
 
 
 
+import { promptForOfficerToken, clearOfficerToken } from './officerAuth.js';
 import { planIncidentMerge } from './incidentDashboard.js';
 
 import {
@@ -49,8 +50,6 @@ export const SYNC_STATUS_CHANGED_EVENT = 'kshemos:sync-status-changed';
 
 export const LOCAL_INCIDENT_PREFIX = 'INC-PENDING-';
 
-/* Same sessionStorage key incidentStore.js stores the officer bearer token under. */
-const OFFICER_API_TOKEN_KEY = 'kshemos.officer-api-token';
 
 /* Other draft-bearing records that must live in encrypted storage too. */
 export const ENCRYPTED_DRAFT_KEYS = [
@@ -615,7 +614,7 @@ async function sendBatch(itemsToProcess, allowRetry) {
   const retries = [];
   const payload = { items: buildSyncItems(itemsToProcess) };
 
-  const token = globalThis.sessionStorage?.getItem(OFFICER_API_TOKEN_KEY)?.trim() || '';
+  const token = promptForOfficerToken();
 
   let response;
 
@@ -639,6 +638,7 @@ async function sendBatch(itemsToProcess, allowRetry) {
   }
 
   if (response.status === 401) {
+    clearOfficerToken();
     await clearOfflineData('session_revoked');
     return { synced: 0, conflicts: 0, failed: 0, revoked: true };
   }
