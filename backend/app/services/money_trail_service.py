@@ -151,12 +151,18 @@ DEFAULT_TRANSACTIONS: List[Dict[str, Any]] = [
 ]
 
 
-def parse_csv_transactions(csv_content: str) -> List[MoneyTrailTransaction]:
+def parse_csv_transactions(csv_content: str, *, strict: bool = False) -> List[MoneyTrailTransaction]:
     """Parses standard transaction CSV or CFCFRMS tab/comma export into structured models."""
     transactions: List[MoneyTrailTransaction] = []
-    reader = csv.DictReader(io.StringIO(csv_content.strip()))
+    reader = csv.DictReader(io.StringIO(csv_content.strip()), strict=strict)
+    if strict:
+        headers = [name.strip().lower() for name in reader.fieldnames or []]
+        if not headers or len(set(headers)) != len(headers):
+            raise ValueError("Invalid CSV header")
 
     for i, row in enumerate(reader):
+        if strict and (None in row or None in row.values()):
+            raise ValueError("Invalid CSV column count")
         clean_row = {k.strip().lower(): v.strip() for k, v in row.items() if k}
         utr = (
             clean_row.get("utr_number")
@@ -167,6 +173,8 @@ def parse_csv_transactions(csv_content: str) -> List[MoneyTrailTransaction]:
         ts = clean_row.get("timestamp_iso") or clean_row.get("timestamp") or clean_row.get("date") or "2026-11-10T10:00:00Z"
         sender = clean_row.get("sender_account") or clean_row.get("sender") or clean_row.get("remitter") or "UNKNOWN_SENDER"
         receiver = clean_row.get("receiver_account") or clean_row.get("receiver") or clean_row.get("beneficiary") or "UNKNOWN_RECEIVER"
+        if strict and (sender == "UNKNOWN_SENDER" or receiver == "UNKNOWN_RECEIVER"):
+            raise ValueError("Missing transaction account")
         amt_str = clean_row.get("amount") or clean_row.get("amount_inr") or "0"
         try:
             amt = float(amt_str.replace(",", "").replace("₹", ""))
