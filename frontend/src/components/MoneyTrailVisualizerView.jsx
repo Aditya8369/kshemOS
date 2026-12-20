@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   GitMerge,
   ArrowRight,
@@ -43,7 +43,6 @@ import {
   exportPmlaSection12StrApi,
   fetchNetworkClusterAnalysisApi,
   defaultMoneyTrailStore,
-  MONEY_TRAIL_CHANGED_EVENT,
 } from '../api';
 
 function formatInr(val) {
@@ -119,43 +118,40 @@ export default function MoneyTrailVisualizerView() {
   const [rawCsvInput, setRawCsvInput] = useState('');
   const [ingestStatus, setIngestStatus] = useState(null);
 
+  const requestId = useRef(0);
+  const [loadError, setLoadError] = useState(null);
+
   // Load analysis
   async function loadData(targetCase = caseId) {
+    const request = ++requestId.current;
     setLoading(true);
+    setLoadError(null);
+    setAnalysis(null);
+    setClusterAnalysis(null);
+    setSelectedBatchAccountIds(new Set());
     try {
       const data = await fetchMoneyTrailAnalysisApi(targetCase);
-      defaultMoneyTrailStore.setCachedAnalysis(data);
+      if (request !== requestId.current) return;
       setAnalysis(data);
-      if (data && data.nodes && data.nodes.length > 0 && !selectedNodeId) {
-        // Select central hub or first critical account by default
-        const hub = data.nodes.find((n) => n.is_mule_hub) || data.nodes[0];
-        setSelectedNodeId(hub.account_id);
-      }
-      try {
-        const cData = await fetchNetworkClusterAnalysisApi(targetCase);
-        setClusterAnalysis(cData);
-      } catch {
-        setClusterAnalysis(defaultMoneyTrailStore.getNetworkClusterAnalysis(targetCase));
-      }
-    } catch (err) {
-      console.warn('Failed to load money trail from backend API, using client store:', err);
-      const offlineData = defaultMoneyTrailStore.getAnalysis(targetCase);
-      setAnalysis(offlineData);
-      setClusterAnalysis(defaultMoneyTrailStore.getNetworkClusterAnalysis(targetCase));
+      const hub = data.nodes.find(node => node.is_mule_hub) || data.nodes[0];
+      setSelectedNodeId(hub?.account_id || null);
+      const cluster = await fetchNetworkClusterAnalysisApi(targetCase);
+      if (request === requestId.current) setClusterAnalysis(cluster);
+    } catch (error) {
+      if (request === requestId.current) setLoadError(error.message);
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
   }
 
   // PMLA Section 12 STR Handlers
   async function handleOpenPmlaStrModal() {
     setIsGeneratingStr(true);
+    setStrData(null);
     setStrModalOpen(true);
     try {
       const targetIds = selectedBatchAccountIds.size > 0 ? Array.from(selectedBatchAccountIds) : null;
-      let res;
-      try {
-        res = await exportPmlaSection12StrApi({
+      const res = await exportPmlaSection12StrApi({
           case_id: caseId,
           target_account_ids: targetIds,
           officer_name: officerForm.officer_name,
@@ -163,18 +159,10 @@ export default function MoneyTrailVisualizerView() {
           police_station: officerForm.police_station,
           fir_number: officerForm.fir_number || `FIR-2026-${caseId.replace('CASE-', '')}-CYBER`,
         });
-      } catch {
-        res = defaultMoneyTrailStore.generatePmlaSection12Str(caseId, {
-          target_account_ids: targetIds,
-          officer_name: officerForm.officer_name,
-          officer_badge_id: officerForm.officer_badge_id,
-          police_station: officerForm.police_station,
-          fir_number: officerForm.fir_number,
-        });
-      }
       setStrData(res);
     } catch (e) {
-      console.error('Error generating PMLA STR:', e);
+      setStrModalOpen(false);
+      setLoadError(e.message);
     } finally {
       setIsGeneratingStr(false);
     }
@@ -206,13 +194,9 @@ export default function MoneyTrailVisualizerView() {
   }
 
   useEffect(() => {
-    loadData(caseId);
-
-    const onStoreChange = (e) => {
-      if (e.detail) setAnalysis(e.detail);
-    };
-    window.addEventListener(MONEY_TRAIL_CHANGED_EVENT, onStoreChange);
-    return () => window.removeEventListener(MONEY_TRAIL_CHANGED_EVENT, onStoreChange);
+    if (caseId.trim()) loadData(caseId);
+    else setAnalysis(null);
+    return () => { requestId.current += 1; };
   }, [caseId]);
 
   // Load sample CSV into text box
@@ -225,7 +209,8 @@ export default function MoneyTrailVisualizerView() {
 
   // Handle CSV Ingestion
   async function handleIngestCsv() {
-    if (!rawCsvInput.trim()) return;
+    if (!rawCsvInput.trim() || !caseId.trim()) return;
+    const request = ++requestId.current;
     setLoading(true);
     setIngestStatus(null);
     try {
@@ -234,14 +219,21 @@ export default function MoneyTrailVisualizerView() {
         raw_csv: rawCsvInput,
         format: 'CSV',
       });
-      defaultMoneyTrailStore.setCachedAnalysis(result);
+      if (request !== requestId.current) return;
+      setLoadError(null);
+      setClusterAnalysis(null);
+      setSelectedBatchAccountIds(new Set());
+      setSelectedNodeId(result.nodes[0]?.account_id || null);
       setAnalysis(result);
       setIngestStatus({ success: true, message: `Reconstructed ${result.nodes.length} nodes & ${result.edges.length} flow hops!` });
       setActiveTab('hop-graph');
+      const cluster = await fetchNetworkClusterAnalysisApi(caseId).catch(() => null);
+      if (request === requestId.current) setClusterAnalysis(cluster);
     } catch (err) {
+      if (request !== requestId.current) return;
       setIngestStatus({ success: false, message: `Ingestion failed: ${err.message}` });
     } finally {
-      setLoading(false);
+      if (request === requestId.current) setLoading(false);
     }
   }
 
@@ -274,7 +266,8 @@ export default function MoneyTrailVisualizerView() {
 
   // Export Section 102 Schedule as CSV
   function handleDownloadCsv() {
-    const csvContent = defaultMoneyTrailStore.exportScheduleAsCsv(caseId);
+    if (!analysis?.section_102_schedule) return;
+    const csvContent = defaultMoneyTrailStore.exportScheduleAsCsv(caseId, analysis.section_102_schedule);
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -438,6 +431,8 @@ export default function MoneyTrailVisualizerView() {
               on accounts where funds are still resting.
             </p>
           </div>
+
+          {loadError && <p role="alert" className="text-red-300">{loadError}</p>}
 
           {/* Quick Action Buttons */}
           <div className="flex flex-wrap items-center gap-2">
