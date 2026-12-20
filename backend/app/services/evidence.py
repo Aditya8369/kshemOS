@@ -52,6 +52,8 @@ from app.services.persistence import (
 
 logger = logging.getLogger(__name__)
 
+from app.services import audit
+
 _lock = threading.RLock()
 _evidence_counter = itertools.count(1001)
 _log_counter = itertools.count(5001)
@@ -72,6 +74,11 @@ _STATION_PUB_HEX = _STATION_PUBLIC_KEY.public_bytes(
 _evidence_store: dict[str, dict[str, Any]] = {}
 _custodial_ledgers: dict[str, list[dict[str, Any]]] = {}
 _raw_payloads: dict[str, str | bytes] = {}
+ feat/568-evidence-revalidation
+_original_hashes: dict[str, str] = {}
+_verification_history: dict[str, list[dict[str, Any]]] = {}
+
+
 
 GENESIS_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -806,6 +813,21 @@ def init_defaults():
         if not _evidence_store:
             for item in DEFAULT_SAMPLE_EVIDENCE:
                 _ingest_internal(dict(item))
+
+ feat/568-evidence-revalidation
+def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
+    now = _now_ms()
+    e_id = data.get("id") or f"EVID-{time.strftime('%Y%m%d', time.gmtime(now / 1000))}-{next(_evidence_counter)}"
+
+    raw_content = data.get("raw_content") or f"EVIDENCE-RAW-STREAM-{e_id}"
+    _raw_payloads[e_id] = raw_content
+
+    # 1. Cryptographic Fingerprinting
+    sha256 = data.get("sha256_hash") or compute_sha256(raw_content)
+    _original_hashes[e_id] = sha256
+    _verification_history.setdefault(e_id, [])
+    rfc3161 = data.get("rfc3161_token") or generate_rfc3161_token(sha256, now)
+
 
 
 def _normalize_explicit_content(value: Any) -> str | bytes:
@@ -1595,13 +1617,81 @@ def toggle_legal_hold(
         return copy.deepcopy(item)
 
 
-def verify_evidence_integrity(evidence_id: str) -> dict[str, Any]:
-    """
-    Cryptographic verification:
-    1. Re-hashes raw evidence payload and compares to stored SHA-256.
-    2. Traverses hash-chained custodial ledger from genesis, verifying unbroken link chain.
-    """
+def verify_evidence_integrity(
+    evidence_id: str,
+    initiated_by: str = "SYSTEM",
+    trigger: str = "manual",
+) -> dict[str, Any]:
+    """Revalidate evidence without modifying its original ingestion metadata."""
     with _lock:
+ feat/568-evidence-revalidation
+        item = _evidence_store.get(evidence_id)
+        if not item:
+            return {"verified": False, "error": "Evidence item not found"}
+
+        original_sha = _original_hashes.get(
+            evidence_id, item["sha256_hash"]
+        )
+        payload_exists = evidence_id in _raw_payloads
+        raw = _raw_payloads.get(evidence_id)
+
+        calculated_sha = None
+        payload_error = None
+
+        if not payload_exists or raw is None:
+            status = "MISSING"
+            sha_valid = False
+        else:
+            try:
+                if not isinstance(raw, (str, bytes)):
+                    raise TypeError("Unsupported evidence payload type")
+                calculated_sha = compute_sha256(raw)
+                sha_valid = calculated_sha == original_sha
+                status = "VALID" if sha_valid else "MODIFIED"
+            except (TypeError, ValueError, AttributeError) as exc:
+                payload_error = str(exc)
+                sha_valid = False
+                status = "CORRUPTED"
+
+        ledger = _custodial_ledgers.get(evidence_id, [])
+        ledger_valid = True
+        broken_step = None
+        expected_prev = GENESIS_HASH
+
+        try:
+            for idx, entry in enumerate(ledger):
+                if entry["previous_hash"] != expected_prev:
+                    ledger_valid = False
+                    broken_step = f"Chain break at entry #{idx}"
+                    break
+
+                recomputed = compute_log_hash(
+                    previous_hash=expected_prev,
+                    evidence_id=evidence_id,
+                    action=entry["action"],
+                    officer_badge_id=entry["officer_badge_id"],
+                    timestamp=entry["timestamp"],
+                    details=entry["details"],
+                )
+                if recomputed != entry["integrity_hash"]:
+                    ledger_valid = False
+                    broken_step = f"Tampered hash signature at entry #{idx}"
+                    break
+
+                expected_prev = entry["integrity_hash"]
+        except (KeyError, TypeError, ValueError):
+            ledger_valid = False
+            broken_step = "Malformed custodial ledger entry"
+
+        if not ledger_valid and status == "VALID":
+            status = "CORRUPTED"
+
+        overall = status == "VALID" and ledger_valid
+        timestamp = _now_ms()
+        case_id = item.get("case_id")
+
+        result = {
+
         blob_failure_reason: Optional[str] = None
         if _is_db_backend():
             with get_session() as session:
@@ -1652,10 +1742,13 @@ def verify_evidence_integrity(evidence_id: str) -> dict[str, Any]:
         overall = sha_valid and ledger_valid
 
         return {
+
             "verified": overall,
             "evidence_id": evidence_id,
+            "case_id": case_id,
             "sha256_match": sha_valid,
-            "stored_sha256": item["sha256_hash"],
+            "stored_sha256": original_sha,
+            "original_sha256": original_sha,
             "calculated_sha256": calculated_sha,
             "custodial_ledger_intact": ledger_valid,
             "ledger_entries_verified": len(ledger),
@@ -1664,9 +1757,114 @@ def verify_evidence_integrity(evidence_id: str) -> dict[str, Any]:
             "tamper_status": (
                 "AUTHENTIC / UNALTERED"
                 if overall
+ feat/568-evidence-revalidation
+                else f"FAILED: {broken_step or payload_error or status}"
+            ),
+            "verification_status": status,
+            "verification_timestamp": timestamp,
+            "trigger": trigger,
+            "initiated_by": initiated_by,
+
                 else f"FAILED: {broken_step or blob_failure_reason or 'Hash mismatch'}"
             ),
+
         }
+
+        history_entry = copy.deepcopy(result)
+        _verification_history.setdefault(evidence_id, []).append(
+            history_entry
+        )
+
+        if not overall:
+            audit.record_event(
+                actor_id=initiated_by,
+                actor_role="system" if initiated_by == "SYSTEM" else "officer",
+                action="EVIDENCE_INTEGRITY_VERIFICATION_FAILED",
+                resource_type="evidence",
+                resource_id=evidence_id,
+                outcome="failure",
+                source="evidence_revalidation",
+                occurred_at=timestamp,
+                metadata={
+                    "case_id": case_id,
+                    "verification_status": status,
+                    "original_sha256": original_sha,
+                    "calculated_sha256": calculated_sha,
+                    "custodial_ledger_intact": ledger_valid,
+                    "trigger": trigger,
+                },
+            )
+
+        return copy.deepcopy(result)
+
+
+def get_evidence_verification_history(
+    evidence_id: str,
+) -> list[dict[str, Any]]:
+    """Return append-only verification history for an evidence item."""
+    with _lock:
+        return copy.deepcopy(_verification_history.get(evidence_id, []))
+
+
+def revalidate_case_evidence(
+    case_id: str,
+    initiated_by: str = "OFF-ADMIN",
+    trigger: str = "admin",
+) -> dict[str, Any]:
+    """Revalidate every evidence item belonging to exactly one case."""
+    with _lock:
+        evidence_ids = [
+            item["id"]
+            for item in _evidence_store.values()
+            if item.get("case_id") == case_id
+        ]
+
+    results = [
+        verify_evidence_integrity(
+            evidence_id,
+            initiated_by=initiated_by,
+            trigger=trigger,
+        )
+        for evidence_id in evidence_ids
+    ]
+
+    return {
+        "case_id": case_id,
+        "trigger": trigger,
+        "initiated_by": initiated_by,
+        "total": len(results),
+        "verified": sum(1 for result in results if result["verified"]),
+        "failed": sum(1 for result in results if not result["verified"]),
+        "results": results,
+    }
+
+
+def run_scheduled_evidence_revalidation() -> dict[str, Any]:
+    """Entry point for an external scheduler to revalidate all known cases."""
+    with _lock:
+        case_ids = sorted({
+            item.get("case_id")
+            for item in _evidence_store.values()
+            if item.get("case_id")
+        })
+
+    results = [
+        revalidate_case_evidence(
+            case_id,
+            initiated_by="SYSTEM",
+            trigger="scheduled",
+        )
+        for case_id in case_ids
+    ]
+
+    return {
+        "cases_checked": len(results),
+        "evidence_checked": sum(result["total"] for result in results),
+        "verified": sum(result["verified"] for result in results),
+        "failed": sum(result["failed"] for result in results),
+        "results": results,
+    }
+
 
 
 def generate_forensic_export_bundle(
@@ -1960,6 +2158,11 @@ def reset(seed_defaults: bool | None = None):
         _evidence_store.clear()
         _custodial_ledgers.clear()
         _raw_payloads.clear()
+feat/568-evidence-revalidation
+        _original_hashes.clear()
+        _verification_history.clear()
+        init_defaults()
+
         _in_flight_sha256s.clear()
 
         if _is_db_backend():
@@ -1984,6 +2187,7 @@ def reset(seed_defaults: bool | None = None):
             if seed_defaults is True:
                 init_defaults()
             return
+
 
         if seed_defaults is not False:
             init_defaults()
