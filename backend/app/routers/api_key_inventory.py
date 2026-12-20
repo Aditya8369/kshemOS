@@ -1,7 +1,7 @@
-"""API router for public API key inventory, scope review, and revocation."""
+"""API router for durable public API key inventory, rotation grace windows, and revocation."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.services.api_key_inventory import api_key_inventory_service
@@ -13,6 +13,11 @@ class CreateApiKeyRequest(BaseModel):
     owner: str = Field(..., min_length=2, max_length=64)
     purpose: str = Field(..., min_length=4, max_length=256)
     scopes: list[str] = Field(..., min_length=1)
+    ttl_days: int = Field(default=30, ge=1, le=90)
+
+
+class RotateApiKeyRequest(BaseModel):
+    grace_seconds: int = Field(default=3600, ge=0, le=7 * 24 * 3600)
     ttl_days: int = Field(default=30, ge=1, le=90)
 
 
@@ -29,9 +34,50 @@ def list_api_keys(x_tenant_id: str = Header(...)):
     return {"keys": api_key_inventory_service.list_keys(tenant_id=x_tenant_id)}
 
 
+@router.get("/audit")
+def list_api_key_audit(x_tenant_id: str = Header(...), limit: int = Query(default=100, ge=1, le=500)):
+    return {"events": api_key_inventory_service.list_audit_events(tenant_id=x_tenant_id, limit=limit)}
+
+
+@router.post("/{key_id}/rotate")
+def rotate_api_key(
+    key_id: str,
+    body: RotateApiKeyRequest,
+    x_tenant_id: str = Header(...),
+    x_actor_id: str = Header(...),
+):
+    try:
+        return api_key_inventory_service.rotate_key(
+            key_id=key_id,
+            tenant_id=x_tenant_id,
+            actor_id=x_actor_id,
+            **body.model_dump(),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.post("/{key_id}/revoke")
 def revoke_api_key(key_id: str, x_tenant_id: str = Header(...), x_actor_id: str = Header(...)):
     try:
         return api_key_inventory_service.revoke_key(key_id=key_id, tenant_id=x_tenant_id, actor_id=x_actor_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/{key_id}/revoke-lineage")
+def revoke_api_key_lineage(key_id: str, x_tenant_id: str = Header(...), x_actor_id: str = Header(...)):
+    try:
+        return {
+            "revoked": api_key_inventory_service.revoke_lineage(
+                key_id=key_id,
+                tenant_id=x_tenant_id,
+                actor_id=x_actor_id,
+            )
+        }
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
