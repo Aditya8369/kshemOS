@@ -106,6 +106,34 @@ def verify_integrity(evidence_id: str):
     return res
 
 
+@router.get("/items/{evidence_id}/verification-history")
+def get_verification_history(evidence_id: str):
+    """Return previous integrity verification results for an evidence item."""
+    item = evidence_service.get_evidence(evidence_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Evidence item not found")
+    return evidence_service.get_evidence_verification_history(evidence_id)
+
+
+@router.post("/cases/{case_id}/revalidate")
+def revalidate_case_evidence(
+    case_id: str,
+    initiated_by: str = Query("OFF-ADMIN", description="Authorizing officer"),
+):
+    """Manually revalidate all evidence associated with a case."""
+    if not evidence_service.list_evidence(case_id=case_id):
+        raise HTTPException(
+            status_code=404,
+            detail="No evidence found for this case",
+        )
+
+    return evidence_service.revalidate_case_evidence(
+        case_id=case_id,
+        initiated_by=initiated_by,
+        trigger="admin",
+    )
+
+
 @router.get("/forensic-bundle", response_model=ForensicExportBundle)
 def generate_forensic_bundle(
     case_id: str = Query(..., description="Target Case or Incident ID"),
