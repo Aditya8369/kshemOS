@@ -1,14 +1,18 @@
 import { useEffect, useState } from 'react';
+import { Loader2, CheckCircle2 } from 'lucide-react';
 
 import RiskGauge from './RiskGauge';
+import { validateCitizenReport } from '../citizenReportValidation.js';
 
 import { REGIONS } from '../incidentDashboard';
+import { loadJson, saveJson } from '../secureDraftStore.js';
 
 import {
   analyzeScamTranscript,
   scanCurrencyImage,
   askCitizenAssistant,
   submitCitizenReport,
+  syncCitizenReport,
   sendReportConfirmationEmail,
 } from '../api';
 
@@ -27,7 +31,7 @@ const SAMPLE_CASES = [
     id: 'digital-arrest',
     label: 'Digital arrest',
     transcript:
-      'This is the CBI. A parcel with your Aadhaar number has been seized. You are under digital arrest, do not disconnect this call, and transfer the verification amount immediately or a warrant will be issued.',
+      'This is the CBI. A parcel with your [Aadhaar Redacted] has been seized. You are under digital arrest, do not disconnect this call, and transfer the verification amount immediately or a warrant will be issued.',
     claim: 'CBI officer',
   },
   {
@@ -142,8 +146,9 @@ function ScamCheck() {
 
       <textarea
         id="citizen-call-transcript"
+        disabled={loading}
         aria-label="Paste the suspicious call transcript"
-        className="w-full h-28 rounded-lg border border-[var(--paper-line)] p-3 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[var(--saffron)]"
+        className="w-full h-28 rounded-lg border border-[var(--paper-line)] p-3 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] disabled:opacity-50 disabled:cursor-not-allowed"
         value={transcript}
         onChange={(e) => setTranscript(e.target.value)}
         placeholder="Paste the suspicious call transcript..."
@@ -151,8 +156,9 @@ function ScamCheck() {
 
       <input
         id="citizen-caller-claim"
+        disabled={loading}
         aria-label="Caller claimed identity"
-        className="w-full mt-2 rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)]"
+        className="w-full mt-2 rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] disabled:opacity-50 disabled:cursor-not-allowed"
         placeholder="Caller claims to be (e.g. CBI officer)"
         value={claim}
         onChange={(e) => setClaim(e.target.value)}
@@ -162,10 +168,18 @@ function ScamCheck() {
         type="button"
         onClick={run}
         disabled={loading || !transcript.trim()}
+        aria-busy={loading}
         aria-label={loading ? 'Analyzing call transcript...' : 'Check this call'}
-        className="mt-3 bg-[var(--ink)] text-white rounded-full px-5 py-2.5 text-sm font-semibold disabled:opacity-40 min-h-[44px] inline-flex items-center justify-center focus-visible:ring-2 focus-visible:ring-[var(--saffron)]"
+        className="mt-3 bg-[var(--ink)] hover:opacity-90 text-white rounded-full px-5 py-2.5 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer min-h-[44px] inline-flex items-center justify-center gap-2 focus-visible:ring-2 focus-visible:ring-[var(--saffron)] transition-all"
       >
-        {loading ? 'Analyzing…' : 'Check this call'}
+        {loading ? (
+          <>
+            <Loader2 className="w-4 h-4 animate-spin text-white" aria-hidden="true" />
+            <span>Analyzing…</span>
+          </>
+        ) : (
+          <span>Check this call</span>
+        )}
       </button>
 
       {error && (
@@ -327,10 +341,18 @@ function CurrencyScanner() {
             type="button"
             onClick={run}
             disabled={!file || loading}
+            aria-busy={loading}
             aria-label={loading ? 'Scanning currency note...' : 'Scan note'}
-            className="bg-[var(--ink)] text-white rounded-full px-5 py-2.5 text-sm font-semibold disabled:opacity-40 min-h-[44px] inline-flex items-center justify-center focus-visible:ring-2 focus-visible:ring-[var(--saffron)]"
+            className="bg-[var(--ink)] hover:opacity-90 text-white rounded-full px-5 py-2.5 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer min-h-[44px] inline-flex items-center justify-center gap-2 focus-visible:ring-2 focus-visible:ring-[var(--saffron)] transition-all"
           >
-            {loading ? 'Scanning…' : 'Scan note'}
+            {loading ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin text-white" aria-hidden="true" />
+                <span>Scanning…</span>
+              </>
+            ) : (
+              <span>Scan note</span>
+            )}
           </button>
 
           {error && (
@@ -438,10 +460,11 @@ function Assistant() {
     >
       <div className="flex flex-col sm:flex-row gap-2 mb-2">
         <select
+          disabled={loading}
           value={language}
           onChange={(e) => setLanguage(e.target.value)}
           aria-label="Select assistant language"
-          className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px]"
+          className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {LANGUAGES.map((l) => (
             <option key={l} value={l}>
@@ -451,7 +474,8 @@ function Assistant() {
         </select>
 
         <input
-          className="flex-1 rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px]"
+          disabled={loading}
+          className="flex-1 rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed"
           placeholder="e.g. Is a video call from 'income tax department' normal?"
           aria-label="Question for citizen assistant"
           value={question}
@@ -462,10 +486,18 @@ function Assistant() {
           type="button"
           onClick={run}
           disabled={loading || !question.trim()}
+          aria-busy={loading}
           aria-label={loading ? 'Submitting question to assistant...' : 'Ask citizen assistant'}
-          className="bg-[var(--ink)] text-white rounded-full px-5 py-2.5 text-sm font-semibold disabled:opacity-40 min-h-[44px] inline-flex items-center justify-center focus-visible:ring-2 focus-visible:ring-[var(--saffron)]"
+          className="bg-[var(--ink)] hover:opacity-90 text-white rounded-full px-5 py-2.5 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer min-h-[44px] inline-flex items-center justify-center gap-2 focus-visible:ring-2 focus-visible:ring-[var(--saffron)] transition-all"
         >
-          {loading ? 'Asking…' : 'Ask'}
+          {loading ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin text-white" aria-hidden="true" />
+              <span>Asking…</span>
+            </>
+          ) : (
+            <span>Ask</span>
+          )}
         </button>
       </div>
 
@@ -487,25 +519,45 @@ function Assistant() {
 function ReportForm({ addReport }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [emailConsent, setEmailConsent] = useState(false);
   const [category, setCategory] = useState('scam_call');
   const [description, setDescription] = useState('');
-  const [language, setLanguage] = useState('English');
+  const [language] = useState('English');
   const [region, setRegion] = useState('');
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [emailStatus, setEmailStatus] = useState(null);
+  const [referenceStatus, setReferenceStatus] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+
+  function resetForm() {
+    setName('');
+    setEmail('');
+    setEmailConsent(false);
+    setCategory('scam_call');
+    setDescription('');
+    setRegion('');
+    setResult(null);
+    setError(null);
+    setEmailStatus(null);
+    setReferenceStatus('');
+    setFieldErrors({});
+  }
 
   async function submit() {
-    if (!name.trim() || !description.trim()) {
-      setError('Please enter your name and report description.');
-      return;
-    }
+    const validationErrors = validateCitizenReport({
+      name,
+      email,
+      category,
+      region,
+      description,
+    });
 
-    if (!region) {
-      setError(
-        'Please select your region so the report reaches the right cyber desk.'
-      );
+    setFieldErrors(validationErrors);
+
+    if (Object.keys(validationErrors).length > 0) {
+      setError('Please correct the highlighted fields before submitting.');
       return;
     }
 
@@ -513,187 +565,152 @@ function ReportForm({ addReport }) {
     setError(null);
     setEmailStatus(null);
     setResult(null);
-
     try {
-      const res = await submitCitizenReport({
-        reporter_name: name,
-        language,
-        category,
-        description,
-        region,
-      });
-
+      const res = await submitCitizenReport({ reporter_name: name, language, category, description, region });
       setResult(res);
-
-      addReport({
+      const receipt = {
+        trackingToken: res.trackingToken,
         report_id: res.report_id,
-        reporter_name: name,
-        email,
-        category,
-        description,
-        acknowledgement: res.acknowledgement,
-        submitted_at: res.submitted_at,
-      });
+        status: res.status,
+        timeline: res.timeline,
+        pending: res.pending,
+      };
+      addReport({ category, submitted_at: res.submitted_at || Date.now(), ...receipt });
 
-      if (email.trim()) {
+      if (res.pending) {
+        setEmailStatus(null);
+      } else if (email.trim() && emailConsent) {
         try {
           const emailResponse = await sendReportConfirmationEmail({
             reportId: res.report_id,
-            reporterName: name,
             recipientEmail: email,
             category,
-            description,
-            acknowledgement: res.acknowledgement,
+            submittedAt: res.submitted_at,
           });
-
           setEmailStatus(emailResponse);
         } catch (emailError) {
           setEmailStatus({
             success: false,
-            message:
-              emailError.message ||
-              'Report submitted, but confirmation email could not be sent.',
+            message: emailError.message || 'Report submitted, but confirmation email could not be sent.',
           });
         }
       } else {
         setEmailStatus({
           success: false,
-          message: 'No email entered. Confirmation email not sent.',
+          message: email.trim()
+            ? 'Confirmation email not sent because consent was not provided.'
+            : 'No email entered. Confirmation email not sent.',
         });
       }
     } catch (e) {
-      setError(e.message || 'Unable to submit your report.');
+      setError(e.message || 'Unable to submit your report. Please try again.');
     } finally {
       setLoading(false);
     }
   }
 
-  return (
-    <SectionCard
-      eyebrow="Zero-Click Reporting"
-      title="File a report"
-    >
-      <div className="grid sm:grid-cols-2 gap-3 mb-2">
-        <input
-          className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px]"
-          placeholder="Your name"
-          aria-label="Your full name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-        />
+  async function copyReportReference() {
+    if (!result?.report_id) return;
+    try {
+      await navigator.clipboard.writeText(result.report_id);
+      setReferenceStatus('Report reference copied!');
+    } catch {
+      setReferenceStatus('Unable to copy. Please copy the reference manually.');
+    }
+  }
 
-        <input
-          className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px]"
-          placeholder="Your email for confirmation"
-          aria-label="Your email address for confirmation"
-          type="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
+  function downloadReportReference() {
+    if (!result?.report_id) return;
+    const file = new Blob([`KshemOS Report Reference: ${result.report_id}`], { type: 'text/plain' });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${result.report_id}.txt`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <SectionCard eyebrow="Zero-Click Reporting" title="File a report">
+      <div className="grid sm:grid-cols-2 gap-3 mb-2">
+        <input disabled={loading} className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed" placeholder="Your name" aria-label="Your full name" value={name} maxLength={100} aria-invalid={Boolean(fieldErrors.name)} onChange={(e) => { setName(e.target.value); setFieldErrors((prev) => ({ ...prev, name: "" })); }} />{fieldErrors.name && <p role="alert" className="text-xs text-red-600">{fieldErrors.name}</p>}
+        <input disabled={loading} className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed" placeholder="Your email for confirmation" aria-label="Your email address for confirmation" type="email" value={email} aria-invalid={Boolean(fieldErrors.email)} onChange={(e) => { setEmail(e.target.value); setFieldErrors((prev) => ({ ...prev, email: "" })); }} />{fieldErrors.email && <p role="alert" className="text-xs text-red-600">{fieldErrors.email}</p>}
       </div>
 
-      <div className="grid sm:grid-cols-2 gap-3 mb-2">
-        <select
-          value={category}
-          onChange={(e) => setCategory(e.target.value)}
-          aria-label="Incident category"
-          className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px]"
-        >
+      <label className="flex items-start gap-2 text-sm mt-2">
+        <input type="checkbox" checked={emailConsent} disabled={loading} onChange={(e) => setEmailConsent(e.target.checked)} className="mt-1" />
+        <span>I agree to receive a confirmation email about this report. My email address will only be used for this confirmation.</span>
+      </label>
+
+      <div className="grid sm:grid-cols-2 gap-3 mb-2 mt-3">
+        <select disabled={loading} value={category} onChange={(e) => { setCategory(e.target.value); setFieldErrors((prev) => ({ ...prev, category: "" })); }} aria-invalid={Boolean(fieldErrors.category)} aria-label="Incident category" className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed">
           <option value="scam_call">Digital arrest / scam call</option>
           <option value="counterfeit">Counterfeit currency</option>
           <option value="fraud_tx">Fraudulent transaction</option>
           <option value="other">Other</option>
         </select>
-
-        <select
-          value={region}
-          onChange={(e) => setRegion(e.target.value)}
-          className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px]"
-          aria-label="Your region"
-        >
+        {fieldErrors.category && <p role="alert" className="text-xs text-red-600">{fieldErrors.category}</p>}
+        <select disabled={loading} value={region} onChange={(e) => { setRegion(e.target.value); setFieldErrors((prev) => ({ ...prev, region: "" })); }} aria-invalid={Boolean(fieldErrors.region)} aria-label="Your region" className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed">
           <option value="">Select your region</option>
-
-          {REGIONS.map((r) => (
-            <option key={r} value={r}>
-              {r}
-            </option>
-          ))}
+          {REGIONS.map((r) => <option key={r} value={r}>{r}</option>)}
         </select>
+        {fieldErrors.region && <p role="alert" className="text-xs text-red-600">{fieldErrors.region}</p>}
       </div>
 
-      <textarea
-        className="w-full h-20 rounded-lg border border-[var(--paper-line)] p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)]"
-        placeholder="What happened?"
-        aria-label="Describe what happened"
-        value={description}
-        onChange={(e) => setDescription(e.target.value)}
-      />
+      <textarea disabled={loading} className="w-full h-20 rounded-lg border border-[var(--paper-line)] p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] disabled:opacity-50 disabled:cursor-not-allowed" placeholder="What happened?" aria-label="Describe what happened" aria-invalid={Boolean(fieldErrors.description)} minLength={20} maxLength={2000} value={description} onChange={(e) => { setDescription(e.target.value); setFieldErrors((prev) => ({ ...prev, description: "" })); }} />{fieldErrors.description && <p role="alert" className="text-xs text-red-600 mt-1">{fieldErrors.description}</p>}
 
-      <button
-        type="button"
-        onClick={submit}
-        disabled={loading}
-        aria-label={loading ? 'Submitting citizen report...' : 'Submit citizen report'}
-        className="mt-2 bg-[var(--saffron)] text-white rounded-full px-5 py-2.5 text-sm font-semibold disabled:opacity-40 min-h-[44px] inline-flex items-center justify-center focus-visible:ring-2 focus-visible:ring-[var(--ink)]"
-      >
-        {loading ? 'Submitting…' : 'Submit report'}
+      
+     <button type="button" onClick={submit} disabled={loading} aria-busy={loading} aria-label={loading ? 'Submitting citizen report...' : 'Submit citizen report'} className="mt-2 bg-[var(--saffron)] hover:opacity-90 text-white rounded-full px-5 py-2.5 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer min-h-[44px] inline-flex items-center justify-center gap-2 focus-visible:ring-2 focus-visible:ring-[var(--ink)] transition-all">
+        {loading ? <><Loader2 className="w-4 h-4 animate-spin text-white" aria-hidden="true" /><span>Submitting…</span></> : <span>Submit report</span>}
       </button>
 
       {error && (
-        <p className="text-sm text-[var(--alert)] mt-2">
-          {error}
-        </p>
+        <div className="mt-2 p-3 bg-red-50 border border-red-200 rounded-lg flex justify-between items-center text-sm text-[var(--alert)]" role="alert">
+          <span>{error}</span>
+          <button type="button" onClick={() => setError(null)} className="text-xs bg-red-100 hover:bg-red-200 text-red-800 px-2 py-1 rounded ml-2">Dismiss</button>
+        </div>
       )}
 
       {emailStatus && (
-        <p
-          className={`text-sm mt-2 ${
-            emailStatus.success
-              ? 'text-[var(--safe)]'
-              : 'text-[var(--alert)]'
-          }`}
-        >
-          {emailStatus.message}
-        </p>
+        <p className={`text-sm mt-2 ${emailStatus.success ? 'text-[var(--safe)]' : 'text-[var(--alert)]'}`}>{emailStatus.message}</p>
       )}
 
       {result && (
-        <div className="mt-3 text-sm bg-[var(--paper)] rounded-lg p-3 border border-[var(--paper-line)] space-y-2">
-          <p className="font-mono text-xs text-[var(--saffron)]">
-            {result.report_id}
-          </p>
-
-          <p>{result.acknowledgement}</p>
-
-          {result.incident_id && (
-            <p className="text-xs text-[var(--ink-text)]/70">
-              Logged as incident{' '}
-              <span className="font-mono">{result.incident_id}</span> for the{' '}
-              {region} cyber desk.
-            </p>
-          )}
-
-          {result.incident_error && (
-            <p className="text-xs text-[var(--alert)]">
-              Your report was saved, but it could not be sent to the cyber
-              desk queue: {result.incident_error}
-            </p>
-          )}
-
-          <details>
-            <summary className="cursor-pointer font-semibold">
-              Draft FIR statement
-            </summary>
-
-            <p className="mt-1 whitespace-pre-line">
-              {result.draft_fir}
-            </p>
+        <div role="status" aria-live="polite" className="mt-4 text-sm bg-green-50 rounded-xl p-4 border border-green-200 space-y-3 text-green-900">
+          <div className="flex items-center justify-between gap-3">
+            <h4 className="font-display font-bold text-base text-green-900">{result.pending ? 'Pending sync' : 'Report submitted successfully!'}</h4>
+            <span className="font-mono text-xs font-bold bg-green-200 px-2 py-0.5 rounded text-green-800">{result.report_id}</span>
+          </div>
+          {result.report_id && <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={copyReportReference} className="rounded-lg border border-green-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-green-100">Copy reference</button>
+            <button type="button" onClick={downloadReportReference} className="rounded-lg border border-green-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-green-100">Download reference</button>
+          </div>}
+          {referenceStatus && <p className="text-xs text-[var(--safe)] font-semibold">{referenceStatus}</p>}
+          <p className="text-sm">{result.acknowledgement}</p>
+          <div className="bg-white/80 rounded-lg p-3 border border-green-200 text-xs text-green-900 space-y-1">
+            <p className="font-semibold uppercase tracking-wider text-green-800">Next Steps &amp; Evidence Preservation:</p>
+            <p>• Please securely preserve all digital evidence (screenshots, call recordings, transaction references). Do not delete files.</p>
+            <p>• Keep your Case Reference ID confidential and present it during cyber cell follow-ups or helpline (1930) inquiries.</p>
+          </div>
+          {result.incident_id && <p className="text-xs text-[var(--ink-text)]/70">Logged as incident <span className="font-mono">{result.incident_id}</span> for the {region} cyber desk.</p>}
+          {result.incident_error && <p className="text-xs text-[var(--alert)]">Your report was saved, but it could not be sent to the cyber desk queue: {result.incident_error}</p>}
+          <details className="pt-1">
+            <summary className="cursor-pointer font-semibold text-xs text-green-800 hover:underline">View Draft FIR Statement</summary>
+            <p className="mt-1 whitespace-pre-line text-xs bg-white p-2.5 rounded border border-green-200 font-mono">{result.draft_fir}</p>
           </details>
+          <button type="button" onClick={resetForm} className="mt-2 text-xs font-semibold text-[var(--saffron)] hover:underline inline-flex items-center gap-1 cursor-pointer">+ File another report</button>
         </div>
       )}
     </SectionCard>
   );
 }
+const REPORT_HISTORY_KEY = 'kshemos.citizen-report-history.v1';
+const REPORT_STATUS = {
+  pending: 'Pending sync',
+  received: 'Received',
+  under_review: 'Under review',
+  closed: 'Closed',
+};
 
 function ReportHistory({ reports }) {
   if (!reports.length) {
@@ -717,17 +734,17 @@ function ReportHistory({ reports }) {
       <div className="space-y-3">
         {reports.map((report) => (
           <div
-            key={report.report_id}
+            key={report.trackingToken || report.report_id}
             className="rounded-2xl border border-[var(--paper-line)] bg-[var(--paper)] p-4"
           >
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-semibold text-[var(--ink)]">
-                  {report.report_id}
+                  {report.report_id || 'Report saved on this device'}
                 </div>
 
                 <div className="text-xs text-[var(--ink-text)]/70">
-                  {report.submitted_at}
+                  {new Date(report.submitted_at).toLocaleString()}
                 </div>
               </div>
 
@@ -736,14 +753,19 @@ function ReportHistory({ reports }) {
               </div>
             </div>
 
-            <p className="mt-2 text-sm text-[var(--ink-text)]/80">
-              {report.description}
-            </p>
-
-            <div className="mt-2 text-xs text-[var(--ink-text)]/60">
-              Reporter: {report.reporter_name}{' '}
-              {report.email ? `• ${report.email}` : ''}
-            </div>
+            <p className="mt-2 text-sm">{REPORT_STATUS[report.status] || 'Legacy receipt'}</p>
+            {report.syncError && <p role="status" className="text-sm">{report.syncError}</p>}
+            {report.report_id && (
+              <details className="mt-2 text-sm">
+                <summary className="cursor-pointer font-semibold">Open receipt</summary>
+                <p className="break-all">Reference {report.report_id}</p>
+                <ol className="space-y-1 pt-2">
+                  {report.timeline?.map(({ status, at }) => (
+                    <li key={status}>{REPORT_STATUS[status]} · {new Date(at).toLocaleString()}</li>
+                  ))}
+                </ol>
+              </details>
+            )}
           </div>
         ))}
       </div>
@@ -753,25 +775,62 @@ function ReportHistory({ reports }) {
 
 export default function CitizenPortal({ setActiveView }) {
   const [reports, setReports] = useState([]);
+  const [historyReady, setHistoryReady] = useState(false);
 
   useEffect(() => {
-    const stored = window.localStorage.getItem('kshemos_reports');
-
-    if (stored) {
+    let active = true;
+    loadJson(REPORT_HISTORY_KEY).then((stored) => {
+      if (!active) return;
+      let history = stored;
       try {
-        setReports(JSON.parse(stored));
+        history ??= JSON.parse(window.localStorage.getItem('kshemos_reports') || '[]')
+          .map(({ report_id, category, submitted_at }) => ({ report_id, category, submitted_at }));
       } catch {
-        setReports([]);
+        history = [];
       }
-    }
+      setReports((current) => [...current, ...history]);
+      setHistoryReady(true);
+    });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    window.localStorage.setItem(
-      'kshemos_reports',
-      JSON.stringify(reports)
-    );
-  }, [reports]);
+    if (historyReady) saveJson(REPORT_HISTORY_KEY, reports);
+  }, [historyReady, reports]);
+
+  useEffect(() => {
+    if (!historyReady || !reports.some((report) => report.trackingToken)) return;
+    let active = true;
+    let running = false;
+    async function refresh() {
+      if (running || navigator.onLine === false) return;
+      running = true;
+      try {
+        const updated = await Promise.all(reports.map(async (report) => {
+          try {
+            return await syncCitizenReport(report);
+          } catch (error) {
+            return { ...report, syncError: error.message };
+          }
+        }));
+        if (active && JSON.stringify(updated) !== JSON.stringify(reports)) {
+          const byToken = new Map(updated.filter((report) => report.trackingToken)
+            .map((report) => [report.trackingToken, report]));
+          setReports((current) => current.map((report) => byToken.get(report.trackingToken) || report));
+        }
+      } finally {
+        running = false;
+      }
+    }
+    refresh();
+    const timer = window.setInterval(refresh, 15000);
+    window.addEventListener('online', refresh);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener('online', refresh);
+    };
+  }, [historyReady, reports]);
 
   function addReport(report) {
     setReports((existing) => [report, ...existing]);
@@ -794,90 +853,203 @@ export default function CitizenPortal({ setActiveView }) {
         </p>
       </div>
 
-      {/* Multilingual Speech ASR Banner */}
-      <div className="bg-gradient-to-r from-purple-500/10 via-blue-500/10 to-transparent border border-purple-200 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-purple-700 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
-            🎙️
-          </div>
+      {/* Group 1: Emergency & Quick Action Banners */}
+      <div className="space-y-4">
+        <h2 className="font-mono text-xs uppercase tracking-widest text-[var(--ink-text)]/60 px-1">
+          Emergency & Quick Actions
+        </h2>
 
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-bold text-sm text-[var(--ink)]">
-                Regional Language or Hinglish Call?
-              </span>
-
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-purple-700 text-white">
-                Bhashini ASR
-              </span>
+        {/* Live Guardian Banner */}
+        <div className="bg-gradient-to-r from-red-500/10 via-amber-500/10 to-transparent border border-red-200 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
+              🛡️
             </div>
-
-            <p className="text-xs text-[var(--ink-text)]/70 mt-0.5">
-              Transcribe Hindi, Tamil, Telugu, and code-switched dialogues
-              with word-level confidence scores and interactive citizen
-              corrections.
-            </p>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-sm text-[var(--ink)]">
+                  On an active suspicious call right now?
+                </span>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-red-600 text-white">
+                  Live Guardian
+                </span>
+              </div>
+              <p className="text-xs text-[var(--ink-text)]/70 mt-0.5">
+                Activate consent-based live call transcription to detect digital arrest language and receive instant 1930 action directives.
+              </p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setActiveView && setActiveView('multilingual-speech')}
+            className="px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold transition shadow-sm shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            Open Multilingual ASR
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() =>
-            setActiveView && setActiveView('multilingual-speech')
-          }
-          className="px-4 py-2 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold transition shadow-sm shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
-        >
-          Open Multilingual ASR
-        </button>
-      </div>
-
-      {/* Live Scam-Call Shield Quick Launch Banner */}
-      <div className="bg-gradient-to-r from-red-500/10 via-amber-500/10 to-transparent border border-red-200 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
-            🛡️
-          </div>
-
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="font-bold text-sm text-[var(--ink)]">
-                On an active suspicious call right now?
-              </span>
-
-              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-red-600 text-white">
-                Live Guardian
-              </span>
+        {/* Public Safety Incident Advisory Subscriptions Banner */}
+        <div className="bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-transparent border border-amber-200 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
+              📢
             </div>
-
-            <p className="text-xs text-[var(--ink-text)]/70 mt-0.5">
-              Activate consent-based live call transcription to detect
-              digital arrest language, extortion tactics, and receive
-              instant 1930 action directives.
-            </p>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-sm text-[var(--ink)]">
+                  Public Safety Incident Advisory Alerts
+                </span>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-amber-600 text-white">
+                  Email &amp; In-App Feed
+                </span>
+              </div>
+              <p className="text-xs text-[var(--ink-text)]/70 mt-0.5">
+                Subscribe to verified police and cyber emergency bulletins by district or topic. Opt into email updates or browse the in-app verified feed.
+              </p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => setActiveView && setActiveView('advisory-subscriptions')}
+            className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition shadow-sm shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            Subscribe &amp; View Feed
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={() =>
-            setActiveView && setActiveView('live-call-safety')
-          }
-          className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition shadow-sm shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
-        >
-          <span className="w-2 h-2 rounded-full bg-white animate-pulse"></span>
-          Launch Live Call Shield
-        </button>
+        {/* Emergency Financial Kill-Switch Banner */}
+        <div className="bg-gradient-to-r from-red-600/10 via-amber-500/10 to-transparent border border-red-300 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
+              ⚡
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-sm text-[var(--ink)]">
+                  Suspect unauthorized debit or shared your credentials?
+                </span>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-red-600 text-white">
+                  Kill-Switch & AePS Defense
+                </span>
+              </div>
+              <p className="text-xs text-[var(--ink-text)]/70 mt-0.5">
+                Access verified one-tap USSD (*99#) & SMS freeze commands for all major banks, lock biometrics against fraud, and generate certified RBI Zero-Liability mitigation receipts.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveView && setActiveView('emergency-killswitch')}
+            className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition shadow-sm shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            Open Emergency Kill-Switch
+          </button>
+        </div>
+
+        {/* Regional Threat Mesh Banner */}
+        <div className="bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-transparent border border-emerald-200 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
+              🌐
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-sm text-[var(--ink)]">
+                  Local Area Threat Advisories
+                </span>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-emerald-600 text-white">
+                  Geofenced Mesh
+                </span>
+              </div>
+              <p className="text-xs text-[var(--ink-text)]/70 mt-0.5">
+                View real-time privacy-preserving threat clusters and micro-advisories based on your immediate regional location.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveView && setActiveView('regional-threat-mesh')}
+            className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            Open Threat Mesh
+          </button>
+        </div>
+
+        {/* Voice Deepfake Inspector Banner */}
+        <div className="bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-transparent border border-indigo-200 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
+              🎙️
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-sm text-[var(--ink)]">
+                  Voice Deepfake & Audio Clone Detector
+                </span>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-indigo-600 text-white">
+                  Audio AI
+                </span>
+              </div>
+              <p className="text-xs text-[var(--ink-text)]/70 mt-0.5">
+                Verify synthetic voice clones, robotic pitch flatlines, and neural vocoder artifacts before transferring funds.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveView && setActiveView('voice-deepfake')}
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition shadow-sm shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            Inspect Voice Deepfake
+          </button>
+        </div>
+
+        {/* Phishing Website Takedown Banner */}
+        <div className="bg-gradient-to-r from-blue-500/10 via-indigo-500/10 to-transparent border border-blue-200 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
+              🌐
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-sm text-[var(--ink)]">
+                  Spotted a fake bank or police phishing website?
+                </span>
+                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase bg-blue-600 text-white">
+                  Abuse Takedown
+                </span>
+              </div>
+              <p className="text-xs text-[var(--ink-text)]/70 mt-0.5">
+                Generate automated abuse takedown reports and domain registrar escalation notices instantly.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveView && setActiveView('takedown-generator')}
+            className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition shadow-sm shrink-0 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            Generate Abuse Takedown
+          </button>
+        </div>
       </div>
 
-      <ScamCheck />
+      {/* Group 3: Primary Functional Modules */}
+      <div className="space-y-6 pt-4">
+        <h2 className="font-mono text-xs uppercase tracking-widest text-[var(--ink-text)]/60 px-1">
+          Interactive Modules
+        </h2>
 
-      <CurrencyScanner />
+        <ScamCheck />
 
-      <Assistant />
+        <CurrencyScanner />
 
-      <ReportForm addReport={addReport} />
+        <Assistant />
 
-      <ReportHistory reports={reports} />
+        <ReportForm addReport={addReport} />
+
+        <ReportHistory reports={reports} />
+      </div>
     </div>
   );
 }

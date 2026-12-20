@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import {
   verifyTelephonyRouteLocally,
+  verifyCliRouteApi,
   MANDATORY_WARNING_BANNER,
   DEMO_CALL_PRESETS,
 } from './cliSpoofStore.js';
@@ -72,6 +73,105 @@ describe('SIM Box & Spoofed Calling Line Identification (CLI) Detection Engine S
     assert.ok(result.carrier_legitimacy_score >= 85);
     assert.strictEqual(result.forwarded_to_telecom_triage, false);
     assert.strictEqual(result.anomaly_flags.length, 0);
+  });
+
+  it('sends backend-shaped payload and maps the backend response for the view', async () => {
+    const backendResponse = {
+      verification_id: 'CLI-VERIF-TEST',
+      call_id: 'CALL-1',
+      claimed_cli: '+91 22 2262 0111',
+      normalized_cli: '912222620111',
+      claimed_entity: 'Mumbai Police Commissionerate HQ',
+      is_spoofed: true,
+      spoof_confidence: 0.92,
+      threat_tier: 'CRITICAL',
+      carrier_legitimacy_score: 22.5,
+      trai_circle_info: {
+        circle_code: '022',
+        circle_name: 'Mumbai',
+        operator: 'BSNL',
+        number_type: 'Official Landline / STD Fixed',
+        is_known_government_police_number: true,
+        verified_department: 'Mumbai Police Commissionerate HQ',
+      },
+      route_telemetry: {
+        detected_ingress_country: 'Cambodia',
+        is_international_ingress: true,
+        is_simbox_gateway: false,
+        gateway_model: null,
+        audio_latency_ms: 310,
+        packet_jitter_ms: 55,
+        packet_loss_pct: 1.2,
+        latency_assessment: 'Excessive (Overseas Relay)',
+        jitter_assessment: 'Elevated (SIM Box Jitter)',
+      },
+      anomaly_flags: [
+        {
+          flag_type: 'OFFSHORE_ROUTING',
+          severity: 'CRITICAL',
+          description: 'Offshore ingress',
+          statutory_reference: 'TRAI Reg 14',
+        },
+      ],
+      warning_banner: 'CRITICAL ALERT',
+      recommended_action: 'DO NOT COMPLY',
+      forwarded_to_telecom_triage: true,
+      ingress_point_id: 'TELCO-TRG-TEST',
+      verified_at: '2026-12-12T00:00:00Z',
+    };
+
+    const originalFetch = globalThis.fetch;
+    let sentBody;
+    globalThis.fetch = async (url, options) => {
+      sentBody = JSON.parse(options.body);
+      return { ok: true, json: async () => backendResponse };
+    };
+
+    try {
+      const result = await verifyCliRouteApi({
+        caller_cli: '+91 22 2262 0111',
+        ingress_ip: '185.220.101.45',
+        originating_country: 'IN',
+        signaling_protocol: 'SIP',
+        sip_from_header: 'x',
+        sip_p_asserted_identity: 'y',
+        sip_user_agent: 'Dinstar',
+        latency_ms: 310,
+        jitter_ms: 55,
+        packet_loss_pct: 1.2,
+        audio_codec: 'G711',
+        stated_agency: 'Mumbai Police Commissionerate HQ',
+        stated_arrest_threat: 'yes',
+      });
+
+      // Request translated to backend model field names
+      assert.equal(sentBody.claimed_cli, '+91 22 2262 0111');
+      assert.equal(sentBody.claimed_entity, 'Mumbai Police Commissionerate HQ');
+      assert.equal(sentBody.carrier_ingress_ip, '185.220.101.45');
+      assert.equal(sentBody.audio_latency_ms, 310);
+      assert.equal(sentBody.packet_jitter_ms, 55);
+      assert.equal(sentBody.sip_headers.from_header, 'x');
+      assert.equal(sentBody.sip_headers.p_asserted_identity, 'y');
+      assert.equal(sentBody.sip_headers.user_agent, 'Dinstar');
+
+      // Response mapped to the view's superset shape
+      assert.equal(result.summary_verdict, 'CRITICAL ALERT');
+      assert.equal(result.confidence_score, 0.92);
+      assert.equal(result.latency_ms, 310);
+      assert.equal(result.jitter_ms, 55);
+      assert.equal(result.trai_circle_detected.circle_name, 'Mumbai');
+      assert.equal(result.trai_circle_detected.std_code, '022');
+      assert.equal(result.anomalies.length, 1);
+      assert.equal(result.anomalies[0].statutory_citation, 'TRAI Reg 14');
+      assert.equal(result.impersonated_agency.official_name, 'Mumbai Police Commissionerate HQ');
+      assert.equal(result.ingress_classification, 'OFFSHORE_VOIP_TRUNK');
+      assert.deepEqual(result.investigative_recommendations, ['DO NOT COMPLY']);
+      // Backend fields preserved
+      assert.equal(result.is_spoofed, true);
+      assert.equal(result.threat_tier, 'CRITICAL');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });
 

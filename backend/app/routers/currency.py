@@ -1,11 +1,14 @@
 
 import io
+from typing import List, Optional
 
 from fastapi import APIRouter, UploadFile, File, HTTPException
 from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel, Field
 
 from app.models import CurrencyScanResponse
 from app.services.currency_scan import analyze_currency_image
+from app.services.serial_auditor import cross_correlate_serial_batch
 
 router = APIRouter(prefix="/api/currency", tags=["Counterfeit Currency Agent"])
 
@@ -76,3 +79,35 @@ async def scan(image: UploadFile = File(...)):
     # Analyze the validated image
     result = analyze_currency_image(image_bytes)
     return result
+
+
+class SerialNoteInput(BaseModel):
+    serial_number: str
+    denomination: int = 500
+
+
+class CrossCorrelateBatchRequest(BaseModel):
+    notes: List[SerialNoteInput] = Field(default_factory=list)
+    case_id: str = "CASE-2026-CURRENT"
+    station_id: str = "PS-PUNE-EOU-01"
+    station_name: str = "Pune Cyber & Economic Offences Unit"
+    record_to_index: bool = True
+
+
+@router.post("/cross-correlate")
+async def cross_correlate_currency_batch(payload: CrossCorrelateBatchRequest):
+    """
+    Cross-correlate a batch of scanned currency serial numbers against previously
+    scanned notes across stations, returning duplicate matches, sequential gap
+    anomalies, linked case IDs, and denomination/prefix print-batch heatmap clusters.
+    """
+    if not payload.notes:
+        raise HTTPException(status_code=400, detail="At least one note is required for cross-correlation.")
+
+    return cross_correlate_serial_batch(
+        notes=[n.model_dump() for n in payload.notes],
+        case_id=payload.case_id,
+        station_id=payload.station_id,
+        station_name=payload.station_name,
+        record_to_index=payload.record_to_index,
+    )

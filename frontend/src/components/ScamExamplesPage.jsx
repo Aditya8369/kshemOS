@@ -1,4 +1,6 @@
 import { useState, useMemo } from 'react';
+import DatasetManager from './DatasetManager';
+import { loadCustomDataset } from '../utils/datasetManager';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -32,29 +34,31 @@ export default function ScamExamplesPage({ setActiveView }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [copiedId, setCopiedId] = useState(null);
   const [focusedPairId, setFocusedPairId] = useState(null);
+  const [customExamples, setCustomExamples] = useState(() => loadCustomDataset());
+  const allExamples = useMemo(() => [...SCAM_EXAMPLES, ...customExamples], [customExamples]);
 
-  const categories = useMemo(() => getUniqueCategories(SCAM_EXAMPLES), []);
+  const categories = useMemo(() => getUniqueCategories(allExamples), [allExamples]);
 
   const filteredExamples = useMemo(() => {
-    return filterExamples(SCAM_EXAMPLES, {
+    return filterExamples(allExamples, {
       type: typeFilter,
       category: selectedCategory,
       searchTerm: searchQuery
     });
-  }, [typeFilter, selectedCategory, searchQuery]);
+  }, [allExamples, typeFilter, selectedCategory, searchQuery]);
 
   const resolvedPairs = useMemo(() => {
-    const pairs = getResolvedComparisonPairs(COMPARISON_PAIRS, SCAM_EXAMPLES);
+    const pairs = getResolvedComparisonPairs(COMPARISON_PAIRS, allExamples);
     if (selectedCategory === 'all') return pairs;
     return pairs.filter((p) => p.category === selectedCategory);
-  }, [selectedCategory]);
+  }, [selectedCategory, allExamples]);
 
   const counts = useMemo(() => {
-    const total = SCAM_EXAMPLES.length;
-    const suspicious = SCAM_EXAMPLES.filter((ex) => ex.type === 'suspicious').length;
-    const benign = SCAM_EXAMPLES.filter((ex) => ex.type === 'benign').length;
+    const total = allExamples.length;
+    const suspicious = allExamples.filter((ex) => ex.type === 'suspicious').length;
+    const benign = allExamples.filter((ex) => ex.type === 'benign').length;
     return { total, suspicious, benign };
-  }, []);
+  }, [allExamples]);
 
   function handleCopyScript(id, text) {
     if (navigator?.clipboard?.writeText) {
@@ -95,6 +99,7 @@ export default function ScamExamplesPage({ setActiveView }) {
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-8">
+      <DatasetManager records={allExamples} baseRecords={SCAM_EXAMPLES} onImport={setCustomExamples} />
       {/* Hero Header */}
       <div className="rounded-3xl border border-[var(--paper-line)] bg-white p-6 sm:p-10 shadow-sm relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-gradient-to-br from-amber-100/40 via-orange-50/20 to-transparent rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />

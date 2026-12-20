@@ -99,6 +99,32 @@ export function parseFinancialEntities(text) {
   };
 }
 
+/* Backend ParseFinancialEntitiesResponse (snake_case) -> local/view shape. */
+export function normalizeParseResponse(backend) {
+  if (!backend) return parseFinancialEntities('');
+  return {
+    ...backend,
+    phoneLinkedVpas: backend.phone_linked_vpas ?? [],
+    ifscCodes: backend.ifsc_codes ?? [],
+    accountNumbers: backend.account_numbers ?? [],
+    extractedCount: backend.extracted_count ?? 0,
+  };
+}
+
+/* Backend FreezeStatsResponse (snake_case) -> local/view shape. */
+export function normalizeStatsResponse(backend) {
+  if (!backend) return {};
+  return {
+    ...backend,
+    totalRequests: backend.total_requests ?? 0,
+    tier1ImmediateStop: backend.tier1_immediate_stop ?? 0,
+    tier2ProvisionalFreeze: backend.tier2_provisional_freeze ?? 0,
+    tier3Monitor: backend.tier3_monitor ?? 0,
+    averageBankLatencyMs: backend.average_bank_latency_ms ?? 0,
+    totalAmountProtectedInr: backend.total_amount_protected_inr ?? 0,
+  };
+}
+
 export function generateSection102NoticeText({
   freezeId,
   incidentId,

@@ -3,6 +3,7 @@ import Shell from './components/Shell';
 import CitizenPortal from './components/CitizenPortal';
 import OfficerCommandCenter from './components/OfficerCommandCenter';
 import AwarenessPage from './components/AwarenessPage';
+import ScamAwarenessQuiz from './components/ScamAwarenessQuiz';
 import MotivationPage from './components/MotivationPage';
 import AboutPage from './components/AboutPage';
 import HomePage from './components/HomePage';
@@ -34,7 +35,7 @@ import ClipboardHijackView from './components/ClipboardHijackView';
 import ScreenSharingSafetyView from './components/ScreenSharingSafetyView';
 import WebcamMicAuditorView from './components/WebcamMicAuditorView';
 import ExtensionTrustAnalyzerView from './components/ExtensionTrustAnalyzerView';
-import FakeDocumentVerifierView from './components/FakeDocumentVerifierView';
+import WarrantVerifierView from './components/WarrantVerifierView';
 import InvoiceFraudDetectorView from './components/InvoiceFraudDetectorView';
 import DigitalIdentityExposureView from './components/DigitalIdentityExposureView';
 import ScamPsychologyAnalyzerView from './components/ScamPsychologyAnalyzerView';
@@ -84,12 +85,25 @@ import JurisdictionConfigView from './components/jurisdiction/JurisdictionConfig
 import MultilingualSpeechSafetyView from './components/speech/MultilingualSpeechSafetyView';
 import LiveCallSafetyView from './components/livecall/LiveCallSafetyView';
 import IncidentNotificationConsole from './components/incidentDashboard/IncidentNotificationConsole';
+import ContributorsPage from './components/ContributorsPage';
 import SyndicateTriageView from './components/SyndicateTriageView';
 import MuleFreezeDispatchView from './components/MuleFreezeDispatchView';
+import MoneyTrailVisualizerView from './components/MoneyTrailVisualizerView';
 import MeetPage from './components/MeetPage';
 import DpdpRedactionView from './components/DpdpRedactionView';
 import Section63AffidavitCompilerView from './components/evidence/Section63AffidavitCompilerView';
 import CliSpoofDetectorView from './components/CliSpoofDetectorView';
+import RegionalThreatMeshView from './components/RegionalThreatMeshView';
+import TakedownNoticeGeneratorView from './components/TakedownNoticeGeneratorView';
+import FieldSeizureCompanionView from './components/evidence/FieldSeizureCompanionView';
+import EmergencyKillSwitchView from './components/EmergencyKillSwitchView';
+import VoiceDeepfakeDetectorView from './components/VoiceDeepfakeDetectorView';
+import AudioForensicsPanel from './components/AudioForensicsPanel';
+import AdvisorySubscriptionView from './components/AdvisorySubscriptionView';
+import StageUniformInspectorView from './components/StageUniformInspectorView';
+import ScamBaitHoneypotView from './components/ScamBaitHoneypotView';
+import RecoveryJourneyView from './components/RecoveryJourneyView';
+import CyberbullyingCenterView from './components/CyberbullyingCenterView';
 
 export default function App() {
   const [portal, setPortal] = useState('citizen');
@@ -99,6 +113,9 @@ export default function App() {
       if (params.get('token') || params.get('view') === 'evidence-upload') {
         return 'evidence-upload';
       }
+      if (params.get('view')) {
+        return params.get('view');
+      }
     }
     return 'home';
   });
@@ -106,13 +123,14 @@ export default function App() {
   function renderContent() {
     if (activeView === 'home') return <HomePage setActiveView={setActiveView} />;
     if (activeView === 'awareness') return <AwarenessPage setActiveView={setActiveView} />;
+    if (activeView === 'scam-awareness-quiz') return <ScamAwarenessQuiz setActiveView={setActiveView} />;
     if (activeView === 'motivation') return <MotivationPage setActiveView={setActiveView} />;
     if (activeView === 'about') return <AboutPage setActiveView={setActiveView} />;
     if (activeView === 'contact') return <ContactPage setActiveView={setActiveView} />;
     if (activeView === 'how-it-works') return <HowItWorksPage setActiveView={setActiveView} />;
     if (activeView === 'scam-examples') return <ScamExamplesPage setActiveView={setActiveView} />;
     if (activeView === 'rule-library') return <ThreatLibraryPage setActiveView={setActiveView} />;
-    if (activeView === 'meet') return <MeetPage />;
+    if (activeView === 'meet' || activeView === 'contributors') return <ContributorsPage setActiveView={setActiveView} />;
     if (activeView === 'intelligence') return <ScamIntelligencePage setActiveView={setActiveView} />;
     if (activeView === 'safety-tips') return <SafetyTipsPage setActiveView={setActiveView} />;
     if (activeView === 'toolbox') return <CyberToolboxPage setActiveView={setActiveView} />;
@@ -137,7 +155,7 @@ export default function App() {
     if (activeView === 'screen-sharing-safety') return <ScreenSharingSafetyView />;
     if (activeView === 'webcam-mic-auditor') return <WebcamMicAuditorView />;
     if (activeView === 'extension-trust-analyzer') return <ExtensionTrustAnalyzerView />;
-    if (activeView === 'fake-document-verifier') return <FakeDocumentVerifierView />;
+    if (activeView === 'fake-document-verifier') return <WarrantVerifierView />;
     if (activeView === 'invoice-fraud-detector') return <InvoiceFraudDetectorView />;
     if (activeView === 'digital-identity-exposure') return <DigitalIdentityExposureView />;
     if (activeView === 'scam-psychology-analyzer') return <ScamPsychologyAnalyzerView />;
@@ -177,20 +195,32 @@ export default function App() {
     if (activeView === 'scam-resilience-assessment') return <ScamResilienceAssessmentView />;
     if (activeView === 'cyber-preparedness-report') return <CyberPreparednessReportView />;
     if (activeView === 'digital-trust-score') return <DigitalTrustScoreView />;
-    if (activeView === 'advisory') return <PublicAdvisoryComposer />;
+    if (activeView === 'advisory') return <PublicAdvisoryComposer setActiveView={setActiveView} />;
+    if (activeView === 'advisory-subscriptions') return <AdvisorySubscriptionView setActiveView={setActiveView} />;
     if (activeView === 'multilingual-speech') return <MultilingualSpeechSafetyView />;
     if (activeView === 'live-call-safety') return <LiveCallSafetyView />;
     if (activeView === 'incident-notifications') return <IncidentNotificationConsole />;
     if (activeView === 'evidence') return <EvidenceVaultView/>;
     if (activeView === 'mule-freeze') return <MuleFreezeDispatchView />;
+    if (activeView === 'money-trail') return <MoneyTrailVisualizerView />;
     if (activeView === 'evidence-upload') return <CitizenEvidenceUploadPortal setActiveView={setActiveView} />;
     if (activeView === 'syndicate-triage') return <SyndicateTriageView />;
     if (activeView === 'alerts') return <AlertDispatchView />;
     if (activeView === 'online-reputation-safety') return <OnlineReputationSafetyView />;
     if (activeView === 'evidence-affidavit-compiler') return <Section63AffidavitCompilerView />;
     if (activeView === 'cli-spoof-detector') return <CliSpoofDetectorView />;
+    if (activeView === 'regional-threat-mesh') return <RegionalThreatMeshView />;
+    if (activeView === 'takedown-generator') return <TakedownNoticeGeneratorView />;
+    if (activeView === 'field-seizure') return <FieldSeizureCompanionView />;
+    if (activeView === 'emergency-killswitch') return <EmergencyKillSwitchView />;
+    if (activeView === 'voice-deepfake') return <VoiceDeepfakeDetectorView />;
+    if (activeView === 'audio-forensics') return <AudioForensicsPanel />;
     if (activeView === 'jurisdiction') return <JurisdictionConfigView />;
     if (activeView === 'dpdp-redaction') return <DpdpRedactionView />;
+    if (activeView === 'stage-inspector') return <StageUniformInspectorView />;
+    if (activeView === 'honeypot-simulator') return <ScamBaitHoneypotView />;
+    if (activeView === 'recovery-journey') return <RecoveryJourneyView setActiveView={setActiveView} />;
+    if (activeView === 'cyberbullying-center') return <CyberbullyingCenterView setActiveView={setActiveView} />;
     if (activeView === 'officer') return <OfficerCommandCenter />;
     if (activeView === 'portal') {
       return portal === 'citizen' ? <CitizenPortal setActiveView={setActiveView} /> : <OfficerCommandCenter />;

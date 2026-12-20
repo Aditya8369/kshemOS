@@ -18,6 +18,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import math
 import threading
 import time
@@ -95,12 +96,36 @@ def _sanitize_value(value: Any, key: str = "", depth: int = 0) -> Any:
         ]
 
     if isinstance(value, str):
-        return value[:1000]
+        return _redact_string(value)
 
     if isinstance(value, (int, float, bool)) or value is None:
         return value
 
     return str(value)[:1000]
+
+
+
+
+
+def _redact_string(value: str) -> str:
+    """Redact credentials embedded in ordinary text."""
+    patterns = [
+        (r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]+", r"\1[REDACTED]"),
+        (r"(?i)(api[_-]?key\s*[:=]\s*)[^\s,;&]+", r"\1[REDACTED]"),
+        (r"(?i)(password\s*[:=]\s*)[^\s,;&]+", r"\1[REDACTED]"),
+        (r"(?i)(access[_-]?token\s*[:=]\s*)[^\s,;&]+", r"\1[REDACTED]"),
+        (r"(?i)(refresh[_-]?token\s*[:=]\s*)[^\s,;&]+", r"\1[REDACTED]"),
+        (r"(?i)(client[_-]?secret\s*[:=]\s*)[^\s,;&]+", r"\1[REDACTED]"),
+        (
+            r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b",
+            "[REDACTED_JWT]",
+        ),
+    ]
+
+    for pattern, replacement in patterns:
+        value = re.sub(pattern, replacement, value)
+
+    return value[:1000]
 
 
 def sanitize_metadata(metadata: Optional[dict[str, Any]]) -> dict[str, Any]:

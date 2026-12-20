@@ -1,81 +1,34 @@
-# Pull Request
+## Summary
+<!-- Describe what this pull request changes and why. -->
 
-## Description
+Closes #<!-- issue number -->
 
-<!-- Clearly explain what this pull request changes and why. -->
-
-## Related Issue
-
-<!-- Link the issue this PR addresses, if applicable. -->
-
-Closes #
+---
 
 ## Type of Change
+- [ ] `feat:` New feature or AI agent capability
+- [ ] `fix:` Bug fix
+- [ ] `refactor:` Code restructuring without changing external behavior
+- [ ] `test:` Unit or integration tests
+- [ ] `docs:` Documentation updates
+- [ ] `ci:` GitHub Actions workflows or build tooling
 
-Select all that apply:
+---
 
-* [ ] 🐛 Bug fix
-* [ ] ✨ New feature
-* [ ] 🎨 UI/UX improvement
-* [ ] ♿ Accessibility improvement
-* [ ] 📚 Documentation
-* [ ] ⚡ Performance improvement
-* [ ] 🔒 Security improvement
-* [ ] 🧹 Code cleanup / Refactoring
-* [ ] 🧪 Tests
-* [ ] 🔧 Configuration / Infrastructure
-* [ ] Other
+## Dual-Mode & Offline Fallback Verification
+- [ ] Verified feature works in **Offline / Client-Side Fallback Mode** (`VITE_API_URL=""`) without paid API keys
+- [ ] Verified feature works when connected to the **FastAPI Backend** (`VITE_API_URL=http://localhost:8000`)
+- [ ] Not applicable (docs / CI / backend-only change)
 
-## Changes Made
+---
 
-<!-- List the main changes included in this PR. -->
+## Local Quality Checklist
+- [ ] `cd frontend && npm run lint` (`oxlint`) passes with zero errors
+- [ ] `cd frontend && npm test` (`node --test`) passes
+- [ ] `cd frontend && npm run build` compiles cleanly
+- [ ] `cd backend && python -m pytest tests` passes
 
-*
-*
-*
+---
 
-## Screenshots / Demo
-
-<!-- Add screenshots, videos, or a demo link when relevant. -->
-
-## Testing
-
-Describe how you tested these changes.
-
-* [ ] Tested locally
-* [ ] Tested on desktop
-* [ ] Tested on mobile / responsive layouts
-* [ ] Existing tests pass
-* [ ] Added or updated tests where appropriate
-
-### Test Details
-
-<!-- Explain what you tested and the result. -->
-
-## Security & Privacy
-
-* [ ] No secrets, API keys, tokens, or credentials were added.
-* [ ] No unnecessary personal or sensitive data was introduced.
-* [ ] Authentication and authorization were considered where applicable.
-* [ ] No known security issues were introduced.
-
-## Documentation
-
-* [ ] Documentation is not required.
-* [ ] Documentation has been updated.
-* [ ] Documentation needs to be updated separately.
-
-## Checklist
-
-* [ ] My changes follow the project's coding conventions.
-* [ ] I have reviewed my own code before submitting this PR.
-* [ ] I have removed unnecessary code, files, and dependencies.
-* [ ] I have tested the changes.
-* [ ] I have checked for console errors or warnings.
-* [ ] This PR contains only relevant changes.
-* [ ] I have read and agree to follow `CONTRIBUTING.md`.
-* [ ] I have read and agree to follow `CODE_OF_CONDUCT.md`.
-
-## Additional Notes
-
-<!-- Anything else reviewers should know? -->
+## UI Screenshots (if applicable)
+<!-- Attach before/after screenshots or screen recordings for Citizen or Officer UI changes. -->

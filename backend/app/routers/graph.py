@@ -1,3 +1,4 @@
+from __future__ import annotations
 import json
 import os
 import secrets
@@ -105,7 +106,10 @@ def require_graph_analyst(
 
 
 @router.get("/ring/{account_id}", response_model=RingLookupResponse)
-def ring_lookup(account_id: str):
+def ring_lookup(
+    account_id: str,
+    analyst_id: str = Depends(require_graph_analyst),
+):
     return get_ring_info(account_id)
 
 
@@ -203,3 +207,20 @@ def edge_review_integrity(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=str(exc.args[0]),
         ) from exc
+@router.get("/campaigns")
+def scam_campaign_overview(
+    minimum_confidence: float = 0.35,
+    analyst_id: str = Depends(require_graph_analyst),
+):
+    from app.services.scam_campaigns import get_campaign_overview
+
+    try:
+        return get_campaign_overview({
+            "minimum_confidence": minimum_confidence,
+        })
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+

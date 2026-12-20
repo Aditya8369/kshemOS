@@ -1,0 +1,45 @@
+﻿{
+  "version": "1.1.0",
+  "rules": [
+    {
+      "resource": "evidence_export",
+      "action": "preflight",
+      "roles": ["commander", "command_officer", "admin"]
+    },
+    {
+      "resource": "evidence_export",
+      "action": "generate",
+      "roles": ["commander", "command_officer", "admin"]
+    },
+    {
+      "resource": "rule_bundles",
+      "action": "create",
+      "roles": ["commander", "admin"]
+    },
+    {
+      "resource": "rule_bundles",
+      "action": "evaluate",
+      "roles": ["supervisor", "commander", "admin"]
+    },
+    {
+      "resource": "rule_bundles",
+      "action": "promote",
+      "roles": ["commander", "admin"]
+    },
+    {
+      "resource": "rule_bundles",
+      "action": "rollback",
+      "roles": ["commander", "admin"]
+    },
+    {
+      "resource": "incidents",
+      "action": "update",
+      "roles": ["officer", "responder", "supervisor", "commander", "command_officer", "admin"]
+    },
+    {
+      "resource": "incidents",
+      "action": "resolve",
+      "roles": ["supervisor", "commander", "command_officer", "admin"]
+    }
+  ]
+}

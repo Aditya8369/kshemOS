@@ -1,4 +1,7 @@
-from fastapi import APIRouter
+from hashlib import sha256
+from uuid import UUID
+
+from fastapi import APIRouter, Header, HTTPException
 
 from app.models import (
     CitizenAskRequest,
@@ -7,10 +10,64 @@ from app.models import (
     CitizenReportResponse,
 )
 from app.services.claude_client import ask_claude
+from app.services import idempotency, incidents
 from app.services.incidents import create_incident
 from app.services.store import save_report
 
 router = APIRouter(prefix="/api/citizen", tags=["Citizen Assistant Agent"])
+
+TRACKING_SCOPE = "citizen-report-tracking"
+
+
+def _tracking_key(token: UUID) -> str:
+    if token.version != 4:
+        raise HTTPException(400, "A random report tracking token is required")
+    return sha256(token.bytes).hexdigest()
+
+
+def _receipt(key: str) -> dict:
+    saved = idempotency.get_result(TRACKING_SCOPE, key)
+    incident = incidents.find_incident(saved["incident"]["id"]) if saved else None
+    if incident is None:
+        raise HTTPException(404, "Report receipt not found")
+    received = {"status": "received", "at": incident["opened_at"]}
+    timeline = [received]
+    if incident["first_response_at"] is not None:
+        timeline.append({"status": "under_review", "at": incident["first_response_at"]})
+    if incident["status"] == "resolved":
+        timeline.append({"status": "closed", "at": incident["resolved_at"]})
+    return {
+        "report_id": incident["report_id"],
+        "category": incident["category"],
+        "submitted_at": incident["opened_at"],
+        "status": timeline[-1]["status"],
+        "timeline": timeline,
+    }
+
+
+@router.post("/tracked-reports")
+def submit_tracked_report(
+    payload: CitizenReportRequest, tracking_token: UUID = Header(),
+):
+    key = _tracking_key(tracking_token)
+    if not payload.description.strip():
+        raise HTTPException(422, "Report description is required")
+    incidents.create_incident_idempotent(
+        {
+            "category": payload.category,
+            "description": payload.description,
+            "region": payload.region,
+            "report_id": f"RPT-{key[:24].upper()}",
+        },
+        subject=TRACKING_SCOPE,
+        operation_id=key,
+    )
+    return _receipt(key)
+
+
+@router.get("/tracked-reports/receipt")
+def tracked_report_receipt(tracking_token: UUID = Header()):
+    return _receipt(_tracking_key(tracking_token))
 
 SYSTEM_PROMPT = (
     "You are the KshemOS Citizen Assistant, a calm, plain-language safety "

@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Warning: Fake Bank Portal Detected by kshemOS</title>
+  <style>
+    body {
+      margin: 0;
+      padding: 40px 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at center, #2d0b12 0%, #0f172a 100%);
+      color: #ffffff;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-sizing: border-box;
+    }
+    .card {
+      max-width: 640px;
+      width: 100%;
+      background: #11080c;
+      border: 2px solid #ef4444;
+      box-shadow: 0 0 60px rgba(239, 68, 68, 0.4);
+      border-radius: 24px;
+      padding: 36px;
+    }
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      border-bottom: 1px solid rgba(239, 68, 68, 0.3);
+      padding-bottom: 20px;
+      margin-bottom: 24px;
+    }
+    .badge {
+      font-family: monospace;
+      font-size: 11px;
+      color: #f59e0b;
+      font-weight: bold;
+      letter-spacing: 0.1em;
+    }
+    h1 {
+      margin: 4px 0 0 0;
+      font-size: 24px;
+      color: #ffffff;
+    }
+    p {
+      color: #cbd5e1;
+      line-height: 1.6;
+      font-size: 14px;
+      margin-bottom: 20px;
+    }
+    .btn-killswitch {
+      display: block;
+      text-align: center;
+      background: #dc2626;
+      color: #ffffff;
+      padding: 16px;
+      font-size: 14px;
+      font-weight: bold;
+      border-radius: 12px;
+      text-decoration: none;
+      box-shadow: 0 4px 20px rgba(220, 38, 38, 0.5);
+      margin-bottom: 12px;
+    }
+    .btn-killswitch:hover {
+      background: #ef4444;
+    }
+    .voice-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .btn-voice {
+      background: rgba(56, 189, 248, 0.15);
+      border: 1px solid #38bdf8;
+      color: #e0f2fe;
+      font-weight: 600;
+      font-size: 13px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .btn-voice:hover:not(:disabled) {
+      background: rgba(56, 189, 248, 0.28);
+    }
+    .btn-voice:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    :focus-visible {
+      outline: 3px solid #38bdf8;
+      outline-offset: 2px;
+    }
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      border: 0;
+    }
+    .footer {
+      display: flex;
+      justify-content: space-between;
+      font-family: monospace;
+      font-size: 11px;
+      color: #94a3b8;
+      border-top: 1px solid #334155;
+      padding-top: 16px;
+      margin-top: 24px;
+    }
+  </style>
+</head>
+<body>
+  <main class="card" role="alertdialog" aria-labelledby="takeover-heading" aria-describedby="takeover-desc">
+    <div class="header">
+      <div style="font-size: 40px;" aria-hidden="true">🚨</div>
+      <div>
+        <div class="badge">KSHEMOS THREAT MESH // DECLARATIVE NET REQUEST BLOCK</div>
+        <h1 id="takeover-heading">Warning: Fake Bank Portal Detected by kshemOS</h1>
+      </div>
+    </div>
+    <p id="takeover-desc">
+      This connection was terminated because the destination domain matches an active phishing campaign or fake bank lookalike registered in kshemOS's Takedown Database.
+    </p>
+    <p>
+      If you entered any passwords, card details, or Aadhaar OTPs prior to this warning, trigger the emergency financial killswitch immediately.
+    </p>
+    <div class="voice-controls" role="group" aria-label="Spoken warning controls">
+      <button type="button" id="btn-read-warning" class="btn-voice">🔊 Read Warning Aloud</button>
+      <button type="button" id="btn-stop-warning" class="btn-voice" disabled>⏹ Stop Reading</button>
+    </div>
+    <div id="sr-status" class="sr-only" aria-live="polite"></div>
+    <a href="http://localhost:5173/?view=emergency-killswitch" class="btn-killswitch">
+      ⚡ ACTIVATE EMERGENCY KILL-SWITCH (Freeze Cards &amp; Lock Aadhaar)
+    </a>
+    <footer class="footer">
+      <span>Helpline: <strong>1930</strong></span>
+      <span>Universal AePS Block: <strong>*99*99*1#</strong></span>
+      <span>kshemOS Takedown Mesh</span>
+    </footer>
+  </main>
+  <script type="module" src="takeover.js"></script>
+</body>
+</html>
