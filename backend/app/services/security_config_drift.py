@@ -232,18 +232,18 @@ def detect_drift(
             "change_count": len(changes),
         },
     )
-    return deepcopy(report)
+    return _public_value(deepcopy(report))
 
 
 def list_reports() -> list[dict[str, Any]]:
     with _lock:
-        return [deepcopy(report) for report in _reports.values()]
+        return [_public_value(deepcopy(report)) for report in _reports.values()]
 
 
 def get_report(report_id: str) -> dict[str, Any] | None:
     with _lock:
         report = _reports.get(report_id)
-        return deepcopy(report) if report else None
+        return _public_value(deepcopy(report)) if report else None
 
 
 def classify_report(
@@ -266,7 +266,7 @@ def classify_report(
         report["classified_at"] = _timestamp()
         report["classified_by"] = actor_id
         report["classification_note"] = note
-        result = deepcopy(report)
+        result = _public_value(deepcopy(report))
 
     audit.record_event(
         actor_id=actor_id,
