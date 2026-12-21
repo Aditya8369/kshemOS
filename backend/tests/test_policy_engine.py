@@ -1,4 +1,4 @@
-﻿import json
+import json
 import pytest
 
 from app.services.policy_engine import (
@@ -233,3 +233,100 @@ def test_policy_validation_rejects_unknown_document_fields():
             ],
             "admin_override": True,
         })
+def test_decision_contains_unique_evaluation_trace(tmp_path):
+    engine, _ = create_engine(tmp_path)
+    subject = PolicySubject("u1", "commander", "t1")
+
+    first = engine.evaluate(subject, "close", "incidents", {
+        "tenant_id": "t1",
+    }, audit_event=False)
+
+    second = engine.evaluate(subject, "close", "incidents", {
+        "tenant_id": "t1",
+    }, audit_event=False)
+
+    assert first.evaluation_id
+    assert first.evaluation_id != second.evaluation_id
+    assert first.trace["evaluation_id"] == first.evaluation_id
+    assert first.trace["policy_version"] == "test-1"
+    assert first.trace["decision"] == "deny"
+    assert first.reason_code == "jurisdiction_mismatch"
+
+
+def test_trace_records_missing_policy(tmp_path):
+    engine, _ = create_engine(tmp_path)
+
+    result = engine.evaluate(
+        PolicySubject("u1", "admin"),
+        "delete",
+        "incidents",
+        audit_event=False,
+    )
+
+    assert result.allowed is False
+    assert result.reason_code == "no_matching_policy"
+    assert result.trace["rules_evaluated"]
+    assert result.trace["rules_evaluated"][0]["reason_code"] == "operation_mismatch"
+
+
+def test_trace_records_denial_conditions_without_sensitive_values(tmp_path):
+    engine, _ = create_engine(tmp_path)
+
+    result = engine.evaluate(
+        PolicySubject("u1", "commander", "tenant-secret"),
+        "close",
+        "incidents",
+        {"tenant_id": "another-secret"},
+        audit_event=False,
+    )
+
+    assert result.reason_code == "tenant_mismatch"
+    assert result.trace["decision"] == "deny"
+
+    trace_text = json.dumps(result.trace)
+    assert "tenant-secret" not in trace_text
+    assert "another-secret" not in trace_text
+
+
+def test_higher_priority_conflicting_rule_takes_precedence(tmp_path):
+    rules = [
+        {
+            "resource": "reports",
+            "action": "read",
+            "roles": ["admin"],
+            "priority": 10,
+        },
+        {
+            "resource": "reports",
+            "action": "read",
+            "roles": ["commander"],
+            "priority": 1,
+        },
+    ]
+
+    engine, _ = create_engine(tmp_path, rules)
+
+    result = engine.evaluate(
+        PolicySubject("u1", "commander"),
+        "read",
+        "reports",
+        audit_event=False,
+    )
+
+    assert result.allowed is False
+    assert result.reason_code == "role_not_allowed"
+    assert result.trace["rules_evaluated"][0]["priority"] == 10
+
+
+def test_trace_is_available_from_engine(tmp_path):
+    engine, _ = create_engine(tmp_path)
+
+    result = engine.evaluate(
+        PolicySubject("u1", "commander", "t1"),
+        "close",
+        "incidents",
+        {"tenant_id": "t1"},
+        audit_event=False,
+    )
+
+    assert engine.get_trace(result.evaluation_id) == result.trace
