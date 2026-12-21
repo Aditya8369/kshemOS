@@ -3,7 +3,6 @@ import { useState } from 'react';
 import { analyzeScamTranscript } from '../api';
 import RuleCoverageView from './RuleCoverageView';
 import { recordRuleAnalysis } from '../ruleCoverageStore';
- feat/332-scam-analysis-states
 import { getScamAnalysisErrorMessage } from '../scamAnalysisState';
 
 import { buildScamAnalysisSummary } from '../scamAnalysisSummary';
