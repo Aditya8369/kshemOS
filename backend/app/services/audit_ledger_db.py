@@ -282,6 +282,87 @@ class PersistentAuditLedger:
         finally:
             self._close_if_transient(conn)
 
+    def verify_integrity_report(self) -> dict[str, Any]:
+        """Produce a read-only integrity report covering events and signed checkpoints."""
+        checked_at = datetime.now(timezone.utc).isoformat()
+        issues: list[dict[str, Any]] = []
+        chain = self.verify_chain()
+
+        if not chain["valid"]:
+            failed_at = chain.get("failed_at", 1)
+            issues.append({
+                "type": chain.get("reason", "chain_integrity_failure"),
+                "from_sequence_id": failed_at,
+                "to_sequence_id": failed_at,
+                "details": chain,
+            })
+
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT sequence_id, event_hash FROM audit_events ORDER BY sequence_id"
+            ).fetchall()
+
+            sequence_row = conn.execute(
+                "SELECT seq FROM sqlite_sequence WHERE name = 'audit_events'"
+            ).fetchone()
+            recorded_high_watermark = int(sequence_row[0]) if sequence_row else 0
+            actual_head = int(rows[-1][0]) if rows else 0
+
+            if actual_head < recorded_high_watermark:
+                issues.append({
+                    "type": "missing_trailing_records",
+                    "from_sequence_id": actual_head + 1,
+                    "to_sequence_id": recorded_high_watermark,
+                    "details": "Stored sequence watermark exceeds the available event history.",
+                })
+
+            checkpoints = conn.execute(
+                """SELECT checkpoint_id, up_to_sequence_id, head_hash,
+                          hmac_signature FROM audit_checkpoints
+                   ORDER BY up_to_sequence_id"""
+            ).fetchall()
+
+            event_hashes = {int(seq): str(digest) for seq, digest in rows}
+
+            for checkpoint_id, sequence_id, head_hash, signature in checkpoints:
+                expected_hash = event_hashes.get(int(sequence_id))
+                expected_signature = hmac.new(
+                    self._hmac_key,
+                    f"{sequence_id}:{head_hash}".encode("utf-8"),
+                    hashlib.sha256,
+                ).hexdigest()
+
+                if expected_hash is None:
+                    reason = "checkpoint_event_missing"
+                elif not hmac.compare_digest(str(head_hash), expected_hash):
+                    reason = "checkpoint_head_mismatch"
+                elif not hmac.compare_digest(str(signature), expected_signature):
+                    reason = "checkpoint_signature_mismatch"
+                else:
+                    continue
+
+                issues.append({
+                    "type": reason,
+                    "from_sequence_id": int(sequence_id),
+                    "to_sequence_id": int(sequence_id),
+                    "checkpoint_id": int(checkpoint_id),
+                })
+
+            return {
+                "valid": len(issues) == 0,
+                "checked_count": len(rows),
+                "head_sequence_id": actual_head,
+                "head_hash": rows[-1][1] if rows else GENESIS_HASH,
+                "checkpoint_count": len(checkpoints),
+                "issues": issues,
+                "verified_at": checked_at,
+                "recovery_performed": False,
+                "historical_records_modified": False,
+            }
+        finally:
+            self._close_if_transient(conn)
+
     def list_checkpoints(self) -> list[dict[str, Any]]:
         conn = self._connect()
         try:

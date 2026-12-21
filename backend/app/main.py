@@ -4,7 +4,6 @@ from app.routers import threat_intelligence
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.services.cfcfrms_gateway import cfcfrms_router, cfcfrms_outbox_api_router
-from app.routers.money_trail import router as money_trail_router
 
 from app.routers import (
     scam,
@@ -75,7 +74,6 @@ from app.routers import (
     custom_detection_rules,
     dpdp_retention,
     ws_pubsub,
-    money_trail,
     honeypot,
     velocity_smurf,
     merkle_affidavit,
@@ -107,6 +105,7 @@ from app.routers import (
     cyberbullying,
     email_forensics,
     impersonation,
+    money_flow,
 )
 
 
@@ -134,7 +133,6 @@ app.add_middleware(
 app.include_router(cfcfrms_router)
 app.include_router(credential_broker.router)
 app.include_router(cfcfrms_outbox_api_router)
-app.include_router(money_trail_router)
 
 app.include_router(scam.router)
 app.include_router(currency.router)
@@ -205,7 +203,6 @@ app.include_router(rule_versioning.router)
 app.include_router(custom_detection_rules.router)
 app.include_router(dpdp_retention.router)
 app.include_router(ws_pubsub.router)
-app.include_router(money_trail.money_trail_router)
 app.include_router(honeypot.router)
 app.include_router(velocity_smurf.router)
 app.include_router(merkle_affidavit.router)
@@ -235,6 +232,7 @@ app.include_router(job_verify.router)
 app.include_router(cyberbullying.router)
 app.include_router(email_forensics.router)
 app.include_router(impersonation.router)
+app.include_router(money_flow.router)
 
 
 @app.get("/", tags=["Health"])

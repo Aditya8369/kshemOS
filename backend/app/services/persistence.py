@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+from contextlib import contextmanager
 import os
 import threading
 from datetime import datetime, timezone
@@ -31,6 +32,13 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship,
 
 class Base(DeclarativeBase):
     pass
+
+
+class MoneyTrailCaseRecord(Base):
+    __tablename__ = "money_trail_cases"
+
+    case_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    transactions: Mapped[list[dict]] = mapped_column(JSON, nullable=False)
 
 
 class SecurityEventRecord(Base):
@@ -737,6 +745,21 @@ def _cached_session_factory_for_url(url: str):
     with _engine_cache_lock:
         _cached_engine_for_url(url)
         return _session_factories_by_url[url]
+
+
+@contextmanager
+def money_trail_session():
+    """Keep local investigations durable even when other demo stores use memory."""
+    if database_url() or is_database_backend():
+        factory = get_session_factory()
+    else:
+        factory = _cached_session_factory_for_url("sqlite:///kshemos.db")
+    with factory.begin() as session:
+        if session.get_bind().dialect.name == "sqlite":
+            from sqlalchemy.schema import CreateTable
+
+            session.execute(CreateTable(MoneyTrailCaseRecord.__table__, if_not_exists=True))
+        yield session
 
 
 def get_session_factory():

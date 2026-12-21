@@ -1,6 +1,6 @@
-"""API router for thread-safe versioned fraud graph OCC and jurisdiction isolation."""
+"""API router for transactional OCC fraud graph mutations, time-travel snapshots, and delta logs."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.security import Principal, get_current_principal, require_region_access
@@ -20,15 +20,33 @@ class EdgeMutationRequest(BaseModel):
 
 @router.get("/snapshot")
 def get_scoped_snapshot(
+    as_of_version: int | None = Query(default=None, ge=0),
+    max_nodes: int | None = Query(default=None, ge=1, le=5000),
+    max_edges: int | None = Query(default=None, ge=1, le=10000),
     principal: Principal = Depends(get_current_principal),
 ) -> dict:
-    """Return a point-in-time graph snapshot projected strictly to the verified caller's scope."""
+    """Return a bounded point-in-time graph snapshot projected strictly to the caller's scope."""
     allowed_jurisdictions = set(principal.jurisdictions) | set(principal.regions)
     return graph_occ_store.project_subgraph(
         role=principal.role,
         jurisdictions=allowed_jurisdictions,
         case_ids=set(principal.case_ids),
+        as_of_version=as_of_version,
+        max_nodes=max_nodes,
+        max_edges=max_edges,
     )
+
+
+@router.get("/deltas")
+def list_graph_deltas(
+    since_version: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+    principal: Principal = Depends(get_current_principal),
+) -> dict:
+    """Return append-only graph mutation deltas for forensic replay (admin only)."""
+    if principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin role required to read raw graph delta log")
+    return {"deltas": graph_occ_store.list_deltas(since_version=since_version, limit=limit)}
 
 
 @router.post("/edges")

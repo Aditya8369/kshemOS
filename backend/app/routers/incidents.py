@@ -262,6 +262,11 @@ def sync_batch(
 ):
     _require_action(principal, "sync")
     authorised_items = []
+    existing = incidents.get_incidents_by_id({
+        item.incident_id
+        for item in payload.items
+        if item.action == "update" and item.incident_id and item.changes is not None
+    })
 
     for item in payload.items:
         item_data = item.model_dump()
@@ -287,14 +292,7 @@ def sync_batch(
                     detail="Sync update item requires incident_id and changes",
                 )
 
-            current = next(
-                (
-                    incident
-                    for incident in incidents.get_feed().get("incidents", [])
-                    if incident.get("id") == item.incident_id
-                ),
-                None,
-            )
+            current = existing.get(item.incident_id)
             if current is not None:
                 try:
                     require_incident_scope(principal, current)

@@ -1,6 +1,7 @@
 """API router for transactional persistent audit ledger & checkpoint verification."""
 
 from fastapi import APIRouter, Depends
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.security import Principal, get_current_principal, require_principal_roles
@@ -52,3 +53,29 @@ def get_audit_checkpoints(
 ) -> dict:
     """List signed HMAC checkpoints."""
     return {"checkpoints": audit_ledger_db.persistent_audit_ledger.list_checkpoints()}
+
+
+@router.get("/verify/report")
+def verify_audit_integrity_report(
+    principal: Principal = Depends(
+        require_principal_roles("supervisor", "commander", "command_officer", "admin")
+    ),
+) -> dict:
+    """Run independent, read-only verification of audit events and checkpoints."""
+    return audit_ledger_db.persistent_audit_ledger.verify_integrity_report()
+
+
+@router.get("/verify/export")
+def export_audit_integrity_report(
+    principal: Principal = Depends(
+        require_principal_roles("supervisor", "commander", "command_officer", "admin")
+    ),
+) -> JSONResponse:
+    """Export a signed-checkpoint and hash-chain verification report as JSON."""
+    report = audit_ledger_db.persistent_audit_ledger.verify_integrity_report()
+    return JSONResponse(
+        content=report,
+        headers={
+            "Content-Disposition": 'attachment; filename="audit-integrity-report.json"'
+        },
+    )

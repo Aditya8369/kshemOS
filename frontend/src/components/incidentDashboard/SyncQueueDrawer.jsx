@@ -325,9 +325,16 @@ export default function SyncQueueDrawer({ isOpen, onClose, onResolveConflict }) 
                       </span>
                     </div>
                     <div className="text-[11px] text-[var(--mist)]">
-                      {record.changes?.status && `Status: ${STATUS_LABEL[record.changes.status] || record.changes.status} · `}
-                      {record.changes?.assigned_to && `Assigned: ${record.changes.assigned_to} · `}
-                      Confirmed on HQ server (v{record.confirmedIncident?.version || 1})
+                      {record.resolution ? (
+                        record.resolution === 'already_current' ? 'Already current at HQ' : 'Kept HQ version without writing'
+                      ) : (
+                        <>
+                          {record.resolutions?.length > 0 && 'Merged · '}
+                          {record.changes?.status && `Status: ${STATUS_LABEL[record.changes.status] || record.changes.status} · `}
+                          {record.changes?.assigned_to && `Assigned: ${record.changes.assigned_to} · `}
+                          Confirmed on HQ server (v{record.confirmedIncident?.version || 1})
+                        </>
+                      )}
                     </div>
                   </div>
                 ))}

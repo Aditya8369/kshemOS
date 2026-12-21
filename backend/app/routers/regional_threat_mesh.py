@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Path
+from fastapi import APIRouter, Header, HTTPException, Path
 
 from app.models import (
     AdvisoryBroadcastCreateRequest,
@@ -18,6 +18,12 @@ from app.models import (
     RegionalThreatMeshStats,
 )
 from app.services import regional_threat_mesh
+from app.services.regional_threat_mesh_privacy import (
+    PrivacyBudgetExceededError,
+    bucket_complaint_count,
+    regional_threat_mesh_privacy_service,
+    snap_to_canonical_cell,
+)
 
 router = APIRouter(prefix="/api/threat-mesh", tags=["Regional Threat Mesh"])
 
@@ -200,4 +206,44 @@ def get_threat_mesh_stats_endpoint():
     and covered postal pin codes.
     """
     return regional_threat_mesh.get_mesh_stats()
+
+
+@router.post("/portal-banner/safe")
+def query_safe_citizen_portal_banner_endpoint(
+    query: CitizenMeshAdvisoryQuery,
+    x_client_id: str = Header(default="anon-citizen"),
+):
+    """
+    Anti-differencing banner query using canonical grid snapping, sliding-window privacy budget,
+    and bucketed k-anonymous complaint counts.
+    """
+    cell_key = (
+        snap_to_canonical_cell(query.latitude, query.longitude)
+        if query.latitude is not None and query.longitude is not None
+        else f"PIN:{query.pincode or 'UNKNOWN'}"
+    )
+    try:
+        budget = regional_threat_mesh_privacy_service.consume_query_budget(
+            client_id=x_client_id,
+            cell_key=cell_key,
+        )
+    except PrivacyBudgetExceededError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from exc
+
+    banner = regional_threat_mesh.query_citizen_portal_mesh_banner(query)
+    if banner is None:
+        return {"banner": None, "canonical_cell": cell_key, "budget_remaining": budget["remaining"]}
+
+    safe_banner = dict(banner) if isinstance(banner, dict) else banner.model_dump()
+    raw_count = int(safe_banner.pop("complaints_aggregated", 0) or 0)
+    safe_banner["complaint_bucket"] = bucket_complaint_count(raw_count)
+    return {"banner": safe_banner, "canonical_cell": cell_key, "budget_remaining": budget["remaining"]}
+
+
+@router.get("/advisories/{advisory_id}/audit")
+def get_advisory_audit_endpoint(
+    advisory_id: str = Path(..., description="Micro-advisory identifier"),
+):
+    """Return durable lifecycle state-transition history for a micro-advisory."""
+    return {"advisory_id": advisory_id, "history": regional_threat_mesh_privacy_service.get_advisory_audit(advisory_id)}
 

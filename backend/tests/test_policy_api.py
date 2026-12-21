@@ -234,3 +234,66 @@ def test_policy_reload_records_audit_event(client, monkeypatch):
         and event["outcome"] == "success"
         for event in captured
     )
+
+def test_policy_trace_endpoint_requires_admin(client, monkeypatch):
+    from app.services.policy_engine import policy_engine
+
+    monkeypatch.setattr(
+        policy_engine,
+        "get_trace",
+        lambda evaluation_id: {"evaluation_id": evaluation_id},
+    )
+
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        subject="commander-test",
+        role="commander",
+    )
+
+    response = client.get("/api/security/policies/traces/test-evaluation")
+
+    assert response.status_code == 403
+
+
+def test_admin_can_read_policy_trace(client, monkeypatch):
+    from app.services.policy_engine import policy_engine
+
+    expected = {
+        "evaluation_id": "test-evaluation",
+        "policy_version": "test-1",
+        "decision": "deny",
+        "reason_code": "role_not_allowed",
+        "rules_evaluated": [],
+    }
+
+    monkeypatch.setattr(
+        policy_engine,
+        "get_trace",
+        lambda evaluation_id: expected if evaluation_id == "test-evaluation" else None,
+    )
+
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        subject="admin-test",
+        role="admin",
+    )
+
+    response = client.get(
+        "/api/security/policies/traces/test-evaluation"
+    )
+
+    assert response.status_code == 200
+    assert response.json() == expected
+
+
+def test_missing_policy_trace_returns_404(client, monkeypatch):
+    from app.services.policy_engine import policy_engine
+
+    monkeypatch.setattr(policy_engine, "get_trace", lambda evaluation_id: None)
+
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        subject="admin-test",
+        role="admin",
+    )
+
+    response = client.get("/api/security/policies/traces/unknown")
+
+    assert response.status_code == 404
