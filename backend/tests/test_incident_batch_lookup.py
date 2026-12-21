@@ -76,7 +76,13 @@ class BatchLookupTests(unittest.TestCase):
                     for sql, _ in queries:
                         self.assertIn("incidents.id IN", sql)
                         self.assertNotIn("staffing", sql.lower())
-            self.assertEqual(incidents.get_incidents_by_id({"B", "missing"}), {"B": {"id": "B"}})
+            found = incidents.get_incidents_by_id({"B", "missing"})
+            self.assertEqual(set(found), {"B"})
+            self.assertEqual(found["B"]["id"], "B")
+            self.assertEqual(found["B"]["lifecycle_state"], "open")
+            self.assertEqual(found["B"]["lifecycle_history"], [])
+            self.assertEqual(found["B"]["notes"], [])
+            self.assertEqual(found["B"]["version"], 1)
 
     def test_scope_and_per_item_force_checks(self):
         officer = Principal(role="officer", subject="field", case_ids=frozenset({"A"}))
