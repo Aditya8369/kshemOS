@@ -700,7 +700,7 @@ export default function OfficerCommandCenter() {
   const [live1930Count, setLive1930Count] = useState(0);
 
   // Live telemetry for high-priority operational ticker
-  const { feed, now } = useIncidentFeed();
+  const { feed, error: feedError, now, refresh, source: feedSource } = useIncidentFeed();
   const incidents = useMemo(() => feed?.incidents ?? [], [feed]);
   const staffing = useMemo(() => feed?.staffing ?? [], [feed]);
   const snapshot = useMemo(
@@ -991,7 +991,7 @@ export default function OfficerCommandCenter() {
             SECTION IV: Module Views
             ========================================================================= */}
         {tab === 'incidents' ? (
-  <IncidentDashboardView analystToken={analystToken} />
+  <IncidentDashboardView analystToken={analystToken} externalFeed={{ feed, error: feedError, now, refresh, source: feedSource }} />
 ) : tab === 'threat-mesh' ? (
   <RegionalThreatMeshView />
 ) : tab === 'takedown' ? (

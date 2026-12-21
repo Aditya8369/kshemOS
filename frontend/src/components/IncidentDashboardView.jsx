@@ -124,9 +124,14 @@ function FeedStatus({ source, now, error }) {
 
 
 
-export default function IncidentDashboardView({ analystToken = '' }) {
+export default function IncidentDashboardView({ analystToken = '', externalFeed = null }) {
 
-  const { feed, error, now, refresh } = useIncidentFeed();
+  const ownFeed = useIncidentFeed({ enabled: !externalFeed });
+  const feed = externalFeed?.feed ?? ownFeed.feed;
+  const error = externalFeed?.error ?? ownFeed.error;
+  const now = externalFeed?.now ?? ownFeed.now;
+  const refresh = externalFeed?.refresh ?? ownFeed.refresh;
+  const source = externalFeed?.source ?? ownFeed.source;
 
   const [filters, setFilters] = useState(NO_FILTERS);
 
@@ -200,7 +205,7 @@ export default function IncidentDashboardView({ analystToken = '' }) {
 
     try {
 
-      const res = await updateIncident(id, changes, feed.source, baseIncident);
+      const res = await updateIncident(id, changes, source, baseIncident);
 
       if (res?._syncStatus === 'conflict') {
 
@@ -232,7 +237,7 @@ export default function IncidentDashboardView({ analystToken = '' }) {
 
     try {
 
-      await setRegionStaffing(region, Math.max(0, officersOnDuty), feed.source);
+      await setRegionStaffing(region, Math.max(0, officersOnDuty), source);
 
       await refresh();
 
@@ -321,7 +326,7 @@ export default function IncidentDashboardView({ analystToken = '' }) {
 
     <div className="space-y-5">
 
-      <FeedStatus source={feed.source} now={now} error={error} />
+      <FeedStatus source={source} now={now} error={error} />
       <DetectionPerformancePanel analystToken={analystToken} />
 
 
