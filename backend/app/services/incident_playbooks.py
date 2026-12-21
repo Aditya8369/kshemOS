@@ -307,6 +307,25 @@ def init_db():
             FOREIGN KEY (execution_id) REFERENCES executions(id)
         );
         """)
+        columns = {
+            row["name"]
+            for row in db.execute("PRAGMA table_info(step_runs)").fetchall()
+        }
+        migrations = {
+            "assigned_to": "TEXT",
+            "started_at": "INTEGER",
+            "completed_at": "INTEGER",
+            "explanation": "TEXT",
+        }
+        for name, column_type in migrations.items():
+            if name not in columns:
+                db.execute(
+                    f"ALTER TABLE step_runs ADD COLUMN {name} {column_type}"
+                )
+        db.execute(
+            "CREATE INDEX IF NOT EXISTS idx_step_runs_execution "
+            "ON step_runs(execution_id, updated_at)"
+        )
 
 
 def _now():
@@ -612,7 +631,7 @@ def resume_execution(principal, execution_id):
 
             if prior and prior["status"] == "completed":
                 continue
-            if prior and prior["status"] == "failed":
+            if prior and prior["status"] in {"failed", "skipped"}:
                 continue
             if step["requires_approval"]:
                 if approval is None:
@@ -626,11 +645,14 @@ def resume_execution(principal, execution_id):
             with _connect() as db:
                 db.execute(
                     """INSERT INTO step_runs
-                    (execution_id, step_id, status, attempts, updated_at)
-                    VALUES (?, ?, 'running', 1, ?)
+                    (execution_id, step_id, status, attempts, updated_at,
+                     started_at, completed_at, explanation)
+                    VALUES (?, ?, 'running', 1, ?, ?, NULL, NULL)
                     ON CONFLICT(execution_id, step_id) DO UPDATE SET
-                    status='running', attempts=attempts+1, updated_at=?""",
-                    (execution_id, step["id"], now, now),
+                    status='running', attempts=attempts+1, updated_at=?,
+                    started_at=excluded.started_at, completed_at=NULL,
+                    explanation=NULL""",
+                    (execution_id, step["id"], now, now, now),
                 )
 
             try:
@@ -664,10 +686,11 @@ def resume_execution(principal, execution_id):
 
             with _connect() as db:
                 db.execute(
-                    """UPDATE step_runs SET status=?, result_json=?, updated_at=?
-                    WHERE execution_id=? AND step_id=?""",
+                    """UPDATE step_runs
+                    SET status=?, result_json=?, updated_at=?, completed_at=?
+                    WHERE execution_id=? AND step_id=? AND status='running'""",
                     (
-                        step_status, json.dumps(result_data), _now(),
+                        step_status, json.dumps(result_data), _now(), _now(),
                         execution_id, step["id"],
                     ),
                 )
@@ -686,6 +709,110 @@ def resume_execution(principal, execution_id):
 
         _set_execution_status(execution_id, "completed")
         return get_execution(principal, execution_id)
+
+
+def assign_execution_step(principal, execution_id, step_id, assignee):
+    """Assign an execution step to a responder."""
+    assignee = str(assignee or "").strip()
+    if not assignee or len(assignee) > 128:
+        raise Invalid("A valid responder must be provided")
+    if principal.role not in _APPROVERS:
+        raise Invalid("Only supervisors and commanders can assign responders")
+
+    execution, plan = _execution_plan(principal, execution_id)
+    if execution["status"] in {"completed", "failed", "cancelled"}:
+        raise Conflict("Cannot assign a step in a terminal execution")
+    if not any(step["id"] == step_id for step in plan["steps"]):
+        raise NotFound("Playbook step not found")
+
+    now = _now()
+    with _LOCK, _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            """INSERT INTO step_runs
+            (execution_id, step_id, status, attempts, updated_at, assigned_to)
+            VALUES (?, ?, 'ready', 0, ?, ?)
+            ON CONFLICT(execution_id, step_id) DO UPDATE SET
+            assigned_to=excluded.assigned_to, updated_at=excluded.updated_at
+            WHERE step_runs.status NOT IN ('completed', 'failed', 'skipped')""",
+            (execution_id, step_id, now, assignee),
+        )
+        row = db.execute(
+            "SELECT status, assigned_to FROM step_runs "
+            "WHERE execution_id=? AND step_id=?",
+            (execution_id, step_id),
+        ).fetchone()
+        if row is None or row["assigned_to"] != assignee:
+            raise Conflict("Step assignment could not be updated")
+
+    audit.record_event(
+        actor_id=_actor(principal), actor_role=principal.role,
+        action="INCIDENT_PLAYBOOK_STEP_ASSIGNED",
+        resource_type="incident_playbook_execution",
+        resource_id=execution_id,
+        metadata={"step_id": step_id, "assignee": assignee},
+    )
+    return get_execution(principal, execution_id)
+
+
+def skip_execution_step(principal, execution_id, step_id, explanation):
+    """Mark a step skipped with a mandatory explanation."""
+    explanation = str(explanation or "").strip()
+    if not explanation or len(explanation) > 1000:
+        raise Invalid("A skip explanation of 1-1000 characters is required")
+
+    execution, plan = _execution_plan(principal, execution_id)
+    if execution["status"] in {"completed", "failed", "cancelled"}:
+        raise Conflict("Cannot skip a step in a terminal execution")
+    if not any(step["id"] == step_id for step in plan["steps"]):
+        raise NotFound("Playbook step not found")
+
+    now = _now()
+    with _LOCK, _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        prior = db.execute(
+            "SELECT status FROM step_runs WHERE execution_id=? AND step_id=?",
+            (execution_id, step_id),
+        ).fetchone()
+        if prior and prior["status"] in {"completed", "failed", "skipped", "running"}:
+            raise Conflict("Step cannot be skipped in its current state")
+        db.execute(
+            """INSERT INTO step_runs
+            (execution_id, step_id, status, attempts, updated_at,
+             started_at, completed_at, explanation)
+            VALUES (?, ?, 'skipped', 0, ?, ?, ?, ?)
+            ON CONFLICT(execution_id, step_id) DO UPDATE SET
+            status='skipped', explanation=excluded.explanation,
+            updated_at=excluded.updated_at, completed_at=excluded.completed_at
+            WHERE step_runs.status IN ('ready', 'pending')""",
+            (execution_id, step_id, now, now, now, explanation),
+        )
+
+    audit.record_event(
+        actor_id=_actor(principal), actor_role=principal.role,
+        action="INCIDENT_PLAYBOOK_STEP_SKIPPED",
+        resource_type="incident_playbook_execution",
+        resource_id=execution_id,
+        metadata={"step_id": step_id, "explanation": explanation},
+    )
+    return get_execution(principal, execution_id)
+
+
+def export_execution(principal, execution_id):
+    """Return a complete audit-ready execution record."""
+    execution, plan = _execution_plan(principal, execution_id)
+    return {
+        "export_type": "incident_playbook_execution",
+        "exported_at": _now(),
+        "execution": execution,
+        "playbook": {
+            "id": plan["id"],
+            "version": plan["version"],
+            "title": plan["title"],
+            "steps": plan["steps"],
+        },
+        "audit_ready": True,
+    }
 
 
 init_db()
