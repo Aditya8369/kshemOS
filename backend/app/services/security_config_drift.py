@@ -72,7 +72,7 @@ def _flatten(value: Any, prefix: str = "") -> dict[str, Any]:
     if isinstance(value, dict):
         for key, item in value.items():
             path = f"{prefix}.{key}" if prefix else str(key)
-            if isinstance(item, dict) and "__secret_fingerprint" not in item:
+            if isinstance(item, (dict, list)):
                 result.update(_flatten(item, path))
             else:
                 result[path] = item
@@ -97,7 +97,8 @@ def create_baseline(
     actor_role: str,
     description: str | None = None,
 ) -> dict[str, Any]:
-    snapshot = _current_snapshot()
+    # Re-sanitize snapshots because callers/tests may replace the snapshot provider.
+    snapshot = _safe_snapshot(_current_snapshot())
 
     with _lock:
         versions = _baselines.setdefault(name, [])
@@ -170,7 +171,7 @@ def detect_drift(
             return None
         baseline_snapshot = deepcopy(baseline["snapshot"])
 
-    current = _current_snapshot()
+    current = _safe_snapshot(_current_snapshot())
     before = _flatten(baseline_snapshot)
     after = _flatten(current)
 
