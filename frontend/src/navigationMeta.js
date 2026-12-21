@@ -111,6 +111,42 @@ export const VIEW_REGISTRY = {
     portal: PORTALS.CITIZEN,
     dropdown: 'citizen-tools',
   },
+  'regional-heatmap': {
+    label: 'Regional Scam Heatmap',
+    section: SECTIONS.CITIZEN_TOOLS,
+    portal: PORTALS.CITIZEN,
+    dropdown: 'citizen-tools',
+  },
+  'guardian-sos': {
+    label: 'Guardian SOS Circle',
+    section: SECTIONS.CITIZEN_TOOLS,
+    portal: PORTALS.CITIZEN,
+    dropdown: 'citizen-tools',
+  },
+  'transfer-cooloff': {
+    label: 'Transfer Cool-Off Guard',
+    section: SECTIONS.CITIZEN_TOOLS,
+    portal: PORTALS.CITIZEN,
+    dropdown: 'citizen-tools',
+  },
+  'case-audit': {
+    label: 'Case Audit Chain',
+    section: SECTIONS.OFFICER_OPERATIONS,
+    portal: PORTALS.OFFICER,
+    dropdown: 'officer-operations',
+  },
+  'shift-handover': {
+    label: 'Shift Handover',
+    section: SECTIONS.OFFICER_OPERATIONS,
+    portal: PORTALS.OFFICER,
+    dropdown: 'officer-operations',
+  },
+  'bank-freeze-notice': {
+    label: 'Bank Freeze Notice',
+    section: SECTIONS.OFFICER_OPERATIONS,
+    portal: PORTALS.OFFICER,
+    dropdown: 'officer-operations',
+  },
   'multilingual-speech': {
     label: 'Indic Speech ASR',
     section: SECTIONS.CITIZEN_TOOLS,

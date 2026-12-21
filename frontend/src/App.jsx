@@ -99,6 +99,10 @@ import FieldSeizureCompanionView from './components/evidence/FieldSeizureCompani
 import EmergencyKillSwitchView from './components/EmergencyKillSwitchView';
 import VoiceDeepfakeDetectorView from './components/VoiceDeepfakeDetectorView';
 import AudioForensicsPanel from './components/AudioForensicsPanel';
+import RegionalHeatmapPanel from './components/RegnationalHeatmapPanel';
+import GuardianPanicWidget from './components/GuardianPanicWidget';
+import ShiftHandoverBoard from './components/ShiftHandoverBoard';
+import { CaseAuditPage, TransferCoolOffPage, BankFreezeNoticePage } from './components/MountedModalPages.jsx';
 import AdvisorySubscriptionView from './components/AdvisorySubscriptionView';
 import StageUniformInspectorView from './components/StageUniformInspectorView';
 import ScamBaitHoneypotView from './components/ScamBaitHoneypotView';
@@ -215,6 +219,12 @@ export default function App() {
     if (activeView === 'emergency-killswitch') return <EmergencyKillSwitchView />;
     if (activeView === 'voice-deepfake') return <VoiceDeepfakeDetectorView />;
     if (activeView === 'audio-forensics') return <AudioForensicsPanel />;
+    if (activeView === 'regional-heatmap') return <RegionalHeatmapPanel />;
+    if (activeView === 'guardian-sos') return <GuardianPanicWidget />;
+    if (activeView === 'shift-handover') return <ShiftHandoverBoard />;
+    if (activeView === 'case-audit') return <CaseAuditPage />;
+    if (activeView === 'transfer-cooloff') return <TransferCoolOffPage />;
+    if (activeView === 'bank-freeze-notice') return <BankFreezeNoticePage />;
     if (activeView === 'jurisdiction') return <JurisdictionConfigView />;
     if (activeView === 'dpdp-redaction') return <DpdpRedactionView />;
     if (activeView === 'stage-inspector') return <StageUniformInspectorView />;
