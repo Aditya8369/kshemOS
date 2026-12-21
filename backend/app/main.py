@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.services.cfcfrms_gateway import cfcfrms_router, cfcfrms_outbox_api_router
 
 from app.routers import (
-from app.routers import security_config_drift
+    security_config_drift,
     scam,
     currency,
     graph,
