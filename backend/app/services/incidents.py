@@ -512,6 +512,31 @@ def update_incident(
     return dict(updated)
 
 
+def get_incidents_by_id(incident_ids: set[str]) -> dict[str, dict[str, Any]]:
+    """Read only existing incidents needed for batch authorization."""
+    if not incident_ids:
+        return {}
+
+    if _is_postgres():
+        ids = sorted(incident_ids)
+        found = {}
+        # Bound the number of SQL parameters for large offline queues.
+        chunk_size = 500
+        with get_session() as session:
+            for start in range(0, len(ids), chunk_size):
+                query = select(IncidentRecord.id, IncidentRecord.payload).where(
+                    IncidentRecord.id.in_(ids[start : start + chunk_size])
+                )
+                for incident_id, payload in session.execute(query):
+                    found[incident_id] = dict(payload)
+        return found
+
+    with _lock:
+        return {
+            key: dict(_incidents[key]) for key in incident_ids if key in _incidents
+        }
+
+
 def get_incident(incident_id: str) -> dict[str, Any] | None:
     """Fetch a single incident across Postgres/SQLite or in-memory backends."""
     if _is_postgres():
