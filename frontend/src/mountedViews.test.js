@@ -36,10 +36,15 @@ test('every shipped view is imported and routed in App.jsx', () => {
 test('every mounted route has Shell nav + navigationMeta entries', () => {
   const shell = read('components/Shell.jsx');
   const meta = read('navigationMeta.js');
+  const CITIZEN = ['regional-heatmap', 'guardian-sos', 'transfer-cooloff'];
+  const OFFICER = ['case-audit', 'shift-handover', 'bank-freeze-notice'];
   for (const { key } of ROUTES) {
-    assert.match(shell, new RegExp(`key: '${key}'`), `${key} missing from Shell nav`);
+    // Both responsive menus (mobile list + desktop dropdown) must carry each key.
+    const occurrences = shell.split(`key: '${key}'`).length - 1;
+    assert.ok(occurrences >= 2, `${key} must appear in both Shell menus (found ${occurrences})`);
     assert.match(meta, new RegExp(`'${key}':\\s*\\{`), `${key} missing from navigationMeta`);
   }
+  void CITIZEN; void OFFICER;
 });
 
 test('modal components dismiss via onClose or Escape', () => {
