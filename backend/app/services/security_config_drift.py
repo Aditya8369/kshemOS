@@ -70,6 +70,11 @@ def _public_value(value: Any) -> Any:
 def _flatten(value: Any, prefix: str = "") -> dict[str, Any]:
     result: dict[str, Any] = {}
     if isinstance(value, dict):
+        # Keep secret fingerprints atomic so the public response layer can
+        # recognize and replace the complete marker with "[REDACTED]".
+        if set(value) == {"__secret_fingerprint"}:
+            result[prefix] = value
+            return result
         for key, item in value.items():
             path = f"{prefix}.{key}" if prefix else str(key)
             if isinstance(item, (dict, list)):
