@@ -4,7 +4,6 @@ from app.routers import threat_intelligence
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.services.cfcfrms_gateway import cfcfrms_router, cfcfrms_outbox_api_router
-from app.routers.money_trail import router as money_trail_router
 
 from app.routers import (
     scam,
@@ -75,7 +74,6 @@ from app.routers import (
     custom_detection_rules,
     dpdp_retention,
     ws_pubsub,
-    money_trail,
     honeypot,
     velocity_smurf,
     merkle_affidavit,
@@ -135,7 +133,6 @@ app.add_middleware(
 app.include_router(cfcfrms_router)
 app.include_router(credential_broker.router)
 app.include_router(cfcfrms_outbox_api_router)
-app.include_router(money_trail_router)
 
 app.include_router(scam.router)
 app.include_router(currency.router)
