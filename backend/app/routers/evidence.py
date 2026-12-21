@@ -30,6 +30,9 @@ from app.security import (
 from app.services import incidents, incident_notifications
 from app.services import evidence as evidence_service
 from app.services import evidence_upload_link as upload_link_service
+from app.services import evidence_access_grants as grant_service
+from app.services import audit
+import time
 
 router = APIRouter(prefix="/api/evidence", tags=["Digital Evidence Vault & Custody"])
 
@@ -105,13 +108,126 @@ def list_evidence(
     return allowed
 
 
+
+def _grant_actor(principal: Principal) -> str:
+    return principal.subject or principal.officer_id or ""
+
+
+def _validate_grant(grant_id: str, item: dict, principal: Principal, permission: str):
+    case_id = item.get("case_id")
+    if not case_id:
+        raise HTTPException(status_code=403, detail="Evidence is not linked to a case")
+    grant, error = grant_service.validate(
+        grant_id=grant_id,
+        case_id=case_id,
+        recipient_id=_grant_actor(principal),
+        permission=permission,
+    )
+    if error:
+        if error == "expired":
+            audit.record_event(
+                actor_id=_grant_actor(principal),
+                actor_role=principal.role,
+                action="EVIDENCE_GRANT_EXPIRED",
+                resource_type="evidence_access_grant",
+                resource_id=grant_id,
+                metadata={"case_id": case_id},
+            )
+        audit.record_event(
+            actor_id=_grant_actor(principal),
+            actor_role=principal.role,
+            action="EVIDENCE_GRANT_ACCESS_DENIED",
+            resource_type="evidence_access_grant",
+            resource_id=grant_id,
+            outcome="denied",
+            metadata={"case_id": case_id, "permission": permission, "reason": error},
+        )
+        raise HTTPException(status_code=403, detail="Evidence access grant is invalid or insufficient")
+    audit.record_event(
+        actor_id=_grant_actor(principal),
+        actor_role=principal.role,
+        action="EVIDENCE_GRANT_USED",
+        resource_type="evidence_access_grant",
+        resource_id=grant_id,
+        metadata={"case_id": case_id, "evidence_id": item.get("id"), "permission": permission},
+    )
+    return grant
+
+
+@router.post("/cases/{case_id}/access-grants", status_code=201)
+def create_evidence_access_grant(
+    case_id: str,
+    payload: dict,
+    principal: Principal = Depends(get_current_principal),
+):
+    if principal.role.lower() not in {"admin", "supervisor", "commander", "command_officer"}:
+        raise HTTPException(status_code=403, detail="Insufficient role to create access grants")
+    _require_case_access(case_id, principal)
+    recipient_id = str(payload.get("recipient_id", "")).strip()
+    if not recipient_id:
+        raise HTTPException(status_code=400, detail="recipient_id is required")
+    try:
+        grant = grant_service.create(
+            case_id=case_id,
+            recipient_id=recipient_id,
+            created_by=_grant_actor(principal),
+            expires_at=int(payload.get("expires_at", 0)),
+            can_read=bool(payload.get("can_read", False)),
+            can_download=bool(payload.get("can_download", False)),
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit.record_event(
+        actor_id=_grant_actor(principal),
+        actor_role=principal.role,
+        action="EVIDENCE_GRANT_CREATED",
+        resource_type="evidence_access_grant",
+        resource_id=grant["grant_id"],
+        metadata={"case_id": case_id, "recipient_id": recipient_id,
+                  "expires_at": grant["expires_at"], "can_read": grant["can_read"],
+                  "can_download": grant["can_download"]},
+    )
+    return grant
+
+
+@router.post("/access-grants/{grant_id}/revoke")
+def revoke_evidence_access_grant(
+    grant_id: str,
+    principal: Principal = Depends(get_current_principal),
+):
+    if principal.role.lower() not in {"admin", "supervisor", "commander", "command_officer"}:
+        raise HTTPException(status_code=403, detail="Insufficient role to revoke access grants")
+    grant = grant_service.get(grant_id)
+    if not grant:
+        raise HTTPException(status_code=404, detail="Access grant not found")
+    _require_case_access(grant["case_id"], principal)
+    if not grant_service.revoke(grant_id, _grant_actor(principal)):
+        raise HTTPException(status_code=409, detail="Access grant has already been revoked")
+    audit.record_event(
+        actor_id=_grant_actor(principal),
+        actor_role=principal.role,
+        action="EVIDENCE_GRANT_REVOKED",
+        resource_type="evidence_access_grant",
+        resource_id=grant_id,
+        metadata={"case_id": grant["case_id"]},
+    )
+    return {"grant_id": grant_id, "revoked": True}
+
+
 @router.get("/items/{evidence_id}")
 def get_evidence(
     evidence_id: str,
     log_view: bool = False,
+    grant_id: Optional[str] = None,
     principal: Principal = Depends(get_current_principal),
 ):
-    item = _get_authorized_evidence(evidence_id, principal)
+    item = evidence_service.get_evidence(evidence_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Evidence not found")
+    if grant_id:
+        _validate_grant(grant_id, item, principal, "read")
+    else:
+        _require_evidence_access(item, principal)
     if log_view:
         evidence_service.log_custodial_action(
             evidence_id=evidence_id,
@@ -127,9 +243,16 @@ def get_evidence(
 def get_evidence_content_bytes(
     evidence_id: str,
     log_download: bool = False,
+    grant_id: Optional[str] = None,
     principal: Principal = Depends(get_current_principal),
 ):
-    item = _get_authorized_evidence(evidence_id, principal)
+    item = evidence_service.get_evidence(evidence_id)
+    if not item:
+        raise HTTPException(status_code=404, detail="Evidence not found")
+    if grant_id:
+        _validate_grant(grant_id, item, principal, "download")
+    else:
+        _require_evidence_access(item, principal)
     try:
         raw_bytes = evidence_service.get_evidence_bytes(evidence_id, verify_digest=True)
     except evidence_service.EvidenceBlobMissingError as exc:
