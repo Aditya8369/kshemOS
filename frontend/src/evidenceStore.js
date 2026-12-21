@@ -349,6 +349,9 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
   const memStore = new Map();
 
   function read(key, fallback) {
+    // A memStore shadow (quota-failed write) is newer than storage:
+    // reads must honor it instead of resurrecting stale serialized state.
+    if (memStore.has(key)) return memStore.get(key);
     if (storage) {
       try {
         const raw = storage.getItem(key);
@@ -357,13 +360,14 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
         return fallback;
       }
     }
-    return memStore.has(key) ? memStore.get(key) : fallback;
+    return fallback;
   }
 
   function write(key, value) {
     if (storage) {
       try {
         storage.setItem(key, JSON.stringify(value));
+        memStore.delete(key);
       } catch {
         memStore.set(key, value);
       }
