@@ -1007,7 +1007,8 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
   }
 
   function bindTsaTimestamp(evidenceId) {
-    const item = getEvidenceItem(evidenceId);
+    const items = read(EVIDENCE_STORE_KEY, []);
+    const item = items.find((i) => i.id === evidenceId);
     if (!item) throw new Error(`Evidence item '${evidenceId}' not found.`);
     const now = Date.now();
     const upgraded = generateRfc3161Token(item.sha256_hash, now);
@@ -1016,6 +1017,9 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
     upgraded.queued_for_tsa_uplink = false;
     upgraded.verification_status = 'VERIFIED_VALID';
     item.rfc3161_token = upgraded;
+    // Persist like toggleLegalHold — getEvidenceItem returns a fresh parse,
+    // so mutating it alone loses the binding on the next read.
+    write(EVIDENCE_STORE_KEY, items);
 
     logCustodialAction(evidenceId, {
       action: 'TSA_TIMESTAMP_BOUND',
