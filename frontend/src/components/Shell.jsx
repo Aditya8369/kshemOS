@@ -604,6 +604,27 @@ export default function Shell({
                   portal: 'citizen',
                 },
                 {
+                  key: 'audio-forensics',
+                  label: 'Audio Forensics',
+                  dotColor: 'bg-indigo-400',
+                  portal: 'citizen',
+                },
+                {
+                  key: 'regional-heatmap',
+                  label: 'Regional Scam Heatmap',
+                  portal: 'citizen',
+                },
+                {
+                  key: 'guardian-sos',
+                  label: 'Guardian SOS Circle',
+                  portal: 'citizen',
+                },
+                {
+                  key: 'transfer-cooloff',
+                  label: 'Transfer Cool-Off Guard',
+                  portal: 'citizen',
+                },
+                {
                   key: 'multilingual-speech',
                   label: 'Indic Speech ASR',
                   dotColor: 'bg-purple-600',
