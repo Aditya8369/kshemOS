@@ -376,6 +376,30 @@ test('backend evidence requests send the stored officer bearer token', async () 
   }
 });
 
+test('local TSA binding persists the upgraded token (survives re-read)', () => {
+  const mem = new Map();
+  const storage = {
+    getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v)),
+    removeItem: (k) => mem.delete(k),
+  };
+  const store = createLocalEvidenceStore(storage);
+  const items = store.getEvidenceItems();
+  assert.ok(items.length > 0, 'seeded items expected');
+  const target = items[0];
+
+  const bound = store.bindTsaTimestamp(target.id);
+  assert.equal(bound.rfc3161_token.is_hardware_tsa, true);
+  assert.equal(bound.rfc3161_token.is_offline_fallback, false);
+
+  const reread = store.getEvidenceItem(target.id);
+  assert.equal(reread.rfc3161_token.serial_number, bound.rfc3161_token.serial_number);
+  assert.equal(reread.rfc3161_token.is_hardware_tsa, true);
+
+  const entry = store.getCustodialLedger(target.id).at(-1);
+  assert.equal(entry.action, 'TSA_TIMESTAMP_BOUND');
+});
+
 test('verifyCaseIntegrityLocally really verifies and never fabricates all_valid', () => {
   const store = createLocalEvidenceStore(null);
   const items = store.getEvidenceItems({ caseId: 'CASE-2026-DELHI-01' });
