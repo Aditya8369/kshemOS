@@ -172,6 +172,8 @@ def create_incident(
             "previous_severity": None,
             "region": region if region in REGIONS else UNSPECIFIED_REGION,
             "status": "new",
+            "lifecycle_state": "open",
+            "lifecycle_history": [],
             "assigned_to": None,
             "linked_account": linked_account or None,
             "opened_at": now,
@@ -396,6 +398,8 @@ def update_incident(
                 return None
 
             incident = dict(record.payload)
+            if incident.get("lifecycle_state", "open") == "archived":
+                raise ValueError("Archived investigations are read-only")
             current_version = incident.get("version", 1)
 
             if (
@@ -436,6 +440,8 @@ def update_incident(
 
             if incident is None:
                 return None
+            if incident.get("lifecycle_state", "open") == "archived":
+                raise ValueError("Archived investigations are read-only")
 
             current_version = incident.get("version", 1)
 
@@ -512,6 +518,79 @@ def update_incident(
     return dict(updated)
 
 
+def transition_investigation_lifecycle(
+    incident_id: str,
+    target_state: str,
+    *,
+    actor_id: str,
+    actor_role: str,
+    reason: str | None = None,
+    now: int | None = None,
+) -> dict[str, Any] | None:
+    """Validate and persist an investigation lifecycle transition."""
+    transitions = {
+        "open": {"under_investigation"},
+        "under_investigation": {"resolved"},
+        "resolved": {"archived"},
+        "archived": {"under_investigation"},
+    }
+    if target_state not in transitions:
+        raise ValueError("Unknown investigation lifecycle state")
+
+    timestamp = now if now is not None else _now_ms()
+
+    def apply(current):
+        previous = current.get("lifecycle_state", "open")
+        if target_state not in transitions.get(previous, set()):
+            raise ValueError(f"Invalid lifecycle transition: {previous} -> {target_state}")
+
+        if previous == "archived":
+            if actor_role != "admin":
+                raise PermissionError("Only administrators may reopen archived investigations")
+            if not reason or not reason.strip():
+                raise ValueError("A reason is required to reopen an archived investigation")
+
+        history = list(current.get("lifecycle_history", []))
+        history.append({
+            "from_state": previous,
+            "to_state": target_state,
+            "actor_id": actor_id,
+            "actor_role": actor_role,
+            "timestamp": timestamp,
+            "reason": reason.strip() if reason else None,
+        })
+        return {
+            **current,
+            "lifecycle_state": target_state,
+            "lifecycle_history": history,
+            "updated_at": timestamp,
+            "version": current.get("version", 1) + 1,
+        }
+
+    if _is_postgres():
+        with get_session() as session:
+            record = session.execute(
+                select(IncidentRecord)
+                .where(IncidentRecord.id == incident_id)
+                .with_for_update()
+            ).scalar_one_or_none()
+            if record is None:
+                return None
+            updated = apply(dict(record.payload))
+            record.payload = updated
+            record.updated_at = timestamp
+            session.commit()
+            return dict(updated)
+
+    with _lock:
+        current = _incidents.get(incident_id)
+        if current is None:
+            return None
+        updated = apply(current)
+        _incidents[incident_id] = updated
+        return dict(updated)
+
+
 def get_incident(incident_id: str) -> dict[str, Any] | None:
     """Fetch a single incident across Postgres/SQLite or in-memory backends."""
     if _is_postgres():
@@ -546,6 +625,8 @@ def merge_crdt_fields(
             if record is None:
                 return None
             current = dict(record.payload)
+            if current.get("lifecycle_state", "open") == "archived":
+                raise ValueError("Archived investigations are read-only")
             updated = apply_update(current, direct_changes, ts) if direct_changes else dict(current)
             if extra_fields:
                 updated.update(extra_fields)
@@ -563,6 +644,8 @@ def merge_crdt_fields(
         current = _incidents.get(incident_id)
         if current is None:
             return None
+        if current.get("lifecycle_state", "open") == "archived":
+            raise ValueError("Archived investigations are read-only")
         updated = apply_update(current, direct_changes, ts) if direct_changes else dict(current)
         if extra_fields:
             updated.update(extra_fields)
