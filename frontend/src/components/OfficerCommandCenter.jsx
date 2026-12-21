@@ -701,7 +701,6 @@ export default function OfficerCommandCenter() {
 
   // Live telemetry for high-priority operational ticker
   const { feed, error: feedError, now, refresh, source: feedSource } = useIncidentFeed();
-  const { feed, error: feedError, now, source: feedSource } = useIncidentFeed();
   const incidents = useMemo(() => feed?.incidents ?? [], [feed]);
   const staffing = useMemo(() => feed?.staffing ?? [], [feed]);
   const snapshot = useMemo(
