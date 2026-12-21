@@ -3,6 +3,8 @@ Unit and integration tests for Automated Section 102 CrPC / Section 106 BNSS
 statutory legal notice and PDF generation service.
 """
 import io
+import json
+import secrets
 import pytest
 from fastapi.testclient import TestClient
 
@@ -13,6 +15,20 @@ from app.services import legal_notice_service
 @pytest.fixture
 def client():
     return TestClient(app)
+
+
+@pytest.fixture
+def officer_client(client, tmp_path, monkeypatch):
+    token = secrets.token_hex(32)
+    officer = {
+        "subject": "notice-test-officer",
+        "role": "officer",
+        "case_ids": ["CASE-2026-DELHI-01"],
+    }
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'notices.db'}")
+    monkeypatch.setenv("KSHEMOS_ACCESS_TOKENS", json.dumps({token: officer}))
+    client.headers["Authorization"] = f"Bearer {token}"
+    return client
 
 
 SAMPLE_ACCOUNTS = [
@@ -135,7 +151,7 @@ def test_api_nodal_directory_endpoint(client):
     assert any(b.get("bank_code") == "SBIN" for b in data["banks"])
 
 
-def test_api_preview_notice_endpoint(client):
+def test_api_preview_notice_endpoint(officer_client):
     """Verify POST /api/money-trail/preview-notice endpoint."""
     payload = {
         "case_id": "CASE-2026-DELHI-01",
@@ -143,7 +159,7 @@ def test_api_preview_notice_endpoint(client):
         "officer_badge_id": "CYBER-INV-7749",
         "account_ids": ["ACC-HUB-MULE-CENTRAL"],
     }
-    response = client.post("/api/money-trail/preview-notice", json=payload)
+    response = officer_client.post("/api/money-trail/preview-notice", json=payload)
     assert response.status_code == 200
     data = response.json()
     assert "requisition_id" in data
@@ -152,7 +168,7 @@ def test_api_preview_notice_endpoint(client):
     assert "Section 102" in data["statutory_authority"]
 
 
-def test_api_generate_notice_pdf_endpoint(client):
+def test_api_generate_notice_pdf_endpoint(officer_client):
     """Verify POST /api/money-trail/generate-notice-pdf returns court-ready PDF attachment."""
     payload = {
         "case_id": "CASE-2026-DELHI-01",
@@ -160,7 +176,7 @@ def test_api_generate_notice_pdf_endpoint(client):
         "officer_badge_id": "CYBER-INV-7749",
         "resting_balance_threshold_inr": 50000.0,
     }
-    response = client.post("/api/money-trail/generate-notice-pdf", json=payload)
+    response = officer_client.post("/api/money-trail/generate-notice-pdf", json=payload)
     assert response.status_code == 200
     assert response.headers["content-type"] == "application/pdf"
     assert "attachment;" in response.headers["content-disposition"]

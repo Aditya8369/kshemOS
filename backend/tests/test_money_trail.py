@@ -7,6 +7,8 @@ import sys
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 import pytest
+from app.security import Principal
+
 from app.models import MoneyTrailIngestionRequest, MoneyTrailTransaction
 from app.routers.money_trail import (
     get_money_trail_analysis,
@@ -20,6 +22,14 @@ from app.services.money_trail_service import (
     parse_csv_transactions,
     reconstruct_money_trail,
 )
+
+
+OFFICER = Principal(role="officer", case_ids=frozenset({"CASE-CUSTOM-INGEST-01", "CASE-2026-DELHI-01"}))
+
+
+@pytest.fixture(autouse=True)
+def isolated_database(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'trail.db'}")
 
 
 def test_parse_csv_transactions():
@@ -133,7 +143,7 @@ def test_section_102_crpc_schedule():
 
 def test_api_get_analysis():
     """Test get_money_trail_analysis router handler."""
-    data = get_money_trail_analysis(case_id=DEFAULT_CASE_ID)
+    data = get_money_trail_analysis(case_id=DEFAULT_CASE_ID, principal=OFFICER)
     assert data.case_id == DEFAULT_CASE_ID
     assert data.total_volume_inr == 4550000.0
     assert "ACC-HUB-MULE-CENTRAL" in data.mule_hubs
@@ -153,7 +163,7 @@ TXN002,2026-11-10T08:15:00Z,MULE_LAYER1,HDFC,HDFC001,MULE_EXIT,ICICI,ICIC001,500
         raw_csv=custom_csv,
         format="CSV",
     )
-    data = ingest_transactions(payload=payload)
+    data = ingest_transactions(payload=payload, principal=OFFICER)
     assert data.case_id == "CASE-CUSTOM-INGEST-01"
     assert data.total_volume_inr == 500000.0
     assert data.total_victims == 1
@@ -162,8 +172,8 @@ TXN002,2026-11-10T08:15:00Z,MULE_LAYER1,HDFC,HDFC001,MULE_EXIT,ICICI,ICIC001,500
 
 def test_api_get_section_102_schedule():
     """Test get_section_102_schedule router handler."""
-    data = get_section_102_schedule(case_id="CASE-DELHI-ATTACH")
-    assert data.case_id == "CASE-DELHI-ATTACH"
+    data = get_section_102_schedule(case_id=DEFAULT_CASE_ID, principal=OFFICER)
+    assert data.case_id == DEFAULT_CASE_ID
     assert data.accounts_count > 0
     assert "Section 102 Code of Criminal Procedure" in data.statutory_declaration
 
