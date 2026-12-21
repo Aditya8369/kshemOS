@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { validateBoundaryLocally } from '../../jurisdictionStore.js';
+import { validateBoundaryLocally, countActiveIncidentsForArea } from '../../jurisdictionStore.js';
 import PredictiveSpatialPanel from '../spatial/PredictiveSpatialPanel.jsx';
 
 const RISK_BADGES = {
@@ -41,7 +41,7 @@ export default function ServiceAreaMapManager({
   // Live client-side boundary validation feedback while sliding or editing
   const liveValidation = useMemo(() => {
     if (!formData || !selectedArea) return null;
-    return validateBoundaryLocally(selectedArea, formData, 2);
+    return validateBoundaryLocally(selectedArea, formData, countActiveIncidentsForArea(selectedArea));
   }, [formData, selectedArea]);
 
   async function handleSave() {

@@ -16,6 +16,25 @@ export const SNAPSHOTS_KEY = 'kshemos.snapshots.v1';
 
 export const JURISDICTION_CHANGED_EVENT = 'kshemos:jurisdiction-changed';
 
+const INCIDENTS_KEY = 'kshemos.incidents.v1';
+const CLOSED_STATUSES = new Set(['resolved', 'closed', 'cancelled']);
+
+/* Real active-case count for an area from the local incident cache. */
+export function countActiveIncidentsForArea(area) {
+  if (!area?.region) return 0;
+  try {
+    const raw =
+      typeof localStorage !== 'undefined' ? localStorage.getItem(INCIDENTS_KEY) : null;
+    const incidents = raw ? JSON.parse(raw) : [];
+    if (!Array.isArray(incidents)) return 0;
+    return incidents.filter(
+      (inc) => inc.region === area.region && !CLOSED_STATUSES.has(String(inc.status || '').toLowerCase()),
+    ).length;
+  } catch {
+    return 0;
+  }
+}
+
 export const DEFAULT_JURISDICTIONS = [
   {
     id: 'JUR-DELHI-METRO',
@@ -365,12 +384,16 @@ export function createLocalJurisdictionStore(storage = safeLocalStorage(), { not
     return updated;
   }
 
-  function saveServiceArea(sa, { forceApply = false, author = 'OFFICER', activeCases = 0 } = {}) {
+  function saveServiceArea(sa, { forceApply = false, author = 'OFFICER', activeCases } = {}) {
     const list = [...getServiceAreas()];
     const idx = list.findIndex((item) => item.id === sa.id);
     const existing = idx >= 0 ? list[idx] : null;
 
-    const validation = validateBoundaryLocally(existing, sa, activeCases);
+    const validation = validateBoundaryLocally(
+      existing,
+      sa,
+      activeCases ?? countActiveIncidentsForArea(existing || sa),
+    );
 
     if (validation.requiresReview && !forceApply) {
       const proposals = getChangeProposals();
@@ -598,7 +621,11 @@ export async function validateBoundaryApi(payload, existingId) {
     }
   }
   const existing = defaultJurisdictionStore.getServiceAreas().find((sa) => sa.id === (existingId || payload.id));
-  return defaultJurisdictionStore.validateBoundary(existing, payload, 2);
+  return defaultJurisdictionStore.validateBoundary(
+    existing,
+    payload,
+    countActiveIncidentsForArea(existing || payload),
+  );
 }
 
 export async function saveServiceAreaApi(payload, { forceApply = false, author = 'OFFICER' } = {}) {
