@@ -7,6 +7,7 @@ from app.services.cfcfrms_gateway import cfcfrms_router, cfcfrms_outbox_api_rout
 from app.routers.money_trail import router as money_trail_router
 
 from app.routers import (
+from app.routers import security_config_drift
     scam,
     currency,
     graph,
@@ -368,6 +369,7 @@ app.include_router(policy_admin.router)
 # Multi-region ownership and failover API.
 app.include_router(region_failover.router)
 app.include_router(incident_playbooks.management_router)
+app.include_router(security_config_drift.router)
 
 # Distributed trace correlation middleware.
 import time as _trace_time
