@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy import and_, create_engine, delete, select, update
 from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
 
 from app.services.graph_occ_models import (
     FraudGraphDeltaRow,
@@ -101,8 +102,23 @@ class VersionedFraudGraphStore:
         if not self._schema_ready:
             with self._lock:
                 if not self._schema_ready:
-                    with get_session() as session:
-                        Base.metadata.create_all(bind=session.get_bind(), tables=tables)
+                    try:
+                        with get_session() as session:
+                            Base.metadata.create_all(bind=session.get_bind(), tables=tables)
+                    except RuntimeError:
+                        self._engine = create_engine(
+                            "sqlite:///:memory:",
+                            connect_args={"check_same_thread": False},
+                            poolclass=StaticPool,
+                            future=True,
+                        )
+                        self._session_factory = sessionmaker(
+                            bind=self._engine,
+                            autoflush=False,
+                            autocommit=False,
+                            expire_on_commit=False,
+                        )
+                        Base.metadata.create_all(bind=self._engine, tables=tables)
                     self._schema_ready = True
 
     def _open_session(self):
@@ -261,7 +277,7 @@ class VersionedFraudGraphStore:
         confidence: float = 1.0,
         source_engine: str = "threat_pipeline",
         observed_at: str | None = None,
-        max_retries: int = 8,
+        max_retries: int = 32,
     ) -> tuple[GraphSnapshot, int]:
         """Optimistically add edge using current version with bounded CAS retry."""
         retries = 0
