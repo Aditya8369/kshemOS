@@ -32,5 +32,9 @@ export default function useIncidentFeed() {
     };
   }, [refresh]);
 
-  return { feed, error, now, refresh };
+  // Provenance of the last successful fetch ('backend' | 'cached_offline' |
+  // 'offline' | 'local', carried on the feed payload by incidentStore).
+  const source = feed?.source || 'local';
+
+  return { feed, error, now, refresh, source };
 }
