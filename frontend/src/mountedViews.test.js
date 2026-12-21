@@ -41,7 +41,7 @@ test('every mounted route has Shell nav + navigationMeta entries', () => {
   for (const { key } of ROUTES) {
     // Both responsive menus (mobile list + desktop dropdown) must carry each key.
     const occurrences = shell.split(`key: '${key}'`).length - 1;
-    assert.ok(occurrences >= 2, `${key} must appear in both Shell menus (found ${occurrences})`);
+    assert.equal(occurrences, 2, `${key} must appear exactly twice (mobile + desktop), found ${occurrences}`);
     assert.match(meta, new RegExp(`'${key}':\\s*\\{`), `${key} missing from navigationMeta`);
   }
   void CITIZEN; void OFFICER;
