@@ -8,10 +8,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.security import Principal, get_current_principal
 
 
 @pytest.fixture
-def client():
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'trail.db'}")
+    officer = Principal(role="officer", case_ids=frozenset({"CASE-2026-DELHI-01", "CASE-HTTP-INGEST-01"}))
+    monkeypatch.setitem(app.dependency_overrides, get_current_principal, lambda: officer)
     return TestClient(app)
 
 
@@ -52,11 +56,11 @@ def test_section_102_schedule_route(client):
     """GET /api/money-trail/section-102-schedule returns the freeze schedule."""
     response = client.get(
         "/api/money-trail/section-102-schedule",
-        params={"case_id": "CASE-DELHI-ATTACH"},
+        params={"case_id": "CASE-2026-DELHI-01"},
     )
     assert response.status_code == 200
     data = response.json()
-    assert data["case_id"] == "CASE-DELHI-ATTACH"
+    assert data["case_id"] == "CASE-2026-DELHI-01"
     assert data["accounts_count"] > 0
     assert "Section 102 Code of Criminal Procedure" in data["statutory_declaration"]
 

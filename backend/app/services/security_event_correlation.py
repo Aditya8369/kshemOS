@@ -46,6 +46,102 @@ _history: list[dict] = []
 
 DEFAULT_WINDOW_MS = 30 * 60 * 1000
 
+_DEFAULT_CONFIG = {
+    "window_ms": DEFAULT_WINDOW_MS,
+    "indicator_weights": {
+        "ip": 0.30, "url": 0.25, "domain": 0.25,
+        "sender": 0.15, "device": 0.05,
+    },
+    "strong_threshold": 0.75,
+    "moderate_threshold": 0.50,
+}
+_correlation_config = {
+    **_DEFAULT_CONFIG,
+    "indicator_weights": dict(_DEFAULT_CONFIG["indicator_weights"]),
+}
+
+
+def get_correlation_config():
+    with _lock:
+        return {
+            **_correlation_config,
+            "indicator_weights": dict(_correlation_config["indicator_weights"]),
+        }
+
+
+def configure_correlation(
+    window_ms=None,
+    indicator_weights=None,
+    strong_threshold=None,
+    moderate_threshold=None,
+):
+    with _lock:
+        if window_ms is not None:
+            if not isinstance(window_ms, int) or not 1000 <= window_ms <= 86400000:
+                raise ValueError("Invalid correlation window")
+            _correlation_config["window_ms"] = window_ms
+
+        if indicator_weights is not None:
+            allowed = set(_DEFAULT_CONFIG["indicator_weights"])
+            if not indicator_weights or set(indicator_weights) - allowed:
+                raise ValueError("Invalid indicator weights")
+            if any(not isinstance(v, (int, float)) or not 0 <= v <= 1
+                   for v in indicator_weights.values()):
+                raise ValueError("Weights must be between 0 and 1")
+            _correlation_config["indicator_weights"] = {
+                **_DEFAULT_CONFIG["indicator_weights"], **indicator_weights
+            }
+
+        if strong_threshold is not None:
+            if not 0 <= strong_threshold <= 1:
+                raise ValueError("Invalid strong threshold")
+            _correlation_config["strong_threshold"] = strong_threshold
+
+        if moderate_threshold is not None:
+            if not 0 <= moderate_threshold <= 1:
+                raise ValueError("Invalid moderate threshold")
+            _correlation_config["moderate_threshold"] = moderate_threshold
+
+        if _correlation_config["moderate_threshold"] > _correlation_config["strong_threshold"]:
+            raise ValueError("Moderate threshold cannot exceed strong threshold")
+        return get_correlation_config()
+
+
+def _score_relationship(shared, campaign, payload, gap):
+    config = get_correlation_config()
+    kinds = sorted({item.split(":", 1)[0] for item in shared})
+    indicator_score = min(
+        1.0,
+        sum(config["indicator_weights"].get(kind, 0) for kind in kinds),
+    )
+    temporal_score = max(0.0, 1.0 - gap / config["window_ms"])
+    previous_sources = {item.get("source") for item in campaign.get("timeline", [])}
+    cross_source = bool(previous_sources and payload.source not in previous_sources)
+
+    indicator_part = round(0.45 * indicator_score, 3)
+    temporal_part = round(0.10 * temporal_score, 3)
+    source_part = 0.10 if cross_source else 0.0
+    confidence = round(min(0.99, 0.35 + indicator_part + temporal_part + source_part), 2)
+
+    level = (
+        "STRONG" if confidence >= config["strong_threshold"]
+        else "MODERATE" if confidence >= config["moderate_threshold"]
+        else "UNCERTAIN"
+    )
+    return {
+        "confidence": confidence,
+        "confidence_level": level,
+        "matched_indicator_types": kinds,
+        "matched_indicator_count": len(shared),
+        "score_breakdown": {
+            "base_score": 0.35,
+            "indicator_contribution": indicator_part,
+            "temporal_contribution": temporal_part,
+            "cross_source_contribution": source_part,
+        },
+        "time_gap_ms": gap,
+    }
+
 
 def _database_enabled() -> bool:
     from app.services import persistence
@@ -121,7 +217,7 @@ def _ingest_database(payload: SecurityEventCreate, fingerprint: str) -> dict:
             if campaign["status"] == "DISMISSED":
                 continue
 
-            if abs(payload.occurred_at - campaign["last_seen"]) > DEFAULT_WINDOW_MS:
+            if abs(payload.occurred_at - campaign["last_seen"]) > get_correlation_config()["window_ms"]:
                 continue
 
             shared = current & set(campaign.get("_indicator_keys", []))
@@ -138,9 +234,17 @@ def _ingest_database(payload: SecurityEventCreate, fingerprint: str) -> dict:
             campaign["_indicator_keys"] = sorted(
                 set(campaign.get("_indicator_keys", [])) | current
             )
-            campaign["confidence"] = _confidence(
-                shared, len(campaign["event_ids"])
+            evidence = _score_relationship(
+                shared, campaign, payload,
+                abs(payload.occurred_at - campaign["last_seen"]),
             )
+            campaign["confidence"] = evidence["confidence"]
+            campaign["confidence_level"] = evidence["confidence_level"]
+            campaign["score_breakdown"] = evidence["score_breakdown"]
+            campaign.setdefault("relationships", []).append({
+                "event_id": event_id,
+                **evidence,
+            })
             campaign["timeline"].append({
                 "event_id": event_id,
                 "occurred_at": payload.occurred_at,
@@ -160,6 +264,14 @@ def _ingest_database(payload: SecurityEventCreate, fingerprint: str) -> dict:
                 "first_seen": payload.occurred_at,
                 "last_seen": payload.occurred_at,
                 "confidence": 0.35,
+                "confidence_level": "UNCERTAIN",
+                "score_breakdown": {
+                    "base_score": 0.35,
+                    "indicator_contribution": 0.0,
+                    "temporal_contribution": 0.0,
+                    "cross_source_contribution": 0.0,
+                },
+                "relationships": [],
                 "status": "PENDING_REVIEW",
                 "timeline": [{
                     "event_id": event_id,
@@ -274,7 +386,7 @@ def ingest_event(payload: SecurityEventCreate) -> dict:
             if campaign["status"] == "DISMISSED":
                 continue
             gap = abs(payload.occurred_at - campaign["last_seen"])
-            if gap > DEFAULT_WINDOW_MS:
+            if gap > get_correlation_config()["window_ms"]:
                 continue
 
             shared = current & campaign["_indicator_keys"]
@@ -289,9 +401,17 @@ def ingest_event(payload: SecurityEventCreate) -> dict:
                 campaign["first_seen"], payload.occurred_at
             )
             campaign["_indicator_keys"].update(current)
-            campaign["confidence"] = _confidence(
-                shared, len(campaign["event_ids"])
+            evidence = _score_relationship(
+                shared, campaign, payload,
+                abs(payload.occurred_at - campaign["last_seen"]),
             )
+            campaign["confidence"] = evidence["confidence"]
+            campaign["confidence_level"] = evidence["confidence_level"]
+            campaign["score_breakdown"] = evidence["score_breakdown"]
+            campaign.setdefault("relationships", []).append({
+                "event_id": event_id,
+                **evidence,
+            })
             campaign["timeline"].append({
                 "event_id": event_id,
                 "occurred_at": payload.occurred_at,
@@ -308,6 +428,14 @@ def ingest_event(payload: SecurityEventCreate) -> dict:
                 "first_seen": payload.occurred_at,
                 "last_seen": payload.occurred_at,
                 "confidence": 0.35,
+                "confidence_level": "UNCERTAIN",
+                "score_breakdown": {
+                    "base_score": 0.35,
+                    "indicator_contribution": 0.0,
+                    "temporal_contribution": 0.0,
+                    "cross_source_contribution": 0.0,
+                },
+                "relationships": [],
                 "status": "PENDING_REVIEW",
                 "timeline": [{
                     "event_id": event_id,
@@ -435,3 +563,7 @@ def reset_state() -> None:
         _fingerprints.clear()
         _campaigns.clear()
         _history.clear()
+        _correlation_config.update({
+            **_DEFAULT_CONFIG,
+            "indicator_weights": dict(_DEFAULT_CONFIG["indicator_weights"]),
+        })

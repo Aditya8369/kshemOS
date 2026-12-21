@@ -202,6 +202,16 @@ class ApprovalRequest(BaseModel):
     decision: str
 
 
+class StepAssignmentRequest(BaseModel):
+    step_id: str = Field(..., min_length=1, max_length=80)
+    assignee: str = Field(..., min_length=1, max_length=128)
+
+
+class StepSkipRequest(BaseModel):
+    step_id: str = Field(..., min_length=1, max_length=80)
+    explanation: str = Field(..., min_length=1, max_length=1000)
+
+
 def _authorize(principal, action="read"):
     if not has_permission(principal, "incidents", action):
         raise HTTPException(status_code=403, detail="Access forbidden")
@@ -347,3 +357,45 @@ def cancel(
     except Exception as exc:
         raise _translate(exc) from exc
 
+
+
+@management_router.patch("/executions/{execution_id}/steps/assign")
+def assign_step(
+    execution_id: str,
+    payload: StepAssignmentRequest,
+    principal: Principal = Depends(get_current_principal),
+):
+    _authorize(principal, "update")
+    try:
+        return service.assign_execution_step(
+            principal, execution_id, payload.step_id, payload.assignee
+        )
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@management_router.post("/executions/{execution_id}/steps/skip")
+def skip_step(
+    execution_id: str,
+    payload: StepSkipRequest,
+    principal: Principal = Depends(get_current_principal),
+):
+    _authorize(principal, "update")
+    try:
+        return service.skip_execution_step(
+            principal, execution_id, payload.step_id, payload.explanation
+        )
+    except Exception as exc:
+        raise _translate(exc) from exc
+
+
+@management_router.get("/executions/{execution_id}/export")
+def export_execution(
+    execution_id: str,
+    principal: Principal = Depends(get_current_principal),
+):
+    _authorize(principal)
+    try:
+        return service.export_execution(principal, execution_id)
+    except Exception as exc:
+        raise _translate(exc) from exc

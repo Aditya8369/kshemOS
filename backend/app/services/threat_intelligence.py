@@ -1,4 +1,4 @@
-﻿"""Privacy-preserving threat intelligence exchange."""
+﻿"""Privacy-preserving threat intelligence exchange with indicator lifecycle management."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ _records: dict[str, dict] = {}
 DEFAULT_TTL_SECONDS = 30 * 24 * 60 * 60
 MAX_TTL_SECONDS = 365 * 24 * 60 * 60
 ALLOWED_TYPES = {"url", "domain", "phone", "file_hash"}
+ALLOWED_STATUSES = {"ACTIVE", "EXPIRED", "REVOKED"}
 
 
 class IndicatorSubmission(BaseModel):
@@ -25,6 +26,7 @@ class IndicatorSubmission(BaseModel):
     value: str = Field(min_length=1, max_length=2048)
     confidence: float = Field(default=0.7, ge=0.0, le=1.0)
     source: str = Field(default="administrator", min_length=1, max_length=100)
+    source_reliability: float = Field(default=0.7, ge=0.0, le=1.0)
     ttl_seconds: int = Field(default=DEFAULT_TTL_SECONDS, ge=60, le=MAX_TTL_SECONDS)
 
     @field_validator("indicator_type")
@@ -80,17 +82,25 @@ def _fingerprint(kind: str, value: str) -> str:
 
 
 def _public(record: dict) -> dict:
-    return {
-        key: value
-        for key, value in record.items()
-        if key != "fingerprint"
-    }
+    return {key: value for key, value in record.items() if key != "fingerprint"}
+
+
+def _audit(record: dict, action: str, actor: str, now: int, details: dict | None = None):
+    record.setdefault("lifecycle_history", []).append({
+        "event_id": str(uuid.uuid4()),
+        "action": action,
+        "actor": actor[:100],
+        "timestamp": now,
+        "details": details or {},
+    })
 
 
 def _expire_locked(now: int) -> None:
     for record in _records.values():
         if record["status"] == "ACTIVE" and record["expires_at"] <= now:
             record["status"] = "EXPIRED"
+            record["expired_at"] = now
+            _audit(record, "EXPIRED", "system", now)
 
 
 def publish_indicator(payload: IndicatorSubmission, publisher: str) -> dict:
@@ -102,33 +112,34 @@ def publish_indicator(payload: IndicatorSubmission, publisher: str) -> dict:
         existing = _records.get(fingerprint)
 
         if existing:
-            return {
-                "duplicate": True,
-                "indicator": _public(existing),
-            }
+            return {"duplicate": True, "indicator": _public(existing)}
 
         record = {
             "id": str(uuid.uuid4()),
             "fingerprint": fingerprint,
             "indicator_type": payload.indicator_type,
-            "value_hash": hashlib.sha256(
-                payload.value.encode()
-            ).hexdigest(),
+            "value_hash": hashlib.sha256(payload.value.encode()).hexdigest(),
             "confidence": payload.confidence,
+            "source_reliability": payload.source_reliability,
             "verification_status": "PENDING",
             "status": "ACTIVE",
             "source": payload.source,
             "publisher": publisher[:100],
             "created_at": now,
             "expires_at": now + payload.ttl_seconds,
+            "expired_at": None,
             "revoked_at": None,
+            "reactivated_at": None,
+            "lifecycle_history": [],
         }
+        _audit(record, "CREATED", publisher, now, {
+            "ttl_seconds": payload.ttl_seconds,
+            "confidence": payload.confidence,
+            "source_reliability": payload.source_reliability,
+        })
         _records[fingerprint] = record
 
-        return {
-            "duplicate": False,
-            "indicator": _public(record),
-        }
+        return {"duplicate": False, "indicator": _public(record)}
 
 
 def export_indicators() -> dict:
@@ -175,7 +186,6 @@ def import_indicators(payload: dict, publisher: str) -> dict:
         if not re.fullmatch(r"[a-f0-9]{64}", value_hash):
             raise ValueError("Invalid indicator fingerprint")
 
-        # Imported feeds contain hashes only, never raw citizen data.
         fingerprint = hashlib.sha256(
             f"shared:{kind}:{value_hash}".encode()
         ).hexdigest()
@@ -189,31 +199,54 @@ def import_indicators(payload: dict, publisher: str) -> dict:
                 duplicates += 1
                 continue
 
+            ttl = item.get("ttl_seconds", DEFAULT_TTL_SECONDS)
+            if not isinstance(ttl, int) or not 60 <= ttl <= MAX_TTL_SECONDS:
+                ttl = DEFAULT_TTL_SECONDS
+
             record = {
                 "id": str(uuid.uuid4()),
                 "fingerprint": fingerprint,
                 "indicator_type": kind,
                 "value_hash": value_hash,
                 "confidence": max(0.0, min(1.0, float(item.get("confidence", 0.5)))),
+                "source_reliability": max(
+                    0.0, min(1.0, float(item.get("source_reliability", 0.5)))
+                ),
                 "verification_status": "PENDING",
                 "status": "ACTIVE",
                 "source": str(item.get("source", "external-feed"))[:100],
                 "publisher": publisher[:100],
                 "created_at": now,
-                "expires_at": now + DEFAULT_TTL_SECONDS,
+                "expires_at": now + ttl,
+                "expired_at": None,
                 "revoked_at": None,
+                "reactivated_at": None,
+                "lifecycle_history": [],
             }
+            _audit(record, "IMPORTED", publisher, now, {"ttl_seconds": ttl})
             _records[fingerprint] = record
             imported += 1
 
     return {"imported": imported, "duplicates": duplicates}
 
 
-def review_indicator(indicator_id: str, action: str) -> dict | None:
-    if action not in {"verify", "revoke"}:
-        raise ValueError("Action must be verify or revoke")
+def review_indicator(
+    indicator_id: str,
+    action: str,
+    actor: str = "administrator",
+    ttl_seconds: int | None = None,
+) -> dict | None:
+    if action not in {"verify", "revoke", "reactivate"}:
+        raise ValueError("Action must be verify, revoke or reactivate")
+
+    now = int(time.time())
+
+    if ttl_seconds is not None and not 60 <= ttl_seconds <= MAX_TTL_SECONDS:
+        raise ValueError("TTL must be between 60 seconds and one year")
 
     with _lock:
+        _expire_locked(now)
+
         for record in _records.values():
             if record["id"] != indicator_id:
                 continue
@@ -222,19 +255,51 @@ def review_indicator(indicator_id: str, action: str) -> dict | None:
                 if record["status"] != "ACTIVE":
                     raise ValueError("Only active indicators can be verified")
                 record["verification_status"] = "VERIFIED"
-            else:
-                record["status"] = "REVOKED"
-                record["revoked_at"] = int(time.time())
 
+            elif action == "revoke":
+                if record["status"] == "REVOKED":
+                    raise ValueError("Indicator is already revoked")
+                record["status"] = "REVOKED"
+                record["revoked_at"] = now
+
+            else:
+                if record["status"] not in {"EXPIRED", "REVOKED"}:
+                    raise ValueError("Only expired or revoked indicators can be reactivated")
+                record["status"] = "ACTIVE"
+                record["expires_at"] = now + (
+                    ttl_seconds if ttl_seconds is not None else DEFAULT_TTL_SECONDS
+                )
+                record["expired_at"] = None
+                record["revoked_at"] = None
+                record["reactivated_at"] = now
+
+            _audit(record, action.upper(), actor, now, {
+                "ttl_seconds": ttl_seconds if action == "reactivate" else None,
+            })
             return _public(record)
 
     return None
 
 
-def list_indicators() -> list[dict]:
+def list_indicators(status: str | None = None) -> list[dict]:
     with _lock:
         _expire_locked(int(time.time()))
-        return [_public(record) for record in _records.values()]
+        items = [_public(record) for record in _records.values()]
+        if status is not None:
+            normalized = status.upper()
+            if normalized not in ALLOWED_STATUSES:
+                raise ValueError("Unsupported indicator status")
+            items = [item for item in items if item["status"] == normalized]
+        return items
+
+
+def get_lifecycle_history(indicator_id: str) -> list[dict] | None:
+    with _lock:
+        _expire_locked(int(time.time()))
+        for record in _records.values():
+            if record["id"] == indicator_id:
+                return list(record.get("lifecycle_history", []))
+    return None
 
 
 def synchronization_status() -> dict:

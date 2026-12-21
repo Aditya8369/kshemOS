@@ -265,6 +265,8 @@ class Incident(BaseModel):
         1, description="Monotonic server version used for optimistic concurrency"
     )
     notes: List[str] = Field(default_factory=list)
+    lifecycle_state: Literal["open", "under_investigation", "resolved", "archived"] = "open"
+    lifecycle_history: List[Dict[str, Any]] = Field(default_factory=list)
     voiceprint_match: Optional[Dict[str, Any]] = Field(
         default=None,
         description="Acoustic syndicate voiceprint fingerprint match details and repeat caller cross-links",
@@ -285,6 +287,11 @@ class IncidentCreateRequest(BaseModel):
         None,
         description="Client-generated idempotency key for offline/sync retries",
     )
+
+
+class InvestigationLifecycleRequest(BaseModel):
+    target_state: Literal["open", "under_investigation", "resolved", "archived"]
+    reason: Optional[str] = Field(None, max_length=1000)
 
 
 class IncidentUpdateRequest(BaseModel):

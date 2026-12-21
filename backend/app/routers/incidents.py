@@ -5,12 +5,13 @@ from app.models import (
     IncidentCreateRequest,
     IncidentFeedResponse,
     IncidentUpdateRequest,
+    InvestigationLifecycleRequest,
     RegionStaffing,
     StaffingUpdateRequest,
     SyncBatchRequest,
     SyncBatchResponse,
 )
-from app.services import incidents
+from app.services import incidents, audit
 from app.security import (
     Principal,
     get_current_principal,
@@ -139,6 +140,69 @@ def create(
     return redact_incident(result["incident"], principal)
 
 
+@router.get("/archived", response_model=list[Incident])
+def archived_investigations(
+    principal: Principal = Depends(get_current_principal),
+):
+    _require_action(principal, "read")
+    results = []
+    for item in incidents.get_feed().get("incidents", []):
+        if item.get("lifecycle_state", "open") != "archived":
+            continue
+        try:
+            require_incident_scope(principal, item)
+        except HTTPException:
+            continue
+        results.append(redact_incident(item, principal))
+    return results
+
+
+@router.post("/{incident_id}/lifecycle", response_model=Incident)
+def update_investigation_lifecycle(
+    incident_id: str,
+    payload: InvestigationLifecycleRequest,
+    principal: Principal = Depends(get_current_principal),
+):
+    _require_action(principal, "update")
+    current = _incident_for_principal(incident_id, principal)
+    reopening = current.get("lifecycle_state", "open") == "archived"
+
+    if reopening and principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Only administrators may reopen archived investigations")
+    if reopening and not (payload.reason and payload.reason.strip()):
+        raise HTTPException(status_code=422, detail="A reason is required to reopen an archived investigation")
+
+    try:
+        updated = incidents.transition_investigation_lifecycle(
+            incident_id,
+            payload.target_state,
+            actor_id=principal.officer_id or principal.subject,
+            actor_role=principal.role,
+            reason=payload.reason,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    audit.record_event(
+        actor_id=principal.officer_id or principal.subject,
+        actor_role=principal.role,
+        action="INVESTIGATION_LIFECYCLE_CHANGED",
+        resource_type="investigation",
+        resource_id=incident_id,
+        metadata={
+            "previous_state": current.get("lifecycle_state", "open"),
+            "new_state": payload.target_state,
+            "reason": payload.reason,
+        },
+    )
+    return redact_incident(updated, principal)
+
+
 @router.patch("/{incident_id}", response_model=Incident)
 def update(
     incident_id: str,
@@ -154,6 +218,9 @@ def update(
     changes.pop("force", None)
     force = payload.force
     _validate_update(changes, current, principal, force)
+
+    if current.get("lifecycle_state", "open") == "archived":
+        raise HTTPException(status_code=409, detail="Archived investigations are read-only")
 
     result = incidents.update_incident_idempotent_authorized(
         principal,
@@ -195,6 +262,11 @@ def sync_batch(
 ):
     _require_action(principal, "sync")
     authorised_items = []
+    existing = incidents.get_incidents_by_id({
+        item.incident_id
+        for item in payload.items
+        if item.action == "update" and item.incident_id and item.changes is not None
+    })
 
     for item in payload.items:
         item_data = item.model_dump()
@@ -220,14 +292,7 @@ def sync_batch(
                     detail="Sync update item requires incident_id and changes",
                 )
 
-            current = next(
-                (
-                    incident
-                    for incident in incidents.get_feed().get("incidents", [])
-                    if incident.get("id") == item.incident_id
-                ),
-                None,
-            )
+            current = existing.get(item.incident_id)
             if current is not None:
                 try:
                     require_incident_scope(principal, current)

@@ -1,6 +1,6 @@
 import emailjs from '@emailjs/browser';
 
-import { officerAuthHeaders } from './officerAuth.js';
+import { officerAuthHeaders, promptForOfficerToken } from './officerAuth.js';
 import {
   analyzeScamTranscript as analyzeLocally,
   askCitizenAssistantLocally,
@@ -1267,17 +1267,41 @@ export {
 // SYNDICATE MONEY-TRAIL VISUALIZER APIs
 // ======================================================
 
+async function moneyTrailRequest(url, options = {}) {
+  const token = promptForOfficerToken();
+  let response;
+  try {
+    response = await fetch(url, {
+      ...options,
+      headers: { ...options.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    });
+  } catch (error) {
+    if (!BASE_URL) throw Object.assign(error, { offlineDemo: true });
+    throw error;
+  }
+  if (!BASE_URL && response.headers.get('content-type')?.includes('text/html') &&
+      (response.ok || response.status === 404)) {
+    throw Object.assign(new Error('Offline demo'), { offlineDemo: true });
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(typeof body.detail === 'string' ? body.detail : `Money Trail request failed (${response.status})`);
+  }
+  return response;
+}
+
 export async function fetchMoneyTrailAnalysisApi(caseId = 'CASE-2026-DELHI-01') {
   const params = new URLSearchParams();
   if (caseId) params.set('case_id', caseId);
 
   try {
     const query = params.toString();
-    const response = await fetch(
+    const response = await moneyTrailRequest(
       `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/analysis${query ? `?${query}` : ''}`
     );
     return await handle(response);
-  } catch {
+  } catch (error) {
+    if (!error.offlineDemo) throw error;
     // Keep the visualizer usable when the API is unavailable.
     return defaultMoneyTrailStore.getAnalysis(caseId);
   }
@@ -1287,7 +1311,7 @@ export async function ingestMoneyTrailTransactionsApi(payload = {}) {
   const caseId = payload.case_id || 'CASE-2026-DELHI-01';
 
   try {
-    const response = await fetch(
+    const response = await moneyTrailRequest(
       `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/ingest`,
       {
         method: 'POST',
@@ -1296,18 +1320,15 @@ export async function ingestMoneyTrailTransactionsApi(payload = {}) {
           case_id: caseId,
           raw_csv: payload.raw_csv || null,
           transactions: payload.transactions || null,
-          format: payload.format || 'CSV',
+          format: payload.format || (payload.transactions ? 'JSON' : 'CSV'),
         }),
       }
     );
     const result = await handle(response);
 
-    // Update the local cache and notify any other open views.
-    if (payload.raw_csv || payload.transactions?.length) {
-      defaultMoneyTrailStore.ingest(caseId, payload.raw_csv, payload.transactions);
-    }
     return result;
-  } catch {
+  } catch (error) {
+    if (!error.offlineDemo) throw error;
     // Offline fallback uses the same parser and reconstruction logic.
     return defaultMoneyTrailStore.ingest(
       caseId,
@@ -1323,11 +1344,12 @@ export async function fetchSection102ScheduleApi(caseId = 'CASE-2026-DELHI-01') 
 
   try {
     const query = params.toString();
-    const response = await fetch(
+    const response = await moneyTrailRequest(
       `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/section-102-schedule${query ? `?${query}` : ''}`
     );
     return await handle(response);
-  } catch {
+  } catch (error) {
+    if (!error.offlineDemo) throw error;
     return defaultMoneyTrailStore.getSection102Schedule(caseId);
   }
 }
@@ -1410,13 +1432,14 @@ export async function fetchBankNodalDirectoryApi() {
 
 export async function previewSection102NoticeApi(payload = {}) {
   try {
-    const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/money-trail/preview-notice`, {
+    const response = await moneyTrailRequest(`${BASE_URL.replace(/\/+$/, '')}/api/money-trail/preview-notice`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
     return await handle(response);
-  } catch {
+  } catch (error) {
+    if (!error.offlineDemo) throw error;
     const caseId = payload.case_id || 'CASE-2026-DELHI-01';
     const cleanFir = payload.fir_number || `FIR-2026-${caseId.replace('CASE-', '')}-CYBER`;
     return {
@@ -1447,7 +1470,7 @@ export async function previewSection102NoticeApi(payload = {}) {
 
 export async function generateSection102PdfApi(payload = {}) {
   const url = `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/generate-notice-pdf`;
-  const response = await fetch(url, {
+  const response = await moneyTrailRequest(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -1482,11 +1505,12 @@ export async function fetchNetworkClusterAnalysisApi(caseId = 'CASE-2026-DELHI-0
 
   try {
     const query = params.toString();
-    const response = await fetch(
+    const response = await moneyTrailRequest(
       `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/cluster-analysis${query ? `?${query}` : ''}`
     );
     return await handle(response);
-  } catch {
+  } catch (error) {
+    if (!error.offlineDemo) throw error;
     return defaultMoneyTrailStore.getNetworkClusterAnalysis(caseId);
   }
 }
@@ -1497,11 +1521,12 @@ export async function fetchPmlaSection12StrApi(caseId = 'CASE-2026-DELHI-01') {
 
   try {
     const query = params.toString();
-    const response = await fetch(
+    const response = await moneyTrailRequest(
       `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/pmla-str${query ? `?${query}` : ''}`
     );
     return await handle(response);
-  } catch {
+  } catch (error) {
+    if (!error.offlineDemo) throw error;
     return defaultMoneyTrailStore.generatePmlaSection12Str(caseId);
   }
 }
@@ -1510,7 +1535,7 @@ export async function exportPmlaSection12StrApi(payload = {}) {
   const caseId = payload.case_id || 'CASE-2026-DELHI-01';
 
   try {
-    const response = await fetch(
+    const response = await moneyTrailRequest(
       `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/pmla-str/export`,
       {
         method: 'POST',
@@ -1519,7 +1544,8 @@ export async function exportPmlaSection12StrApi(payload = {}) {
       }
     );
     return await handle(response);
-  } catch {
+  } catch (error) {
+    if (!error.offlineDemo) throw error;
     return defaultMoneyTrailStore.generatePmlaSection12Str(caseId, payload);
   }
 }

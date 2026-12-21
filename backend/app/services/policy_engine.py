@@ -1,8 +1,9 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import json
 import threading
-from dataclasses import dataclass
+import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -25,6 +26,8 @@ class PolicyDecision:
     allowed: bool
     reason_code: str
     policy_version: str
+    evaluation_id: str = ""
+    trace: dict[str, Any] = field(default_factory=dict)
 
 
 class PolicyValidationError(ValueError):
@@ -36,6 +39,7 @@ class PolicyEngine:
         self.path = path
         self.lock = threading.RLock()
         self.previous = None
+        self.traces: dict[str, dict[str, Any]] = {}
         self.active = self._load()
 
     @staticmethod
@@ -54,12 +58,11 @@ class PolicyEngine:
         if not isinstance(rules, list):
             raise PolicyValidationError("Rules must be a list")
 
-        seen = set()
         flags = {
             "same_tenant", "owner_only", "jurisdiction_scope",
             "case_scope", "second_reviewer",
         }
-        allowed_fields = {"resource", "action", "roles"} | flags
+        allowed_fields = {"resource", "action", "roles", "priority"} | flags
 
         for rule in rules:
             if not isinstance(rule, dict):
@@ -101,14 +104,15 @@ class PolicyEngine:
             ):
                 raise PolicyValidationError("Invalid roles")
 
-            key = (resource, action)
-            if key in seen:
-                raise PolicyValidationError("Duplicate policy rule")
-            seen.add(key)
-
             for flag in flags:
                 if flag in rule and not isinstance(rule[flag], bool):
                     raise PolicyValidationError(f"Invalid {flag}")
+
+            if "priority" in rule and (
+                isinstance(rule["priority"], bool)
+                or not isinstance(rule["priority"], int)
+            ):
+                raise PolicyValidationError("Invalid priority")
 
         return data
 
@@ -139,86 +143,129 @@ class PolicyEngine:
 
         with self.lock:
             policy = self.active
+            rules = sorted(
+                enumerate(policy["rules"]),
+                key=lambda entry: (-entry[1].get("priority", 0), entry[0]),
+            )
 
-        rule = next(
-            (
-                item for item in policy["rules"]
-                if item["resource"] == resource_type
-                and item["action"] == action
-            ),
-            None,
-        )
+        evaluation_id = str(uuid.uuid4())
+        rule_traces = []
+        selected_rule = None
 
-        allowed = False
-        reason = "no_matching_policy"
+        for index, rule in rules:
+            applies = (
+                rule["resource"] == resource_type
+                and rule["action"] == action
+            )
+            entry = {
+                "rule_index": index,
+                "priority": rule.get("priority", 0),
+                "resource": rule["resource"],
+                "action": rule["action"],
+                "matched": False,
+                "conditions": [],
+            }
 
-        if rule:
-            reason = "role_not_allowed"
-            allowed = subject.role in rule["roles"]
+            if not applies:
+                entry["reason_code"] = "operation_mismatch"
+            else:
+                selected_rule = rule
+                role_match = subject.role in rule["roles"]
+                entry["conditions"].append({
+                    "condition": "role",
+                    "matched": role_match,
+                })
+                allowed = role_match
+                reason = "allowed" if allowed else "role_not_allowed"
 
-            checks = [
-                (
-                    "same_tenant",
-                    bool(subject.tenant_id)
-                    and resource.get("tenant_id") == subject.tenant_id,
-                    "tenant_mismatch",
-                ),
-                (
-                    "owner_only",
-                    bool(resource.get("owner_id"))
-                    and resource.get("owner_id") == subject.id,
-                    "not_resource_owner",
-                ),
-                (
-                    "jurisdiction_scope",
-                    bool(resource.get("jurisdiction"))
-                    and resource.get("jurisdiction") in subject.jurisdictions,
-                    "jurisdiction_mismatch",
-                ),
-                (
-                    "case_scope",
-                    bool(resource.get("case_id"))
-                    and resource.get("case_id") in subject.case_ids,
-                    "case_scope_mismatch",
-                ),
-                (
-                    "second_reviewer",
-                    bool(context.get("second_reviewer_id"))
-                    and context.get("second_reviewer_id") != subject.id,
-                    "independent_reviewer_required",
-                ),
-            ]
+                checks = [
+                    ("same_tenant",
+                     bool(subject.tenant_id)
+                     and resource.get("tenant_id") == subject.tenant_id,
+                     "tenant_mismatch"),
+                    ("owner_only",
+                     bool(resource.get("owner_id"))
+                     and resource.get("owner_id") == subject.id,
+                     "not_resource_owner"),
+                    ("jurisdiction_scope",
+                     bool(resource.get("jurisdiction"))
+                     and resource.get("jurisdiction") in subject.jurisdictions,
+                     "jurisdiction_mismatch"),
+                    ("case_scope",
+                     bool(resource.get("case_id"))
+                     and resource.get("case_id") in subject.case_ids,
+                     "case_scope_mismatch"),
+                    ("second_reviewer",
+                     bool(context.get("second_reviewer_id"))
+                     and context.get("second_reviewer_id") != subject.id,
+                     "independent_reviewer_required"),
+                ]
 
-            for flag, passed, failure_reason in checks:
-                if allowed and rule.get(flag):
-                    allowed = passed
-                    if not passed:
-                        reason = failure_reason
+                for flag, passed, failure_reason in checks:
+                    if rule.get(flag):
+                        entry["conditions"].append({
+                            "condition": flag,
+                            "matched": bool(passed),
+                        })
+                        if allowed and not passed:
+                            allowed = False
+                            reason = failure_reason
 
-            if allowed:
-                reason = "allowed"
+                entry["matched"] = bool(allowed)
+                entry["reason_code"] = reason
+                rule_traces.append(entry)
+                break
+
+            rule_traces.append(entry)
+
+        if selected_rule is None:
+            allowed = False
+            reason = "no_matching_policy"
+
+        trace = {
+            "evaluation_id": evaluation_id,
+            "policy_version": policy["version"],
+            "action": action,
+            "resource_type": resource_type,
+            "decision": "allow" if allowed else "deny",
+            "reason_code": reason,
+            "rules_evaluated": rule_traces,
+        }
 
         decision = PolicyDecision(
             allowed=allowed,
             reason_code=reason,
             policy_version=policy["version"],
+            evaluation_id=evaluation_id,
+            trace=trace,
         )
+
+        with self.lock:
+            self.traces[evaluation_id] = trace
+            if len(self.traces) > 500:
+                self.traces.pop(next(iter(self.traces)))
 
         if audit_event:
             audit.record_event(
                 actor_id=subject.id or "anonymous",
-            actor_role=subject.role,
-            action=f"policy.{action}",
-            resource_type=resource_type,
-            outcome="success" if allowed else "denied",
-            source="policy_engine",
-            metadata={
-                "policy_version": decision.policy_version,
-                "reason_code": decision.reason_code,
-            },
-        )
+                actor_role=subject.role,
+                action=f"policy.{action}",
+                resource_type=resource_type,
+                outcome="success" if allowed else "denied",
+                source="policy_engine",
+                metadata={
+                    "policy_version": decision.policy_version,
+                    "reason_code": decision.reason_code,
+                    "evaluation_id": evaluation_id,
+                },
+            )
 
         return decision
+
+    def get_trace(self, evaluation_id: str) -> dict[str, Any] | None:
+        # Traces contain condition outcomes, never raw resource or context values.
+        with self.lock:
+            return self.traces.get(evaluation_id)
 
     def simulate(self, *args, **kwargs):
         kwargs["audit_event"] = False

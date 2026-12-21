@@ -24,6 +24,7 @@ from app.models import (
     MoneyTrailAnalysisResponse,
     MoneyTrailHopFlow,
     MoneyTrailIngestionRequest,
+    MuleBehavioralArchetype,
     MoneyTrailNode,
     MoneyTrailTransaction,
     NetworkClusterAnalysisResponse,
@@ -151,13 +152,24 @@ DEFAULT_TRANSACTIONS: List[Dict[str, Any]] = [
 ]
 
 
-def parse_csv_transactions(csv_content: str) -> List[MoneyTrailTransaction]:
+def parse_csv_transactions(csv_content: str, *, strict: bool = False) -> List[MoneyTrailTransaction]:
     """Parses standard transaction CSV or CFCFRMS tab/comma export into structured models."""
     transactions: List[MoneyTrailTransaction] = []
-    reader = csv.DictReader(io.StringIO(csv_content.strip()))
+    reader = csv.DictReader(io.StringIO(csv_content.strip()), strict=strict)
+    if strict:
+        headers = [name.strip().lower() for name in reader.fieldnames or []]
+        if not headers or len(set(headers)) != len(headers):
+            raise ValueError("Invalid CSV header")
 
     for i, row in enumerate(reader):
+        if strict and (None in row or None in row.values()):
+            raise ValueError("Invalid CSV column count")
         clean_row = {k.strip().lower(): v.strip() for k, v in row.items() if k}
+        if strict and not (
+            any(clean_row.get(k) for k in ("utr_number", "utr", "txn_id"))
+            and any(clean_row.get(k) for k in ("timestamp_iso", "timestamp", "date"))
+        ):
+            raise ValueError("Missing transaction reference or timestamp")
         utr = (
             clean_row.get("utr_number")
             or clean_row.get("utr")
@@ -167,6 +179,8 @@ def parse_csv_transactions(csv_content: str) -> List[MoneyTrailTransaction]:
         ts = clean_row.get("timestamp_iso") or clean_row.get("timestamp") or clean_row.get("date") or "2026-11-10T10:00:00Z"
         sender = clean_row.get("sender_account") or clean_row.get("sender") or clean_row.get("remitter") or "UNKNOWN_SENDER"
         receiver = clean_row.get("receiver_account") or clean_row.get("receiver") or clean_row.get("beneficiary") or "UNKNOWN_RECEIVER"
+        if strict and (sender == "UNKNOWN_SENDER" or receiver == "UNKNOWN_RECEIVER"):
+            raise ValueError("Missing transaction account")
         amt_str = clean_row.get("amount") or clean_row.get("amount_inr") or "0"
         try:
             amt = float(amt_str.replace(",", "").replace("₹", ""))
@@ -205,6 +219,49 @@ def reconstruct_money_trail(
     case_id: str,
     transactions: List[MoneyTrailTransaction],
 ) -> MoneyTrailAnalysisResponse:
+    analysis, _ = _reconstruct_with_clusters(case_id, transactions)
+    return analysis
+
+
+def reconstruct_clusters(
+    case_id: str, transactions: List[MoneyTrailTransaction],
+) -> NetworkClusterAnalysisResponse:
+    analysis, cluster = _reconstruct_with_clusters(case_id, transactions)
+    archetype_detections = [
+        MuleBehavioralArchetype(
+            account_id=node.account_id,
+            archetype_type=archetype,
+            severity="CRITICAL" if node.mule_score >= 80 else "HIGH",
+            risk_score=node.mule_score,
+            matched_signals=[
+                f"MuleScore: {node.mule_score:.1f}/100",
+                f"Betweenness: {node.betweenness_centrality:.4f}",
+            ],
+            description=(
+                f"Account {node.account_id} identified under behavioral archetype {archetype}"
+            ),
+            detected_at=cluster["analyzed_at_iso"],
+        )
+        for node in analysis.nodes
+        for archetype in node.detected_archetypes
+    ]
+
+    return NetworkClusterAnalysisResponse(
+        case_id=cluster["case_id"],
+        total_nodes=cluster["total_nodes"],
+        total_edges=cluster["total_edges"],
+        louvain_communities_count=cluster["louvain_communities_count"],
+        modularity_score=cluster["modularity_score"],
+        communities=cluster["communities"],
+        top_bottlenecks=cluster["top_bottlenecks"],
+        archetype_detections=archetype_detections,
+        analyzed_at_iso=cluster["analyzed_at_iso"],
+    )
+
+
+def _reconstruct_with_clusters(
+    case_id: str, transactions: List[MoneyTrailTransaction],
+) -> tuple[MoneyTrailAnalysisResponse, dict]:
     """
     Reconstructs multi-hop money flow graph, detects bottleneck Mule Hubs,
     calculates transfer velocity, and identifies accounts with active resting balances.
@@ -267,7 +324,7 @@ def reconstruct_money_trail(
 
     # Execute Network Graph Analytics Engine (PageRank, Betweenness Centrality, Louvain Community Detection)
     cluster_analysis = analyze_money_laundering_network(
-        transaction_records=[t.dict() for t in transactions],
+        transaction_records=[t.model_dump() for t in transactions],
         case_id=case_id,
     )
     node_metrics = cluster_analysis.get("node_metrics", {})
@@ -493,7 +550,7 @@ def reconstruct_money_trail(
         section_102_schedule=section_102,
         network_clusters=cluster_analysis.get("communities", []),
         bottleneck_mule_nodes=[b["account_id"] for b in cluster_analysis.get("top_bottlenecks", [])],
-    )
+    ), cluster_analysis
 
 
 def generate_pmla_section_12_str(

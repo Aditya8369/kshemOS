@@ -831,8 +831,7 @@ export class MoneyTrailStore {
     return SAMPLE_CSV_DATA.trim();
   }
 
-  exportScheduleAsCsv(caseId = 'CASE-2026-DELHI-01') {
-    const schedule = this.getSection102Schedule(caseId);
+  exportScheduleAsCsv(caseId = 'CASE-2026-DELHI-01', schedule = this.getSection102Schedule(caseId)) {
     const headers = [
       'Schedule Index',
       'Beneficiary Account',

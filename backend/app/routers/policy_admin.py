@@ -171,3 +171,19 @@ def policy_coverage(
         "covered": covered,
         "uncovered": missing,
     }
+
+@router.get("/traces/{evaluation_id}")
+def get_policy_trace(
+    evaluation_id: str,
+    principal: Principal = Depends(get_current_principal),
+) -> dict:
+    require_policy_admin(principal)
+
+    trace = policy_engine.get_trace(evaluation_id)
+    if trace is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Policy evaluation trace not found",
+        )
+
+    return trace
