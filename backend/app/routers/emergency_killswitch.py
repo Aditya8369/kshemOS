@@ -13,7 +13,8 @@ from __future__ import annotations
 
 from typing import List
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Header, HTTPException
+from pydantic import BaseModel, Field
 
 from app.models import (
     AadhaarBiometricLockGuide,
@@ -22,6 +23,11 @@ from app.models import (
     EmergencyMitigationReceiptRequest,
 )
 from app.services import emergency_killswitch as service
+from app.services.emergency_killswitch_guard import (
+    KillswitchConflictError,
+    SelfApprovalForbiddenError,
+    emergency_killswitch_guard,
+)
 
 router = APIRouter(prefix="/api/emergency-killswitch", tags=["Emergency Kill-Switch"])
 
@@ -70,3 +76,64 @@ def reset_receipts():
     """Reset the mitigation receipts store (for testing)."""
     service.reset_receipt_store()
     return {"status": "reset_successful"}
+
+
+class KillswitchActionRequest(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=256)
+    expected_version: int | None = None
+
+
+@router.get("/guard/{switch_id}")
+def get_killswitch_guard_state(switch_id: str):
+    return emergency_killswitch_guard.get_state(switch_id)
+
+
+@router.post("/guard/{switch_id}/activate")
+def activate_killswitch_guard(
+    switch_id: str,
+    body: KillswitchActionRequest,
+    x_actor_id: str = Header(...),
+):
+    try:
+        return emergency_killswitch_guard.activate(
+            switch_id=switch_id,
+            actor_id=x_actor_id,
+            reason=body.reason,
+            expected_version=body.expected_version,
+        )
+    except KillswitchConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/guard/{switch_id}/request-release")
+def request_killswitch_release(
+    switch_id: str,
+    body: KillswitchActionRequest,
+    x_actor_id: str = Header(...),
+):
+    try:
+        return emergency_killswitch_guard.request_release(
+            switch_id=switch_id,
+            actor_id=x_actor_id,
+            reason=body.reason,
+        )
+    except KillswitchConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/guard/{switch_id}/approve-release")
+def approve_killswitch_release(switch_id: str, x_actor_id: str = Header(...)):
+    try:
+        return emergency_killswitch_guard.approve_release(
+            switch_id=switch_id,
+            approver_id=x_actor_id,
+        )
+    except SelfApprovalForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except KillswitchConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/guard/{switch_id}/audit-verify")
+def verify_killswitch_audit_chain(switch_id: str):
+    return emergency_killswitch_guard.verify_audit_chain(switch_id)
