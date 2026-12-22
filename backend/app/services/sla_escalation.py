@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import uuid
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -43,6 +44,18 @@ def _ensure_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
+
+
+@dataclass
+class SLAIncident:
+    incident_id: str
+    severity: str
+    assigned_officer: str
+    created_at: datetime
+    due_at: datetime
+    acknowledged: bool = False
+    paused: bool = False
+    escalation_level: int = 0
 
 
 class SLAEscalationEngine:
@@ -93,6 +106,25 @@ class SLAEscalationEngine:
         if self._session_factory is not None:
             return self._session_factory()
         return get_session()
+
+    @property
+    def _incidents(self) -> dict[str, SLAIncident]:
+        """Compatibility snapshot view of active trackers for legacy callers/tests."""
+        with self._lock, self._open_session() as session:
+            rows = session.execute(select(SLATrackerRow)).scalars().all()
+            return {
+                r.incident_id: SLAIncident(
+                    incident_id=r.incident_id,
+                    severity=r.severity,
+                    assigned_officer=r.assigned_officer,
+                    created_at=_ensure_utc(r.created_at),
+                    due_at=_ensure_utc(r.due_at),
+                    acknowledged=bool(r.acknowledged),
+                    paused=bool(r.paused),
+                    escalation_level=r.escalation_level,
+                )
+                for r in rows
+            }
 
     def reset(self) -> None:
         with self._lock, self._open_session() as session:
