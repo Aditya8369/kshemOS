@@ -339,8 +339,18 @@ export default function MoneyTrailVisualizerView() {
   function handleOpenFreezeModal(singleAccountId = null) {
     if (singleAccountId) {
       setSelectedBatchAccountIds(new Set([singleAccountId]));
-    } else if (selectedBatchAccountIds.size === 0 && selectedNode) {
-      setSelectedBatchAccountIds(new Set([selectedNode.account_id]));
+    } else if (selectedBatchAccountIds.size === 0) {
+      if (selectedNode) {
+        setSelectedBatchAccountIds(new Set([selectedNode.account_id]));
+      } else {
+        // Make the default explicit (same set the modal shows) so the
+        // submitted account_ids match what the officer reviews — never send []
+        // (backend treats [] as "all accounts").
+        const fallback = (analysis?.section_102_schedule?.items || [])
+          .slice(0, 3)
+          .map((it) => it.beneficiary_account);
+        setSelectedBatchAccountIds(new Set(fallback));
+      }
     }
     setPdfGenerationStatus(null);
     setPreviewNoticeData(null);
@@ -351,9 +361,8 @@ export default function MoneyTrailVisualizerView() {
   const selectedModalAccounts = useMemo(() => {
     if (!analysis || !analysis.section_102_schedule) return [];
     const items = analysis.section_102_schedule.items;
-    if (selectedBatchAccountIds.size === 0) {
-      return items.slice(0, 3);
-    }
+    // Never show a "fallback" selection that isn't actually selected — the
+    // preview/PDF must target exactly what the officer sees.
     return items.filter((it) => selectedBatchAccountIds.has(it.beneficiary_account));
   }, [analysis, selectedBatchAccountIds]);
 
@@ -362,11 +371,16 @@ export default function MoneyTrailVisualizerView() {
   }, [selectedModalAccounts]);
 
   async function handleFetchNoticePreview() {
+    const accountIds = Array.from(selectedBatchAccountIds);
+    if (accountIds.length === 0) {
+      setPdfGenerationStatus({ success: false, message: 'Select at least one target account before generating a notice.' });
+      return;
+    }
     setPreviewLoading(true);
     try {
       const res = await previewSection102NoticeApi({
         case_id: caseId,
-        account_ids: Array.from(selectedBatchAccountIds),
+        account_ids: accountIds,
         officer_name: officerForm.officer_name,
         officer_badge_id: officerForm.officer_badge_id,
         police_station: officerForm.police_station,
@@ -376,18 +390,24 @@ export default function MoneyTrailVisualizerView() {
       setPreviewNoticeData(res);
     } catch (err) {
       console.error('Failed to preview notice:', err);
+      setPdfGenerationStatus({ success: false, message: `Preview failed: ${err.message}` });
     } finally {
       setPreviewLoading(false);
     }
   }
 
   async function handleDownloadCertifiedPdf() {
+    const accountIds = Array.from(selectedBatchAccountIds);
+    if (accountIds.length === 0) {
+      setPdfGenerationStatus({ success: false, message: 'Select at least one target account before generating a certified freeze notice.' });
+      return;
+    }
     setIsGeneratingPdf(true);
     setPdfGenerationStatus(null);
     try {
       const res = await generateSection102PdfApi({
         case_id: caseId,
-        account_ids: Array.from(selectedBatchAccountIds),
+        account_ids: accountIds,
         officer_name: officerForm.officer_name,
         officer_badge_id: officerForm.officer_badge_id,
         police_station: officerForm.police_station,
