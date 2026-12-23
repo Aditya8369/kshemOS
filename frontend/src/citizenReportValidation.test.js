@@ -71,3 +71,22 @@ test('rejects names longer than 100 characters', () => {
 
   assert.ok(errors.name)
 })
+
+
+test('rejects unsupported incident categories', () => {
+  const errors = validateCitizenReport({
+    ...validReport,
+    category: 'unknown_category',
+  })
+
+  assert.match(errors.category, /supported incident category/)
+})
+
+test('accepts all supported incident categories', () => {
+  for (const category of ['scam_call', 'counterfeit', 'fraud_tx', 'other']) {
+    assert.deepEqual(
+      validateCitizenReport({ ...validReport, category }),
+      {}
+    )
+  }
+})
