@@ -132,3 +132,91 @@ def post_copilot_approval(rec_id: str, request: CopilotApprovalRequest):
         raise HTTPException(status_code=400, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+from typing import Literal
+
+from fastapi import Depends
+from pydantic import BaseModel, Field
+
+from app.security import require_principal_roles
+from app.services import officer_availability
+
+
+class AvailabilityUpdate(BaseModel):
+    status: Literal["Available", "Busy", "Unavailable"]
+
+
+class OfficerRegistration(BaseModel):
+    officer_id: str = Field(min_length=1, max_length=128)
+    status: Literal["Available", "Busy", "Unavailable"] = "Available"
+
+
+@router.post(
+    "/availability",
+    dependencies=[
+        Depends(require_principal_roles(
+            "supervisor", "commander", "command_officer", "admin"
+        ))
+    ],
+)
+def register_officer_availability(payload: OfficerRegistration):
+    officer_id = payload.officer_id.strip()
+
+    if not officer_id:
+        raise HTTPException(status_code=422, detail="Officer ID is required")
+
+    return officer_availability.register_officer(
+        officer_id,
+        payload.status,
+    )
+
+
+@router.get(
+    "/availability",
+    dependencies=[
+        Depends(require_principal_roles(
+            "officer", "supervisor", "commander", "command_officer", "admin"
+        ))
+    ],
+)
+def list_officer_availability():
+    return officer_availability.list_availability()
+
+
+@router.get(
+    "/availability/{officer_id}",
+    dependencies=[
+        Depends(require_principal_roles(
+            "officer", "supervisor", "commander", "command_officer", "admin"
+        ))
+    ],
+)
+def get_officer_availability(officer_id: str):
+    result = officer_availability.get_availability(officer_id)
+
+    if result is None:
+        raise HTTPException(status_code=404, detail="Officer not found")
+
+    return result
+
+
+@router.put(
+    "/availability/{officer_id}",
+    dependencies=[
+        Depends(require_principal_roles(
+            "supervisor", "commander", "command_officer", "admin"
+        ))
+    ],
+)
+def update_officer_availability(
+    officer_id: str,
+    payload: AvailabilityUpdate,
+):
+    result = officer_availability.update_availability(
+        officer_id,
+        payload.status,
+    )
+
+    if result is None:
+        raise HTTPException(status_code=404, detail="Officer not found")
+
+    return result
