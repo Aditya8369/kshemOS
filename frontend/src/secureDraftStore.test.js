@@ -148,3 +148,21 @@ test('deletes a saved draft and returns fallback afterwards', async () => {
 
   resetSecureDraftStore();
 });
+
+
+test('returns fallback gracefully when secure storage fails', async () => {
+  const backend = captureBackend();
+
+  backend.get = async () => {
+    throw new Error('Storage unavailable');
+  };
+
+  setSecureBackend(backend);
+
+  const fallback = { description: '' };
+  const loaded = await loadJson('kshemos.storage.error', fallback);
+
+  assert.deepEqual(loaded, fallback);
+
+  resetSecureDraftStore();
+});
