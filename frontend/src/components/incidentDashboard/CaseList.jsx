@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -420,6 +421,18 @@ export function IncidentList({
   onResetFilters,
   onToggleFilter,
 }) {
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 10;
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filters]);
+
+  const totalPages = Math.max(1, Math.ceil(incidents.length / PAGE_SIZE));
+  const paginatedIncidents = incidents.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  );
   if (incidents.length === 0) {
     return (
       <IncidentEmptyState
@@ -433,7 +446,7 @@ export function IncidentList({
 
   return (
     <ul className="space-y-1.5 max-h-[32rem] overflow-y-auto pr-1" aria-label="Incident cases list">
-      {incidents.map((incident) => (
+      {paginatedIncidents.map((incident) => (
         <li key={incident.id}>
           <button
             onClick={() => onSelect(incident.id)}
