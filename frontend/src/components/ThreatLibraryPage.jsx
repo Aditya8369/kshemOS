@@ -154,7 +154,14 @@ export default function ThreatLibraryPage({ setActiveView }) {
                   )}
                 </div>
               )}
-              <div className="space-y-3">
+              <p
+          role="status"
+          aria-live="polite"
+          className="mb-3 text-sm text-[var(--ink-text)]/70"
+        >
+          Showing {filteredCases.length} of {library.sample_cases.length} threat cases
+        </p>
+        <div className="space-y-3">
                 {filteredCases.length > 0 ? (
                   filteredCases.map((sample) => (
                   <div
