@@ -1,4 +1,4 @@
-import emailjs from '@emailjs/browser';
+﻿import emailjs from '@emailjs/browser';
 
 import { officerAuthHeaders, promptForOfficerToken } from './officerAuth.js';
 import {
@@ -1789,4 +1789,11 @@ export async function freezeSyndicateHoneypotMulesApi(sessionId, officer = {}) {
     officer,
     mule_accounts_reviewed: session.harvested_entities.mule_accounts.length,
   };
+}
+
+export async function getIncidentActivity(incidentId) {
+  const response = await authorizedFetch(
+    `${BASE_URL}/api/incidents/${encodeURIComponent(incidentId)}/activity`
+  );
+  return handle(response);
 }

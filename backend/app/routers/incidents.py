@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+﻿from fastapi import APIRouter, Depends, HTTPException
 
 from app.models import (
     Incident,
@@ -11,7 +11,7 @@ from app.models import (
     SyncBatchRequest,
     SyncBatchResponse,
 )
-from app.services import incidents, audit
+from app.services import incidents, audit, incident_event_bridge
 from app.security import (
     Principal,
     get_current_principal,
@@ -203,6 +203,15 @@ def update_investigation_lifecycle(
     return redact_incident(updated, principal)
 
 
+
+@router.get("/{incident_id}/activity")
+def incident_activity(
+    incident_id: str,
+    principal: Principal = Depends(get_current_principal),
+):
+    _require_action(principal, "read")
+    _incident_for_principal(incident_id, principal)
+    return incident_event_bridge.list_outbox_events(incident_id)
 @router.patch("/{incident_id}", response_model=Incident)
 def update(
     incident_id: str,
@@ -343,3 +352,4 @@ def update_staffing(
     if not incidents.set_staffing(region, payload.officers_on_duty):
         raise HTTPException(status_code=404, detail="Unknown region")
     return {"region": region, "officers_on_duty": payload.officers_on_duty}
+
