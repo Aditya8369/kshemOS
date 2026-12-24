@@ -107,6 +107,7 @@ from app.routers import (
     email_forensics,
     impersonation,
     money_flow,
+    identity_verifier,
 )
 
 
@@ -234,6 +235,7 @@ app.include_router(cyberbullying.router)
 app.include_router(email_forensics.router)
 app.include_router(impersonation.router)
 app.include_router(money_flow.router)
+app.include_router(identity_verifier.router)
 
 
 @app.get("/", tags=["Health"])
