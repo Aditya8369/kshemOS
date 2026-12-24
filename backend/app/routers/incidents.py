@@ -4,6 +4,7 @@ from app.models import (
     Incident,
     IncidentCreateRequest,
     IncidentFeedResponse,
+    AlertLifecycleRequest,
     IncidentUpdateRequest,
     InvestigationLifecycleRequest,
     RegionStaffing,
@@ -202,6 +203,44 @@ def update_investigation_lifecycle(
     )
     return redact_incident(updated, principal)
 
+
+
+@router.post("/{incident_id}/alert-lifecycle", response_model=Incident)
+def update_alert_lifecycle(
+    incident_id: str,
+    payload: AlertLifecycleRequest,
+    principal: Principal = Depends(get_current_principal),
+):
+    _require_action(principal, "update")
+    current = _incident_for_principal(incident_id, principal)
+
+    try:
+        updated = incidents.transition_alert_lifecycle(
+            incident_id,
+            payload.target_state,
+            actor_id=principal.officer_id or principal.subject,
+            actor_role=principal.role,
+            notes=payload.notes,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    audit.record_event(
+        actor_id=principal.officer_id or principal.subject,
+        actor_role=principal.role,
+        action="ALERT_LIFECYCLE_CHANGED",
+        resource_type="incident",
+        resource_id=incident_id,
+        metadata={
+            "previous_state": current.get("alert_lifecycle_state", "new"),
+            "new_state": payload.target_state,
+            "notes": payload.notes,
+        },
+    )
+    return redact_incident(updated, principal)
 
 
 @router.get("/{incident_id}/activity")

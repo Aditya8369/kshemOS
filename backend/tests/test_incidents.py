@@ -132,3 +132,93 @@ def test_derive_title_truncates_long_first_sentence():
     long_title = incidents.derive_title("word " * 40)
     assert len(long_title) == incidents.TITLE_MAX_LENGTH
     assert long_title.endswith("…")
+
+
+def test_alert_lifecycle_valid_transitions_record_actor_and_timestamp():
+    incident = client.post(
+        "/api/incidents",
+        json={"category": "other", "description": "Suspicious payment request"},
+    ).json()
+    url = f"/api/incidents/{incident['id']}/alert-lifecycle"
+
+    acknowledged = client.post(
+        url, json={"target_state": "acknowledged"}
+    )
+    assert acknowledged.status_code == 200
+    assert acknowledged.json()["alert_lifecycle_state"] == "acknowledged"
+
+    investigating = client.post(
+        url, json={"target_state": "investigating"}
+    )
+    assert investigating.status_code == 200
+
+    resolved = client.post(
+        url,
+        json={"target_state": "resolved", "notes": "Investigation completed"},
+    )
+    assert resolved.status_code == 200
+    body = resolved.json()
+    assert body["alert_lifecycle_state"] == "resolved"
+
+    history = body["alert_lifecycle_history"]
+    assert [entry["to_state"] for entry in history] == [
+        "acknowledged", "investigating", "resolved"
+    ]
+    assert all(entry["actor_id"] == "OFF-CMD-METRO" for entry in history)
+    assert all(isinstance(entry["timestamp"], int) for entry in history)
+    assert history[-1]["notes"] == "Investigation completed"
+
+
+def test_alert_lifecycle_rejects_invalid_transitions_and_missing_resolution_notes():
+    incident = client.post(
+        "/api/incidents",
+        json={"category": "other", "description": "Suspicious transaction"},
+    ).json()
+    url = f"/api/incidents/{incident['id']}/alert-lifecycle"
+
+    assert client.post(
+        url, json={"target_state": "resolved"}
+    ).status_code == 409
+
+    assert client.post(
+        url, json={"target_state": "investigating"}
+    ).status_code == 409
+
+    acknowledged = client.post(
+        url, json={"target_state": "acknowledged"}
+    )
+    assert acknowledged.status_code == 200
+
+    resolved = client.post(
+        url, json={"target_state": "resolved", "notes": "Closed after review"}
+    )
+    assert resolved.status_code == 200
+
+    assert client.post(
+        url, json={"target_state": "investigating"}
+    ).status_code == 409
+
+
+def test_false_positive_requires_notes_and_is_terminal():
+    incident = client.post(
+        "/api/incidents",
+        json={"category": "other", "description": "Potential fraud alert"},
+    ).json()
+    url = f"/api/incidents/{incident['id']}/alert-lifecycle"
+
+    assert client.post(
+        url, json={"target_state": "false_positive"}
+    ).status_code == 409
+
+    result = client.post(
+        url,
+        json={
+            "target_state": "false_positive",
+            "notes": "Verified as a legitimate transaction",
+        },
+    )
+    assert result.status_code == 200
+    assert result.json()["alert_lifecycle_state"] == "false_positive"
+    assert client.post(
+        url, json={"target_state": "acknowledged"}
+    ).status_code == 409

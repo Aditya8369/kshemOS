@@ -31,6 +31,16 @@ SEVERITIES = ["critical", "high", "medium", "low"]
 STATUSES = ["new", "triaged", "in_progress", "escalated", "resolved"]
 LIFECYCLE_STATES = ["open", "under_investigation", "resolved", "archived"]
 
+ALERT_LIFECYCLE_TRANSITIONS = {
+    "new": {"acknowledged", "false_positive"},
+    "acknowledged": {"investigating", "escalated", "false_positive"},
+    "investigating": {"escalated", "resolved", "false_positive"},
+    "escalated": {"investigating", "resolved", "false_positive"},
+    "resolved": set(),
+    "false_positive": set(),
+}
+
+
 LIFECYCLE_TRANSITIONS: dict[str, set[str]] = {
     "open": {"under_investigation"},
     "under_investigation": {"resolved"},
@@ -107,6 +117,8 @@ def _normalize_incident_payload(payload: dict[str, Any]) -> dict[str, Any]:
     item = dict(payload)
     item.setdefault("lifecycle_state", "open")
     item.setdefault("lifecycle_history", [])
+    item.setdefault("alert_lifecycle_state", "new")
+    item.setdefault("alert_lifecycle_history", [])
     item.setdefault("notes", [])
     item.setdefault("version", 1)
     return item
@@ -646,6 +658,81 @@ def transition_investigation_lifecycle(
         current = _incidents.get(incident_id)
         if current is None:
             return None
+        updated = apply(current)
+        _incidents[incident_id] = updated
+        return dict(updated)
+
+
+
+def transition_alert_lifecycle(
+    incident_id: str,
+    target_state: str,
+    *,
+    actor_id: str,
+    actor_role: str,
+    notes: str | None = None,
+    now: int | None = None,
+) -> dict[str, Any] | None:
+    """Validate and persist an alert lifecycle transition."""
+    if target_state not in ALERT_LIFECYCLE_TRANSITIONS:
+        raise ValueError("Unknown alert lifecycle state")
+
+    if target_state in {"resolved", "false_positive"} and not (
+        notes and notes.strip()
+    ):
+        raise ValueError("Resolution notes are required to close an alert")
+
+    timestamp = now if now is not None else _now_ms()
+
+    def apply(current: dict[str, Any]) -> dict[str, Any]:
+        normalized = _normalize_incident_payload(current)
+        previous = normalized.get("alert_lifecycle_state", "new")
+
+        if target_state not in ALERT_LIFECYCLE_TRANSITIONS.get(previous, set()):
+            raise ValueError(
+                f"Invalid alert lifecycle transition: {previous} -> {target_state}"
+            )
+
+        history = list(normalized.get("alert_lifecycle_history", []))
+        history.append({
+            "from_state": previous,
+            "to_state": target_state,
+            "actor_id": actor_id,
+            "actor_role": actor_role,
+            "timestamp": timestamp,
+            "notes": notes.strip() if notes else None,
+        })
+
+        return {
+            **normalized,
+            "alert_lifecycle_state": target_state,
+            "alert_lifecycle_history": history,
+            "updated_at": timestamp,
+            "version": normalized.get("version", 1) + 1,
+        }
+
+    if _is_postgres():
+        with get_session() as session:
+            record = session.execute(
+                select(IncidentRecord)
+                .where(IncidentRecord.id == incident_id)
+                .with_for_update()
+            ).scalar_one_or_none()
+
+            if record is None:
+                return None
+
+            updated = apply(record.payload)
+            record.payload = updated
+            record.updated_at = timestamp
+            session.commit()
+            return dict(updated)
+
+    with _lock:
+        current = _incidents.get(incident_id)
+        if current is None:
+            return None
+
         updated = apply(current)
         _incidents[incident_id] = updated
         return dict(updated)
