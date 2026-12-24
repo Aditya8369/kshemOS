@@ -1,4 +1,11 @@
-﻿const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+const SUPPORTED_CATEGORIES = new Set([
+  'scam_call',
+  'counterfeit',
+  'fraud_tx',
+  'other',
+])
 
 export function validateCitizenReport(values) {
   const errors = {}
@@ -16,7 +23,12 @@ export function validateCitizenReport(values) {
     errors.email = 'Please enter a valid email address.'
   }
 
-  if (!category) errors.category = 'Please select an incident category.'
+  if (!category) {
+    errors.category = 'Please select an incident category.'
+  } else if (!SUPPORTED_CATEGORIES.has(category)) {
+    errors.category = 'Please select a supported incident category.'
+  }
+
   if (!region) errors.region = 'Please select your region.'
 
   if (!description) {
