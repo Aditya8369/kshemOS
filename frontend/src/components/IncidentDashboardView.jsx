@@ -1,5 +1,6 @@
-import DetectionPerformancePanel from './DetectionPerformancePanel';
-import { useMemo, useRef, useState } from 'react';
+﻿import DetectionPerformancePanel from './DetectionPerformancePanel';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { checkApiHealth } from '../utils/apiHealth';
 
 import { Clock, Inbox, Radio, WifiOff, ShieldAlert, Users, Network, ArrowRightLeft, X, Filter, RotateCcw, Download } from 'lucide-react';
 import MutualAidRebalanceView from './jurisdiction/MutualAidRebalanceView';
@@ -64,6 +65,29 @@ function FeedStatus({ source, now, error }) {
 
   const _offline = source === 'offline' || source === 'cached_offline' || source === 'local';
 
+  const [apiHealth, setApiHealth] = useState('checking');
+
+  useEffect(() => {
+    let active = true;
+
+    const checkHealth = async () => {
+      const baseUrl = import.meta.env.VITE_API_URL || '';
+      const healthy = await checkApiHealth(baseUrl);
+
+      if (active) {
+        setApiHealth(healthy ? 'connected' : 'unavailable');
+      }
+    };
+
+    checkHealth();
+    const interval = setInterval(checkHealth, 30000);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
+
 
 
   return (
@@ -74,8 +98,26 @@ function FeedStatus({ source, now, error }) {
 
         <Clock size={12} aria-hidden="true" />
 
-        Updated {formatClock(now)} Â· refreshes every {POLL_MS / 1000}s
+        Updated {formatClock(now)} Ã‚Â· refreshes every {POLL_MS / 1000}s
 
+      </span>
+
+      <span
+        role="status"
+        aria-live="polite"
+        className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono uppercase tracking-wide ${
+          apiHealth === 'connected'
+            ? 'border-[var(--safe)] text-[var(--safe)]'
+            : 'border-[var(--caution)] text-[var(--caution)]'
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          className={`h-1.5 w-1.5 rounded-full ${
+            apiHealth === 'connected' ? 'bg-[var(--safe)]' : 'bg-[var(--caution)]'
+          }`}
+        />
+        API {apiHealth}
       </span>
 
       {error ? (
@@ -110,7 +152,7 @@ function FeedStatus({ source, now, error }) {
 
           {live ? <Radio size={12} aria-hidden="true" /> : <WifiOff size={12} aria-hidden="true" />}
 
-          {live ? 'Live Â· HQ Synced Feed' : 'Field Mode Â· Local Cache Active'}
+          {live ? 'Live Ã‚Â· HQ Synced Feed' : 'Field Mode Ã‚Â· Local Cache Active'}
 
         </span>
 
@@ -176,7 +218,7 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
 
       <p className="text-sm text-[var(--mist)] py-10 text-center">
 
-        {error ? `Could not load incidents: ${error}` : 'Connecting to the incident feedâ€¦'}
+        {error ? `Could not load incidents: ${error}` : 'Connecting to the incident feedÃ¢â‚¬Â¦'}
 
       </p>
 
@@ -386,7 +428,7 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
                 {snapshot.coverage
                   .filter((c) => c.load_ratio >= 1.5)
                   .map((c) => `${c.region} (${Math.round(c.load_ratio * 100)}% load, ${c.weighted_load} pts)`)
-                  .join(' Â· ')} â€” Reinforcement from adjacent commands recommended.
+                  .join(' Ã‚Â· ')} Ã¢â‚¬â€ Reinforcement from adjacent commands recommended.
               </div>
             </div>
           </div>
@@ -532,7 +574,7 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
 
             <p>
 
-              Reports filed through the Citizen Portal (Verify â†’ File a report) appear here within{' '}
+              Reports filed through the Citizen Portal (Verify Ã¢â€ â€™ File a report) appear here within{' '}
 
               {POLL_MS / 1000} seconds, grouped by severity and region. Set how many officers are on duty in each
 
@@ -574,7 +616,7 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
 
           Load = severity-weighted open cases (critical {SEVERITY_WEIGHT.critical}, high {SEVERITY_WEIGHT.high}, medium{' '}
 
-          {SEVERITY_WEIGHT.medium}, low {SEVERITY_WEIGHT.low}) Ã· officers on duty Ã— {CASE_CAPACITY_PER_OFFICER}. Trend
+          {SEVERITY_WEIGHT.medium}, low {SEVERITY_WEIGHT.low}) ÃƒÂ· officers on duty Ãƒâ€” {CASE_CAPACITY_PER_OFFICER}. Trend
 
           lines show the last 12 hours at current staffing.
 
@@ -740,3 +782,4 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
   );
 
 }
+
