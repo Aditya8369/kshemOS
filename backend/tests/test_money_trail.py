@@ -178,6 +178,23 @@ def test_api_get_section_102_schedule():
     assert "Section 102 Code of Criminal Procedure" in data.statutory_declaration
 
 
+def test_schedule_accounts_empty_list_means_none_not_all():
+    """Regression #623: account_ids=[] must not select all accounts."""
+    from app.services.money_trail_cases import _schedule_accounts
+    from app.models import Section102PdfGenerationRequest
+
+    base = dict(
+        case_id=DEFAULT_CASE_ID,
+        officer_name="IO",
+        officer_badge_id="B-1",
+        police_station="PS",
+    )
+    all_accounts = _schedule_accounts(Section102PdfGenerationRequest(**base, account_ids=None))
+    empty_accounts = _schedule_accounts(Section102PdfGenerationRequest(**base, account_ids=[]))
+    assert len(all_accounts) > 0
+    assert empty_accounts == []
+
+
 def test_api_sample_csv():
     """Test get_sample_csv router handler."""
     data = get_sample_csv()

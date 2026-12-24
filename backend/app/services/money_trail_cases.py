@@ -79,7 +79,9 @@ def case_report(
 def _schedule_accounts(payload: Section102PdfGenerationRequest) -> list[dict]:
     schedule = analyze_case(payload.case_id).section_102_schedule
     items = schedule.items
-    if payload.account_ids:
+    # None => all accounts (caller omitted filter). Explicit list (even empty)
+    # filters to exactly those accounts; never treat [] as "all".
+    if payload.account_ids is not None:
         wanted = set(payload.account_ids)
         items = [item for item in items if item.beneficiary_account in wanted]
     if payload.resting_balance_threshold_inr is not None:
