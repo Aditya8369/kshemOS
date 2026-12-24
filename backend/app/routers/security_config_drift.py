@@ -121,3 +121,20 @@ def classify_report(
     if report is None:
         raise HTTPException(status_code=404, detail="Drift report not found")
     return report
+
+
+
+@router.post("/health")
+def assess_security_health(
+    principal: Principal = Depends(get_current_principal),
+) -> dict:
+    require_policy_admin(principal)
+    return drift.assess_security_configuration()
+
+
+@router.get("/health/history")
+def get_security_health_history(
+    principal: Principal = Depends(get_current_principal),
+) -> dict:
+    require_policy_admin(principal)
+    return {"assessments": drift.list_security_assessments()}
