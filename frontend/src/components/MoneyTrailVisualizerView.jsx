@@ -194,8 +194,16 @@ export default function MoneyTrailVisualizerView() {
   }
 
   useEffect(() => {
-    if (caseId.trim()) loadData(caseId);
-    else setAnalysis(null);
+    if (caseId.trim()) {
+      loadData(caseId, { resetSelection: true });
+    } else {
+      setAnalysis(null);
+      setSelectedBatchAccountIds(new Set());
+      setSelectedNodeId(null);
+      setPreviewNoticeData(null);
+      setPdfGenerationStatus(null);
+      setStrReport(null);
+    }
     return () => { requestId.current += 1; };
   }, [caseId]);
 
