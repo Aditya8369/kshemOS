@@ -86,9 +86,11 @@ class CFCFRMSOutboxService:
         db_path: str | Path | None = None,
         max_attempts: int = 3,
         circuit_breaker: CircuitBreaker | None = None,
+        retry_base_delay_seconds: float = 5.0,
     ) -> None:
         self.db_path = str(db_path or os.getenv("KSHEMOS_OUTBOX_DB", ":memory:"))
         self.max_attempts = max(1, max_attempts)
+        self.retry_base_delay_seconds = max(0.01, float(retry_base_delay_seconds))
         self.cb = circuit_breaker or CircuitBreaker()
         self._shared_conn: sqlite3.Connection | None = None
         if self.db_path == ":memory:":
@@ -124,10 +126,20 @@ class CFCFRMSOutboxService:
                     last_error TEXT,
                     acknowledgement_no TEXT,
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    next_retry_at TEXT
                 );
                 """
             )
+            columns = {
+                row[1] for row in conn.execute(
+                    "PRAGMA table_info(cfcfrms_outbox)"
+                ).fetchall()
+            }
+            if "next_retry_at" not in columns:
+                conn.execute(
+                    "ALTER TABLE cfcfrms_outbox ADD COLUMN next_retry_at TEXT"
+                )
         finally:
             self._close_if_transient(conn)
 
@@ -145,7 +157,7 @@ class CFCFRMSOutboxService:
         conn = self._connect()
         try:
             existing = conn.execute(
-                "SELECT outbox_id, status, attempts, last_error, acknowledgement_no FROM cfcfrms_outbox WHERE idempotency_key = ?;",
+                "SELECT outbox_id, status, attempts, last_error, acknowledgement_no, next_retry_at FROM cfcfrms_outbox WHERE idempotency_key = ?;",
                 (idem_key,),
             ).fetchone()
             if existing is not None:
@@ -157,6 +169,7 @@ class CFCFRMSOutboxService:
                     "attempts": existing[2],
                     "last_error": existing[3],
                     "acknowledgement_no": existing[4],
+                    "next_retry_at": existing[5],
                 }
 
             outbox_id = str(uuid.uuid4())
@@ -192,7 +205,16 @@ class CFCFRMSOutboxService:
         dispatch_fn = sender or (lambda p: f"ACK-1930-{outbox_id[:8].upper()}")
 
         if not self.cb.allow_request():
-            self._update_record(outbox_id, status="RETRYING", increment_attempt=False, last_error="circuit_open")
+            retry_at = datetime.now(timezone.utc).timestamp() + self.retry_base_delay_seconds
+            self._update_record(
+                outbox_id,
+                status="RETRYING",
+                increment_attempt=False,
+                last_error="circuit_open",
+                next_retry_at=datetime.fromtimestamp(
+                    retry_at, timezone.utc
+                ).isoformat(),
+            )
             return self.get_record(outbox_id)
 
         try:
@@ -204,11 +226,19 @@ class CFCFRMSOutboxService:
             rec = self.get_record(outbox_id)
             next_attempts = rec["attempts"] + 1
             next_status = "DEAD_LETTER" if next_attempts >= self.max_attempts else "RETRYING"
+            retry_at = None
+            if next_status == "RETRYING":
+                delay = self.retry_base_delay_seconds * (2 ** (next_attempts - 1))
+                retry_at = datetime.fromtimestamp(
+                    datetime.now(timezone.utc).timestamp() + delay,
+                    timezone.utc,
+                ).isoformat()
             self._update_record(
                 outbox_id,
                 status=next_status,
                 increment_attempt=True,
                 last_error=str(exc),
+                next_retry_at=retry_at,
             )
         return self.get_record(outbox_id)
 
@@ -220,6 +250,7 @@ class CFCFRMSOutboxService:
         increment_attempt: bool,
         last_error: str | None = None,
         acknowledgement_no: str | None = None,
+        next_retry_at: str | None = None,
     ) -> None:
         now_iso = datetime.now(timezone.utc).isoformat()
         conn = self._connect()
@@ -228,19 +259,19 @@ class CFCFRMSOutboxService:
                 conn.execute(
                     """
                     UPDATE cfcfrms_outbox
-                    SET status = ?, attempts = attempts + 1, last_error = ?, acknowledgement_no = COALESCE(?, acknowledgement_no), updated_at = ?
+                    SET status = ?, attempts = attempts + 1, last_error = ?, acknowledgement_no = COALESCE(?, acknowledgement_no), updated_at = ?, next_retry_at = ?
                     WHERE outbox_id = ?;
                     """,
-                    (status, last_error, acknowledgement_no, now_iso, outbox_id),
+                    (status, last_error, acknowledgement_no, now_iso, next_retry_at, outbox_id),
                 )
             else:
                 conn.execute(
                     """
                     UPDATE cfcfrms_outbox
-                    SET status = ?, last_error = ?, updated_at = ?
+                    SET status = ?, last_error = ?, updated_at = ?, next_retry_at = ?
                     WHERE outbox_id = ?;
                     """,
-                    (status, last_error, now_iso, outbox_id),
+                    (status, last_error, now_iso, next_retry_at, outbox_id),
                 )
         finally:
             self._close_if_transient(conn)
@@ -251,7 +282,8 @@ class CFCFRMSOutboxService:
             row = conn.execute(
                 """
                 SELECT outbox_id, idempotency_key, incident_id, utr_number, beneficiary_ifsc,
-                       payload_json, status, attempts, last_error, acknowledgement_no
+                       payload_json, status, attempts, last_error, acknowledgement_no,
+                       next_retry_at
                 FROM cfcfrms_outbox WHERE outbox_id = ?;
                 """,
                 (outbox_id,),
@@ -269,6 +301,7 @@ class CFCFRMSOutboxService:
                 "attempts": row[7],
                 "last_error": row[8],
                 "acknowledgement_no": row[9],
+                "next_retry_at": row[10],
                 "deduplicated": False,
             }
         finally:
