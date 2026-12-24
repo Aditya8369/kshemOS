@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   ShieldCheck,
   AlertTriangle,
@@ -28,7 +28,97 @@ import {
   groupResourcesBy
 } from '../awarenessData';
 
+
+const HINDI_RESOURCES = {
+  'res-digital-arrest-playbook': {
+    title: 'डिजिटल गिरफ्तारी से बचाव की मार्गदर्शिका',
+    summary: 'वीडियो कॉल के जरिए जबरन वसूली, नकली अदालतों और फर्जी वारंट से बचने की चरण-दर-चरण मार्गदर्शिका।',
+    audience: 'वरिष्ठ नागरिक',
+    keyTakeaways: ['पुलिस और अदालतें WhatsApp या Skype पर गिरफ्तारी नहीं करतीं।', 'न्यायिक वारंट WhatsApp PDF के रूप में नहीं भेजे जाते।', 'फर्जी वीडियो कॉल काटने पर कोई कानूनी दंड नहीं होता।'],
+    actionLabel: 'धोखाधड़ी के उदाहरण देखें'
+  },
+  'res-senior-shield': {
+    title: 'वरिष्ठ नागरिक साइबर सुरक्षा प्रोटोकॉल',
+    summary: 'पेंशन, बैंक खातों और डिजिटल उपकरणों को ऑनलाइन धोखाधड़ी से सुरक्षित रखने के सुझाव।',
+    audience: 'वरिष्ठ नागरिक',
+    keyTakeaways: ['बड़े अनजान लेन-देन के लिए परिवार को सूचित करने की व्यवस्था रखें।', 'जरूरत न होने पर आधार बायोमेट्रिक्स लॉक रखें।', 'अनजान कॉल का जवाब देने से पहले आपातकालीन संपर्क तैयार रखें।'],
+    actionLabel: 'सुरक्षा शुरू करें'
+  },
+  'res-upi-reverse-qr': {
+    title: 'UPI PIN और रिवर्स QR सुरक्षा गाइड',
+    summary: 'UPI भुगतान के नियम समझें और नकली रिफंड तथा QR कोड धोखाधड़ी से बचें।',
+    audience: 'ऑनलाइन खरीदार और व्यापारी',
+    keyTakeaways: ['पैसे प्राप्त करने के लिए UPI PIN डालने की जरूरत नहीं होती।', 'धोखेबाज नकली रिफंड के नाम पर Collect Request भेज सकते हैं।', 'अपने UPI खाते पर दैनिक लेन-देन की सीमा निर्धारित करें।'],
+    actionLabel: 'UPI सुरक्षा खोलें'
+  },
+  'res-student-job-radar': {
+    title: 'घर से काम और नौकरी धोखाधड़ी पहचानें',
+    summary: 'YouTube लाइक, होटल रेटिंग और ऑनलाइन टास्क के नाम पर होने वाली फर्जी नौकरी और अग्रिम भुगतान धोखाधड़ी पहचानें।',
+    audience: 'छात्र और नौकरी खोजने वाले',
+    keyTakeaways: ['असली कंपनियां पंजीकरण शुल्क या सुरक्षा जमा नहीं मांगतीं।', 'Telegram टास्क समूह नकली प्रशंसापत्रों से भरोसा जीतते हैं।', 'अपने बैंक खाते का उपयोग दूसरों के पैसे भेजने के लिए न होने दें।'],
+    actionLabel: 'नौकरी की जांच करें'
+  },
+  'res-investment-pump-scan': {
+    title: 'निवेश और शेयर टिप धोखाधड़ी जांच',
+    summary: 'WhatsApp निवेश समूहों, नकली SEBI प्रमाणपत्रों और फर्जी ट्रेडिंग ऐप से होने वाली धोखाधड़ी पहचानें।',
+    audience: 'सामान्य नागरिक',
+    keyTakeaways: ['रोजाना 20 से 40 प्रतिशत गारंटीड रिटर्न का दावा धोखाधड़ी का संकेत है।', 'ब्रोकर का पंजीकरण SEBI की आधिकारिक वेबसाइट पर जांचें।', 'व्यक्तिगत बचत खातों में निवेश राशि जमा न करें।'],
+    actionLabel: 'निवेश प्रस्ताव जांचें'
+  },
+  'res-apk-malware-inspection': {
+    title: 'हानिकारक APK और फ़िशिंग जांच गाइड',
+    summary: 'WhatsApp पर भेजी गई संदिग्ध Android APK फाइलों और OTP चोरी करने वाले ऐप्स को पहचानना सीखें।',
+    audience: 'सामान्य नागरिक',
+    keyTakeaways: ['बैंक WhatsApp फाइलों के रूप में सुरक्षा अपडेट नहीं भेजते।', 'हानिकारक APK SMS और Accessibility की अनुमति मांग सकते हैं।', 'ऐप केवल आधिकारिक Google Play Store से डाउनलोड करें।'],
+    actionLabel: 'संदिग्ध लिंक जांचें'
+  },
+  'res-identity-exposure-audit': {
+    title: 'डिजिटल पहचान और आधार सुरक्षा जांच',
+    summary: 'जानें कि आपका PAN, आधार और फोन नंबर ऑनलाइन कहां उजागर हो सकता है और पहचान कैसे सुरक्षित रखें।',
+    audience: 'परिवार और अभिभावक',
+    keyTakeaways: ['सार्वजनिक फॉर्म में Masked Aadhaar या VID का उपयोग करें।', 'Sanchar Saathi पर अपने नाम से जुड़े SIM कार्ड जांचें।', 'मुख्य खातों में Passkey या मजबूत Two-Factor Authentication रखें।'],
+    actionLabel: 'पहचान सुरक्षा खोलें'
+  },
+  'res-family-cyber-guard': {
+    title: 'परिवार की साइबर सुरक्षा और साझा डिवाइस नियम',
+    summary: 'साझा टैबलेट, घरेलू Wi-Fi और बच्चों को ऑनलाइन धोखाधड़ी से सुरक्षित रखने के व्यावहारिक उपाय।',
+    audience: 'परिवार और अभिभावक',
+    keyTakeaways: ['सभी साझा उपकरणों पर मजबूत स्क्रीन लॉक रखें।', 'बच्चों को अनजान लिंक और संदेशों से सावधान करें।', 'अनजान व्यक्ति के कहने पर स्क्रीन साझा न करें।'],
+    actionLabel: 'परिवार की सुरक्षा देखें'
+  },
+  'res-e-commerce-delivery-fraud': {
+    title: 'ऑनलाइन खरीदारी और डिलीवरी धोखाधड़ी',
+    summary: 'नकली डिलीवरी संदेशों, भुगतान लिंक और ऑनलाइन खरीदारी से जुड़ी धोखाधड़ी से बचें।',
+    audience: 'ऑनलाइन खरीदार और व्यापारी',
+    keyTakeaways: ['डिलीवरी अपडेट केवल आधिकारिक ऐप या वेबसाइट पर जांचें।', 'अनजान लिंक से भुगतान न करें।', 'रिफंड पाने के लिए UPI PIN साझा न करें।'],
+    actionLabel: 'खरीदारी सुरक्षा देखें'
+  },
+  'res-corporate-whistleblower-vault': {
+    title: 'कॉर्पोरेट शिकायतकर्ता सुरक्षा गाइड',
+    summary: 'संगठनों में संदिग्ध गतिविधियों की सुरक्षित रिपोर्टिंग और डिजिटल साक्ष्य की सुरक्षा के उपाय।',
+    audience: 'सामान्य नागरिक',
+    keyTakeaways: ['संदिग्ध गतिविधियों का सुरक्षित रिकॉर्ड रखें।', 'संवेदनशील जानकारी केवल अधिकृत माध्यम से साझा करें।', 'रिपोर्ट करने से पहले उपलब्ध साक्ष्यों को सुरक्षित रखें।'],
+    actionLabel: 'सुरक्षा गाइड खोलें'
+  }
+};
+
 export default function AwarenessPage({ setActiveView }) {
+  const [language, setLanguage] = useState(() => {
+    try {
+      return sessionStorage.getItem('awareness-language') || 'en';
+    } catch {
+      return 'en';
+    }
+  });
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('awareness-language', language);
+    } catch {
+      // Continue without session storage when unavailable.
+    }
+  }, [language]);
+
   const [groupBy, setGroupBy] = useState('topic'); // 'topic' | 'audience'
   const [selectedTopic, setSelectedTopic] = useState('All Topics');
   const [selectedAudience, setSelectedAudience] = useState('All Audiences');
@@ -89,6 +179,20 @@ export default function AwarenessPage({ setActiveView }) {
 
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 py-8 sm:py-12 space-y-12">
+      <div className="flex justify-end">
+        <label className="flex items-center gap-2 text-sm font-medium text-[var(--ink)]">
+          {language === 'hi' ? 'भाषा:' : 'Language:'}
+          <select
+            value={language}
+            onChange={(e) => setLanguage(e.target.value)}
+            className="border border-gray-300 rounded-lg px-3 py-2 bg-white"
+            aria-label="Select language"
+          >
+            <option value="en">English</option>
+            <option value="hi">हिन्दी</option>
+          </select>
+        </label>
+      </div>
       {/* Hero Header */}
       <section className="rounded-3xl bg-gradient-to-br from-[var(--navy)] via-[#0d213b] to-[var(--ink)] text-white p-6 sm:p-10 shadow-md relative overflow-hidden">
         <div className="absolute top-0 right-0 w-80 h-80 bg-gradient-to-br from-amber-400/20 via-orange-500/10 to-transparent rounded-full blur-3xl pointer-events-none -mr-20 -mt-20" />
@@ -348,7 +452,12 @@ export default function AwarenessPage({ setActiveView }) {
                   {resources.map((res) => (
                     <ResourceCard
                       key={res.id}
-                      resource={res}
+                      resource={
+                        language === 'hi'
+                          ? { ...res, ...(HINDI_RESOURCES[res.id] || {}) }
+                          : res
+                      }
+                      language={language}
                       onNavigate={setActiveView}
                     />
                   ))}
@@ -475,7 +584,7 @@ export default function AwarenessPage({ setActiveView }) {
  * Displays title, short summary, format tags, audience, key takeaways, and action treatment.
  * Provides clear unavailable feedback if isAvailable is false.
  */
-function ResourceCard({ resource, onNavigate }) {
+function ResourceCard({ resource, onNavigate, language = 'en' }) {
   const isAvailable = resource.isAvailable !== false;
 
   return (
@@ -507,7 +616,10 @@ function ResourceCard({ resource, onNavigate }) {
 
           <div className="flex items-center gap-1.5 mt-1 text-xs text-[var(--ink-text)]/60">
             <Users className="w-3 h-3 text-[var(--mist)]" />
-            <span>Target: <strong>{resource.audience}</strong></span>
+            <span>
+              {language === 'hi' ? 'लक्षित समूह:' : 'Target:'}
+              {' '}<strong>{resource.audience}</strong>
+            </span>
           </div>
         </div>
 
@@ -520,7 +632,7 @@ function ResourceCard({ resource, onNavigate }) {
         {Array.isArray(resource.keyTakeaways) && resource.keyTakeaways.length > 0 && (
           <div className="space-y-1.5 pt-1">
             <div className="text-[11px] font-mono uppercase text-[var(--ink-text)]/50 font-bold tracking-wider">
-              Core Defense Insights
+              {language === 'hi' ? 'मुख्य सुरक्षा सुझाव' : 'Core Defense Insights'}
             </div>
             <ul className="space-y-1 text-xs text-[var(--ink-text)]/80">
               {resource.keyTakeaways.map((point, idx) => (
@@ -550,10 +662,10 @@ function ResourceCard({ resource, onNavigate }) {
           <div className="rounded-xl bg-amber-50 border border-amber-200 p-2.5 text-center">
             <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-900">
               <Info className="w-3.5 h-3.5 text-amber-600" />
-              <span>Resource in Review / Scheduled</span>
+              <span>{language === 'hi' ? 'संसाधन की समीक्षा जारी है' : 'Resource in Review / Scheduled'}</span>
             </div>
             <p className="text-[11px] text-amber-800/75 mt-0.5">
-              Available in the upcoming advisory publication cycle.
+              {language === 'hi' ? 'यह संसाधन जल्द उपलब्ध होगा।' : 'Available in the upcoming advisory publication cycle.'}
             </p>
           </div>
         )}
