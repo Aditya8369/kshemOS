@@ -69,8 +69,22 @@ def _receipt_digest(record_id: str, erased_at: datetime) -> str:
 class DPDPRetentionEnforcer:
     """Durable, lease-coordinated DPDP retention orchestrator with tombstone verification."""
 
-    def __init__(self, database_url: str | None = None) -> None:
+    def __init__(
+        self,
+        database_url: str | None = None,
+        retention_ttl_days: dict[str, int] | None = None,
+    ) -> None:
         self._lock = threading.RLock()
+        self.retention_ttl_days = dict(
+            RETENTION_TTL_DAYS if retention_ttl_days is None else retention_ttl_days
+        )
+
+        if any(
+            not isinstance(days, int) or isinstance(days, bool) or days < 1
+            for days in self.retention_ttl_days.values()
+        ):
+            raise ValueError("Retention periods must be positive integers")
+
         self._database_url = database_url
         self._engine = None
         self._session_factory = None
@@ -78,7 +92,12 @@ class DPDPRetentionEnforcer:
         if database_url:
             connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
             self._engine = create_engine(database_url, connect_args=connect_args, future=True)
-            self._session_factory = sessionmaker(bind=self._engine, autoflush=False, autocommit=False, expire_on_commit=False)
+            self._session_factory = sessionmaker(
+                bind=self._engine,
+                autoflush=False,
+                autocommit=False,
+                expire_on_commit=False,
+            )
             self._ensure_schema()
 
     def _ensure_schema(self) -> None:
@@ -113,6 +132,10 @@ class DPDPRetentionEnforcer:
             return self._session_factory()
         return get_session()
 
+    def get_retention_policy(self) -> dict[str, int]:
+        """Return a copy of the currently configured retention periods."""
+        return dict(self.retention_ttl_days)
+
     def register_record(
         self,
         *,
@@ -122,7 +145,7 @@ class DPDPRetentionEnforcer:
         legal_hold: bool = False,
         created_at: datetime | None = None,
     ) -> dict[str, Any]:
-        ttl_days = RETENTION_TTL_DAYS.get(category, 30)
+        ttl_days = self.retention_ttl_days.get(category, 30)
         created = _ensure_utc(created_at or datetime.now(timezone.utc))
         expires = created + timedelta(days=ttl_days)
         dek = secrets.token_bytes(32)
