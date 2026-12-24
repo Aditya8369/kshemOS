@@ -108,6 +108,7 @@ def _normalize_incident_payload(payload: dict[str, Any]) -> dict[str, Any]:
     item.setdefault("lifecycle_state", "open")
     item.setdefault("lifecycle_history", [])
     item.setdefault("notes", [])
+    item.setdefault("handoffs", [])
     item.setdefault("version", 1)
     return item
 
@@ -355,6 +356,16 @@ def apply_update(
             existing = list(incident.get("notes") or [])
             existing.append(note_text)
             updated["notes"] = existing
+
+    if changes.get("handoff"):
+        handoff = dict(changes["handoff"])
+        handoff["status"] = incident.get("status")
+        handoff["severity"] = incident.get("severity")
+        handoff["created_at"] = now
+        updated["handoffs"] = [
+            *incident.get("handoffs", []),
+            handoff,
+        ]
 
     if updated.get("first_response_at") is None and (
         updated.get("assigned_to") or updated.get("status") != "new"
