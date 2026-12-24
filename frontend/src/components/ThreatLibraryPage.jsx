@@ -6,6 +6,12 @@ export default function ThreatLibraryPage({ setActiveView }) {
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const PAGE_SIZE = 10;
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, selectedCategory]);
   useEffect(() => {
     let mounted = true;
     getRuleLibrarySamples(2200)
@@ -17,7 +23,13 @@ export default function ThreatLibraryPage({ setActiveView }) {
           setError('Unable to load threat library. Please try again.');
         }
       });
-    return () => {
+    const totalPages = Math.max(1, Math.ceil(filteredCases.length / PAGE_SIZE));
+  const paginatedCases = filteredCases.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  );
+
+  return () => {
       mounted = false;
     };
   }, []);
@@ -163,7 +175,7 @@ export default function ThreatLibraryPage({ setActiveView }) {
         </p>
         <div className="space-y-3">
                 {filteredCases.length > 0 ? (
-                  filteredCases.map((sample) => (
+                  paginatedCases.map((sample) => (
                   <div
                     key={`${sample.phrase}-${sample.authority}-${sample.target}`}
                     className="rounded-2xl border border-[var(--paper-line)] bg-[var(--paper)] p-4"
