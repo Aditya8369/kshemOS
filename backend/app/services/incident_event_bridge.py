@@ -1,4 +1,4 @@
-"""Transactional domain-event outbox & operational reconciliation bridge for incidents, triage, SLA, CRDT, and WebSocket pub/sub."""
+﻿"""Transactional domain-event outbox & operational reconciliation bridge for incidents, triage, SLA, CRDT, and WebSocket pub/sub."""
 
 from __future__ import annotations
 
@@ -186,6 +186,7 @@ def on_incident_updated(
             "severity": updated_incident.get("severity"),
             "previous_status": old_incident.get("status"),
             "status": updated_incident.get("status"),
+            "previous_assigned_to": old_incident.get("assigned_to"),
             "assigned_to": updated_incident.get("assigned_to"),
             "version": updated_incident.get("version", 1),
             "sla": sla_snapshot,
@@ -310,3 +311,4 @@ def evaluate_sla_and_broadcast(now: datetime | None = None) -> dict[str, Any]:
                 newly_broadcast.append(esc)
 
     return {**res, "newly_broadcast": newly_broadcast}
+
