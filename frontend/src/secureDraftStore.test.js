@@ -5,6 +5,7 @@ import {
   resetSecureDraftStore,
   saveJson,
   loadJson,
+  deleteJson,
   decryptJson,
   encryptJson,
   generateDeviceKey,
@@ -114,6 +115,54 @@ test('offline incident drafts are encrypted, not written as plaintext', async ()
   const decrypted = await decryptJson(envelope);
   assert.equal(decrypted.length, 1);
   assert.match(decrypted[0].description, /Informant says/);
+
+  resetSecureDraftStore();
+});
+
+
+test('returns fallback when a saved draft does not exist', async () => {
+  const backend = captureBackend();
+  setSecureBackend(backend);
+
+  const fallback = { description: '' };
+  const loaded = await loadJson('kshemos.missing.draft', fallback);
+
+  assert.deepEqual(loaded, fallback);
+
+  resetSecureDraftStore();
+});
+
+test('deletes a saved draft and returns fallback afterwards', async () => {
+  const backend = captureBackend();
+  setSecureBackend(backend);
+
+  const key = 'kshemos.citizen.report.draft';
+  await saveJson(key, { description: 'Incomplete incident report' });
+
+  assert.ok(backend.records.has(key));
+
+  await deleteJson(key);
+
+  assert.equal(backend.records.has(key), false);
+  assert.equal(await loadJson(key, null), null);
+
+  resetSecureDraftStore();
+});
+
+
+test('returns fallback gracefully when secure storage fails', async () => {
+  const backend = captureBackend();
+
+  backend.get = async () => {
+    throw new Error('Storage unavailable');
+  };
+
+  setSecureBackend(backend);
+
+  const fallback = { description: '' };
+  const loaded = await loadJson('kshemos.storage.error', fallback);
+
+  assert.deepEqual(loaded, fallback);
 
   resetSecureDraftStore();
 });
