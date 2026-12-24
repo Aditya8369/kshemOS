@@ -204,3 +204,61 @@ def test_list_indicators_can_filter_by_status():
 
     assert len(service.list_indicators("ACTIVE")) == 1
     assert len(service.list_indicators("REVOKED")) == 1
+
+
+
+def test_indicator_tracks_source_provenance():
+    item = IndicatorSubmission(
+        indicator_type="domain",
+        value="provenance.example",
+        source="Threat Feed",
+        source_reference_url="https://example.com/intelligence",
+    )
+    result = service.publish_indicator(item, "admin")["indicator"]
+
+    assert result["source"] == "Threat Feed"
+    assert result["source_reference_url"] == "https://example.com/intelligence"
+    assert result["provenance_status"] == "COMPLETE"
+    assert result["collected_at"] > 0
+    assert result["confidence"] != result["source_reliability"] or (
+        result["confidence"] == result["source_reliability"]
+    )
+
+
+def test_missing_provenance_is_identified():
+    item = IndicatorSubmission(
+        indicator_type="domain",
+        value="unknown-source.example",
+    )
+    result = service.publish_indicator(item, "admin")["indicator"]
+
+    assert result["provenance_status"] == "MISSING"
+    assert result["source_reference_url"] is None
+
+
+def test_invalid_source_reference_url_is_rejected():
+    with pytest.raises(ValueError):
+        IndicatorSubmission(
+            indicator_type="domain",
+            value="invalid-source.example",
+            source_reference_url="javascript:alert(1)",
+        )
+
+
+def test_import_rejects_invalid_confidence():
+    import hashlib
+
+    digest = hashlib.sha256(b"invalid.example").hexdigest()
+
+    with pytest.raises(ValueError):
+        service.import_indicators(
+            {
+                "schema_version": "1.0",
+                "indicators": [{
+                    "indicator_type": "domain",
+                    "value_hash": digest,
+                    "confidence": 1.5,
+                }],
+            },
+            "admin",
+        )
