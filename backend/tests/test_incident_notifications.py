@@ -215,6 +215,43 @@ class TestIncidentNotifications(unittest.TestCase):
         self.assertIsNone(retried["error_message"])
         self.assertEqual(len(retried["retry_history"]), 2)
 
+    def test_notification_read_state_and_filtering(self):
+        inc = incidents.create_incident(
+            category="scam_call",
+            description="Read state test incident",
+            region="Central Zone",
+        )
+        incidents.update_incident(inc["id"], {"assigned_to": "OFF-DELHI-101"})
+
+        notifications = incident_notifications.list_delivery_audit(
+            incident_id=inc["id"],
+            recipient_id="OFF-DELHI-101",
+        )
+        self.assertTrue(notifications)
+
+        notification_id = notifications[0]["notification_id"]
+
+        self.assertFalse(notifications[0]["is_read"])
+        self.assertIsNone(notifications[0]["read_at"])
+
+        updated = incident_notifications.mark_notification_read(notification_id)
+        self.assertTrue(updated["is_read"])
+        self.assertIsNotNone(updated["read_at"])
+
+        unread = incident_notifications.list_delivery_audit(
+            incident_id=inc["id"],
+            recipient_id="OFF-DELHI-101",
+            is_read=False,
+        )
+        read = incident_notifications.list_delivery_audit(
+            incident_id=inc["id"],
+            recipient_id="OFF-DELHI-101",
+            is_read=True,
+        )
+
+        self.assertNotIn(notification_id, [item["notification_id"] for item in unread])
+        self.assertIn(notification_id, [item["notification_id"] for item in read])
+
     def test_incident_service_integration(self):
         """Incidents lifecycle actions automatically generate delivery audit entries."""
         inc = incidents.create_incident(
