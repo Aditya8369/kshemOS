@@ -1,4 +1,4 @@
-﻿from fastapi import APIRouter, Depends, HTTPException
+﻿from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.models import (
     Incident,
@@ -98,7 +98,16 @@ def _visible_regions(principal: Principal, regions: list[str]) -> list[str]:
 
 
 @router.get("", response_model=IncidentFeedResponse)
-def feed(principal: Principal = Depends(get_current_principal)):
+def feed(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(20, ge=1, le=100),
+    sort_by: str = Query("created_at"),
+    sort_order: str = Query("desc", pattern="^(asc|desc)$"),
+    status: str | None = Query(None),
+    severity: str | None = Query(None),
+    category: str | None = Query(None),
+    principal: Principal = Depends(get_current_principal),
+):
     _require_action(principal, "read")
     result = incidents.get_feed()
 
@@ -110,8 +119,53 @@ def feed(principal: Principal = Depends(get_current_principal)):
             continue
         visible_incidents.append(redact_incident(incident, principal))
 
+    allowed_sort_fields = {
+        "created_at", "updated_at", "severity", "status", "category", "id"
+    }
+    if sort_by not in allowed_sort_fields:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Unsupported sort_by field. Choose from: {', '.join(sorted(allowed_sort_fields))}",
+        )
+
+    if status:
+        visible_incidents = [
+            item for item in visible_incidents
+            if item.get("status") == status
+        ]
+    if severity:
+        visible_incidents = [
+            item for item in visible_incidents
+            if item.get("severity") == severity
+        ]
+    if category:
+        visible_incidents = [
+            item for item in visible_incidents
+            if item.get("category") == category
+        ]
+
+    visible_incidents.sort(
+        key=lambda item: (
+            item.get(sort_by) is None,
+            str(item.get(sort_by, "")).lower(),
+            str(item.get("id", "")),
+        ),
+        reverse=(sort_order == "desc"),
+    )
+
+    total = len(visible_incidents)
+    total_pages = (total + page_size - 1) // page_size
+    start = (page - 1) * page_size
+    visible_incidents = visible_incidents[start:start + page_size]
+
     visible_regions = set(_visible_regions(principal, result.get("regions", [])))
     result["incidents"] = visible_incidents
+    result["pagination"] = {
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+        "total_pages": total_pages,
+    }
     result["regions"] = [
         region for region in result.get("regions", [])
         if region in visible_regions
