@@ -237,3 +237,56 @@ def test_preview_html_endpoint():
     assert "SECTION 63 OF THE BHARATIYA SAKSHYA ADHINIYAM, 2023" in html
     assert "time.nplindia.org" in html
     assert "FIR NO. 99/2026" in html
+from app.services import evidence_affidavit as affidavit_service
+
+
+def test_report_templates_include_predefined_options():
+    templates = affidavit_service.get_report_templates()
+    assert {"general", "cybercrime", "digital_evidence"} <= set(templates)
+
+
+def test_report_preview_preserves_incident_and_evidence_references():
+    report = affidavit_service.build_investigation_report_preview(
+        template_id="general",
+        report_data={
+            "incident_id": "INC-664",
+            "title": "Suspicious Activity",
+            "summary": "Investigation summary",
+            "findings": "Suspicious login activity identified",
+            "affected_entities": ["account-123"],
+            "evidence_references": ["EV-101", "EV-102"],
+        },
+        selected_sections=["incident_summary", "evidence_references"],
+    )
+
+    assert report["incident_id"] == "INC-664"
+    assert report["is_preview"] is True
+    assert report["is_finalized"] is False
+    assert len(report["sections"]) == 2
+    assert report["sections"][1]["content"] == ["EV-101", "EV-102"]
+
+
+def test_report_preview_rejects_missing_required_fields():
+    import pytest
+
+    with pytest.raises(ValueError, match="Missing required report fields"):
+        affidavit_service.build_investigation_report_preview(
+            "general",
+            {"incident_id": "INC-664", "title": "Incomplete"},
+        )
+
+
+def test_report_preview_rejects_unknown_sections():
+    import pytest
+
+    with pytest.raises(ValueError, match="Unsupported report sections"):
+        affidavit_service.build_investigation_report_preview(
+            "general",
+            {
+                "incident_id": "INC-664",
+                "title": "Investigation",
+                "summary": "Summary",
+                "findings": "Findings",
+            },
+            selected_sections=["unknown_section"],
+        )
