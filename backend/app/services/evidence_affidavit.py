@@ -94,6 +94,85 @@ HARDWARE_SIGNATURE_CATALOG = {
 }
 
 
+
+REPORT_TEMPLATES = {
+    "general": {
+        "name": "General Investigation",
+        "sections": ["incident_summary", "findings", "affected_entities", "evidence_references"],
+        "required_fields": ["incident_id", "title", "summary", "findings"],
+    },
+    "cybercrime": {
+        "name": "Cybercrime Investigation",
+        "sections": ["incident_summary", "findings", "affected_entities", "evidence_references"],
+        "required_fields": ["incident_id", "title", "summary", "findings", "evidence_references"],
+    },
+    "digital_evidence": {
+        "name": "Digital Evidence Report",
+        "sections": ["incident_summary", "findings", "evidence_references"],
+        "required_fields": ["incident_id", "title", "summary", "evidence_references"],
+    },
+}
+
+
+def get_report_templates() -> dict[str, dict[str, Any]]:
+    """Return available investigation report templates."""
+    return copy.deepcopy(REPORT_TEMPLATES)
+
+
+def build_investigation_report_preview(
+    template_id: str,
+    report_data: dict[str, Any],
+    selected_sections: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    """Validate report data and build a preview without finalizing it."""
+    template = REPORT_TEMPLATES.get(template_id)
+    if template is None:
+        raise ValueError(f"Unknown report template: {template_id}")
+
+    if not isinstance(report_data, dict):
+        raise ValueError("Report data must be an object.")
+
+    missing = [
+        field for field in template["required_fields"]
+        if report_data.get(field) is None
+        or report_data.get(field) == ""
+        or report_data.get(field) == []
+    ]
+    if missing:
+        raise ValueError(f"Missing required report fields: {', '.join(missing)}")
+
+    sections = selected_sections or template["sections"]
+    invalid_sections = set(sections) - set(template["sections"])
+    if invalid_sections:
+        raise ValueError(
+            f"Unsupported report sections: {', '.join(sorted(invalid_sections))}"
+        )
+
+    section_values = {
+        "incident_summary": {
+            "incident_id": report_data["incident_id"],
+            "title": report_data["title"],
+            "summary": report_data["summary"],
+        },
+        "findings": report_data.get("findings"),
+        "affected_entities": report_data.get("affected_entities", []),
+        "evidence_references": report_data.get("evidence_references", []),
+    }
+
+    return {
+        "template_id": template_id,
+        "template_name": template["name"],
+        "incident_id": report_data["incident_id"],
+        "sections": [
+            {"section": name, "content": copy.deepcopy(section_values[name])}
+            for name in sections
+        ],
+        "is_valid": True,
+        "is_preview": True,
+        "is_finalized": False,
+    }
+
+
 def _now_ms() -> int:
     return int(time.time() * 1000)
 
