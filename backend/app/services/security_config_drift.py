@@ -291,4 +291,5 @@ def reset_state() -> None:
     """Reset in-memory state for isolated tests."""
     with _lock:
         _baselines.clear()
-        _reports.clear()\n        _assessments.clear()
+        _reports.clear()
+        _assessments.clear()
