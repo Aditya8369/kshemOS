@@ -333,19 +333,34 @@ def build_sanitized_notification_content(
     ).strftime("%Y-%m-%d %H:%M:%S UTC")
 
     body_snippet = (
-        f"OFFICIAL DISPATCH NOTICE — RESTRICTED TO AUTHORIZED PERSONNEL\n"
-        f"Incident Reference ID: {inc_id}\n"
-        f"Jurisdiction Command: {jur_id}\n"
-        f"Operational Sector: {region}\n"
-        f"Classification Category: {category}\n"
-        f"Operational Priority: {severity}\n"
-        f"Action Timestamp: {assignment_time_iso}\n"
-        f"Event Trigger: {label}\n"
-        f"Designated Officer: {recipient['name']} ({recipient['role'].upper()})\n\n"
-        f"Action Required:\n"
+        f"OFFICIAL DISPATCH NOTICE — RESTRICTED TO AUTHORIZED PERSONNEL
+"
+        f"Incident Reference ID: {inc_id}
+"
+        f"Jurisdiction Command: {jur_id}
+"
+        f"Operational Sector: {region}
+"
+        f"Classification Category: {category}
+"
+        f"Operational Priority: {severity}
+"
+        f"Action Timestamp: {assignment_time_iso}
+"
+        f"Event Trigger: {label}
+"
+        f"Designated Officer: {recipient['name']} ({recipient['role'].upper()})
+
+"
+        f"Action Required:
+"
         f"You are receiving this official dispatch as an authorized {recipient['role']} for {jur_id}. "
-        f"Access the secure terminal below to review assigned tasks and initiate response protocols.\n\n"
-        f"Secure Terminal Link: {secure_link}\n\n"
+        f"Access the secure terminal below to review assigned tasks and initiate response protocols.
+
+"
+        f"Secure Terminal Link: {secure_link}
+
+"
         f"[SECURITY NOTICE: Pursuant to SOP 24-B & Digital Evidence Handling Mandates, all citizen "
         f"personal identifying information (PII), caller numbers, transcripts, and evidentiary files "
         f"are strictly withheld from automated email dispatches. Access complete case artifacts exclusively "
@@ -440,7 +455,9 @@ def dispatch_incident_notifications(
                 "retry_history": [],
             }
             with _lock:
-                outcome.setdefault("is_read", False)\n            outcome.setdefault("read_at", None)\n            _NOTIFICATIONS[notif_id] = outcome
+                outcome.setdefault("is_read", False)
+            outcome.setdefault("read_at", None)
+            _NOTIFICATIONS[notif_id] = outcome
             dispatched_outcomes.append(outcome)
             continue
 
@@ -604,12 +621,16 @@ def list_delivery_audit(
     event_type: str | None = None,
     status: str | None = None,
     limit: int = 100,
+    is_read: bool | None = None,
 ) -> list[dict[str, Any]]:
     """Returns delivery outcome audit entries filtered by operational criteria."""
     with _lock:
         items = list(_NOTIFICATIONS.values())
 
-    if is_read is not None:\n        items = [item for item in items if item.get("is_read", False) is is_read]\n\n    # Sort descending by timestamp
+    if is_read is not None:
+        items = [item for item in items if item.get("is_read", False) is is_read]
+
+    # Sort descending by timestamp
     items.sort(key=lambda x: x.get("created_at", 0), reverse=True)
 
     filtered = []
