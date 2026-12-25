@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   ShieldAlert,
   Users,
@@ -75,17 +75,34 @@ export default function MutualAidRebalanceView({ serviceAreas = [], incidents = 
   });
 
   const [actionMessage, setActionMessage] = useState(null);
+  const mountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const workspaceSeqRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const loadData = useCallback(async () => {
+    const requestId = ++loadSeqRef.current;
     try {
       const res = await fetchMutualAidDataApi(incidents, serviceAreas);
+      if (!mountedRef.current || requestId !== loadSeqRef.current) return;
       setData(res);
       const sunsets = await getSunsetAuditLogApi();
+      if (!mountedRef.current || requestId !== loadSeqRef.current) return;
       setSunsetLogs(sunsets || []);
     } catch (e) {
-      console.error('Failed to load mutual aid data:', e);
+      if (mountedRef.current && requestId === loadSeqRef.current) {
+        console.error('Failed to load mutual aid data:', e);
+      }
     } finally {
-      setLoading(false);
+      if (mountedRef.current && requestId === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, [incidents, serviceAreas]);
 
@@ -97,15 +114,21 @@ export default function MutualAidRebalanceView({ serviceAreas = [], incidents = 
 
   // Handle drill down into a taskforce workspace
   async function openTaskforceWorkspace(taskforceId) {
+    const requestId = ++workspaceSeqRef.current;
     setActiveTaskforceId(taskforceId);
     setLoadingWorkspace(true);
     try {
       const ws = await getJointTaskforceWorkspaceApi(taskforceId, incidents);
+      if (!mountedRef.current || requestId !== workspaceSeqRef.current) return;
       setTaskforceWorkspace(ws);
     } catch (err) {
-      console.error(err);
+      if (mountedRef.current && requestId === workspaceSeqRef.current) {
+        console.error(err);
+      }
     } finally {
-      setLoadingWorkspace(false);
+      if (mountedRef.current && requestId === workspaceSeqRef.current) {
+        setLoadingWorkspace(false);
+      }
     }
   }
 
