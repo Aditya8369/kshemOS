@@ -295,6 +295,11 @@ class Incident(BaseModel):
     handoffs: List[IncidentHandoff] = Field(default_factory=list)
     lifecycle_state: Literal["open", "under_investigation", "resolved", "archived"] = "open"
     lifecycle_history: List[Dict[str, Any]] = Field(default_factory=list)
+    alert_lifecycle_state: Literal[
+        "new", "acknowledged", "investigating",
+        "escalated", "resolved", "false_positive"
+    ] = "new"
+    alert_lifecycle_history: List[Dict[str, Any]] = Field(default_factory=list)
     voiceprint_match: Optional[Dict[str, Any]] = Field(
         default=None,
         description="Acoustic syndicate voiceprint fingerprint match details and repeat caller cross-links",
@@ -320,6 +325,14 @@ class IncidentCreateRequest(BaseModel):
 class InvestigationLifecycleRequest(BaseModel):
     target_state: Literal["open", "under_investigation", "resolved", "archived"]
     reason: Optional[str] = Field(None, max_length=1000)
+
+
+class AlertLifecycleRequest(BaseModel):
+    target_state: Literal[
+        "new", "acknowledged", "investigating",
+        "escalated", "resolved", "false_positive"
+    ]
+    notes: Optional[str] = Field(None, max_length=1000)
 
 
 class IncidentUpdateRequest(BaseModel):
