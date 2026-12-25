@@ -678,3 +678,13 @@ def get_registered_officer(officer_id: str) -> dict[str, Any] | None:
         officer = _OFFICERS.get(officer_id)
         return dict(officer) if officer is not None else None
 
+def mark_notification_read(notification_id: str) -> dict[str, Any]:
+    """Mark a notification as read and persist its read timestamp."""
+    with _lock:
+        notification = _NOTIFICATIONS.get(notification_id)
+        if notification is None:
+            raise ValueError(f"Notification {notification_id} not found")
+
+        notification["is_read"] = True
+        notification["read_at"] = _now_ms()
+        return dict(notification)
