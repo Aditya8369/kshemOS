@@ -26,6 +26,7 @@ class IndicatorSubmission(BaseModel):
     value: str = Field(min_length=1, max_length=2048)
     confidence: float = Field(default=0.7, ge=0.0, le=1.0)
     source: str = Field(default="administrator", min_length=1, max_length=100)
+    source_reference_url: str | None = Field(default=None, max_length=2048)
     source_reliability: float = Field(default=0.7, ge=0.0, le=1.0)
     ttl_seconds: int = Field(default=DEFAULT_TTL_SECONDS, ge=60, le=MAX_TTL_SECONDS)
 
@@ -134,6 +135,9 @@ def publish_indicator(payload: IndicatorSubmission, publisher: str) -> dict:
             "verification_status": "PENDING",
             "status": "ACTIVE",
             "source": payload.source,
+            "source_reference_url": payload.source_reference_url,
+            "provenance_status": "COMPLETE" if payload.source_reference_url else "MISSING",
+            "collected_at": now,
             "publisher": publisher[:100],
             "created_at": now,
             "expires_at": now + payload.ttl_seconds,
@@ -195,6 +199,12 @@ def import_indicators(payload: dict, publisher: str) -> dict:
 
         if not re.fullmatch(r"[a-f0-9]{64}", value_hash):
             raise ValueError("Invalid indicator fingerprint")
+        confidence = item.get("confidence", 0.5)
+        reliability = item.get("source_reliability", 0.5)
+        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0.0 <= confidence <= 1.0:
+            raise ValueError("Confidence must be between 0 and 1")
+        if isinstance(reliability, bool) or not isinstance(reliability, (int, float)) or not 0.0 <= reliability <= 1.0:
+            raise ValueError("Source reliability must be between 0 and 1")
 
         fingerprint = hashlib.sha256(
             f"shared:{kind}:{value_hash}".encode()
@@ -219,9 +229,7 @@ def import_indicators(payload: dict, publisher: str) -> dict:
                 "indicator_type": kind,
                 "value_hash": value_hash,
                 "confidence": float(confidence),
-                "source_reliability": max(
-                    0.0, min(1.0, float(item.get("source_reliability", 0.5)))
-                ),
+                "source_reliability": float(reliability),
                 "verification_status": "PENDING",
                 "status": "ACTIVE",
                 "source": str(item.get("source", "external-feed"))[:100],
