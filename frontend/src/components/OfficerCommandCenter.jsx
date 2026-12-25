@@ -819,7 +819,7 @@ export default function OfficerCommandCenter() {
                 </span>
                 <div>
                   <div className="text-[10px] font-mono uppercase tracking-wider text-rose-300 font-bold">
-                    Priority 1 Â· Immediate Action
+                    Priority 1 · Immediate Action
                   </div>
                   <div className="text-xs font-semibold text-white">
                     {headline.critical} Critical Case{headline.critical === 1 ? '' : 's'} Active
