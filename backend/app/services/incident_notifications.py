@@ -440,7 +440,7 @@ def dispatch_incident_notifications(
                 "retry_history": [],
             }
             with _lock:
-                _NOTIFICATIONS[notif_id] = outcome
+                outcome.setdefault("is_read", False)\n            outcome.setdefault("read_at", None)\n            _NOTIFICATIONS[notif_id] = outcome
             dispatched_outcomes.append(outcome)
             continue
 
@@ -609,7 +609,7 @@ def list_delivery_audit(
     with _lock:
         items = list(_NOTIFICATIONS.values())
 
-    # Sort descending by timestamp
+    if is_read is not None:\n        items = [item for item in items if item.get("is_read", False) is is_read]\n\n    # Sort descending by timestamp
     items.sort(key=lambda x: x.get("created_at", 0), reverse=True)
 
     filtered = []
@@ -666,3 +666,14 @@ def get_registered_officer(officer_id: str) -> dict[str, Any] | None:
         officer = _OFFICERS.get(officer_id)
         return dict(officer) if officer is not None else None
 
+
+
+def mark_notification_read(notification_id: str) -> dict[str, Any]:
+    """Mark a notification as read and record the read timestamp."""
+    with _lock:
+        notification = _NOTIFICATIONS.get(notification_id)
+        if notification is None:
+            raise ValueError(f"Notification {notification_id} not found")
+        notification["is_read"] = True
+        notification["read_at"] = _now_ms()
+        return dict(notification)
