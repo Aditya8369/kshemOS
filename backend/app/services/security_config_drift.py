@@ -17,6 +17,7 @@ from app.services.policy_engine import policy_engine
 _lock = threading.RLock()
 _baselines: dict[str, list[dict[str, Any]]] = {}
 _reports: dict[str, dict[str, Any]] = {}
+_assessments: list[dict[str, Any]] = []
 
 _SECRET_MARKERS = (
     "password", "passwd", "secret", "token", "api_key",
@@ -290,4 +291,4 @@ def reset_state() -> None:
     """Reset in-memory state for isolated tests."""
     with _lock:
         _baselines.clear()
-        _reports.clear()
+        _reports.clear()\n        _assessments.clear()

@@ -178,3 +178,69 @@ def test_missing_baseline_returns_404(client):
         json={"baseline_id": "missing"},
     )
     assert response.status_code == 404
+from app.services import security_config_drift as drift
+
+
+def test_security_health_detects_missing_policy_rules(monkeypatch):
+    monkeypatch.setattr(
+        drift, "_current_snapshot",
+        lambda: {"version": "1", "rules": []},
+    )
+
+    result = drift.assess_security_configuration()
+
+    assert result["status"] == "unhealthy"
+    assert result["severity_summary"]["critical"] == 1
+    assert "recommendation" in result["issues"][0]
+
+
+def test_security_health_detects_rules_without_roles(monkeypatch):
+    monkeypatch.setattr(
+        drift, "_current_snapshot",
+        lambda: {"version": "1", "rules": [{"resource": "cases"}]},
+    )
+
+    result = drift.assess_security_configuration()
+
+    assert result["severity_summary"]["high"] == 1
+
+
+def test_security_health_returns_healthy_for_valid_policy(monkeypatch):
+    monkeypatch.setattr(
+        drift, "_current_snapshot",
+        lambda: {
+            "version": "1",
+            "rules": [{"resource": "cases", "roles": ["admin"]}],
+        },
+    )
+
+    result = drift.assess_security_configuration()
+
+    assert result["status"] == "healthy"
+    assert result["issue_count"] == 0
+
+
+def test_security_health_history_is_recorded(monkeypatch):
+    monkeypatch.setattr(
+        drift, "_current_snapshot",
+        lambda: {"version": "1", "rules": []},
+    )
+
+    assessment = drift.assess_security_configuration()
+
+    assert drift.list_security_assessments()[-1]["assessment_id"] == assessment["assessment_id"]
+
+
+def test_security_health_never_exposes_secret_values(monkeypatch):
+    monkeypatch.setattr(
+        drift, "_current_snapshot",
+        lambda: {
+            "version": "1",
+            "rules": [],
+            "api_token": "super-secret-value",
+        },
+    )
+
+    result = drift.assess_security_configuration()
+
+    assert "super-secret-value" not in str(result)
