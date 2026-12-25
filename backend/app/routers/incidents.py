@@ -353,3 +353,116 @@ def update_staffing(
         raise HTTPException(status_code=404, detail="Unknown region")
     return {"region": region, "officers_on_duty": payload.officers_on_duty}
 
+from datetime import datetime, timezone
+from fastapi import Query
+from app.services import evidence as evidence_service
+from app.services import regional_threat_mesh
+@router.get("/search")
+def unified_search(
+    q: str = Query(..., min_length=1, max_length=200),
+    record_type: str = Query("all", pattern="^(all|incidents|evidence|threats)$"),
+    start_date: str | None = None,
+    end_date: str | None = None,
+    principal: Principal = Depends(get_current_principal),
+):
+    """Search authorized incidents, evidence metadata and published threat intelligence."""
+    _require_action(principal, "read")
+
+    term = q.strip().lower()
+    if not term:
+        raise HTTPException(status_code=422, detail="Search query cannot be empty")
+
+    def matches(item):
+        if hasattr(item, "model_dump"):
+            item = item.model_dump()
+        return term in str(item).lower()
+
+    def in_date_range(item, *date_fields):
+        value = next((item.get(field) for field in date_fields if item.get(field)), None)
+        if value is None:
+            return not start_date and not end_date
+        try:
+            if isinstance(value, (int, float)):
+                date_value = datetime.fromtimestamp(
+                    value / 1000 if value > 10_000_000_000 else value,
+                    tz=timezone.utc,
+                ).date()
+            else:
+                date_value = datetime.fromisoformat(
+                    str(value).replace("Z", "+00:00")
+                ).date()
+            if start_date and date_value < datetime.fromisoformat(start_date).date():
+                return False
+            if end_date and date_value > datetime.fromisoformat(end_date).date():
+                return False
+            return True
+        except (ValueError, TypeError, OverflowError):
+            return False
+
+    results = {"incidents": [], "evidence": [], "threats": []}
+
+    if record_type in ("all", "incidents"):
+        for item in incidents.get_feed().get("incidents", []):
+            try:
+                require_incident_scope(principal, item)
+            except HTTPException:
+                continue
+            if matches(item) and in_date_range(item, "opened_at", "updated_at"):
+                results["incidents"].append({
+                    "id": item.get("id"),
+                    "type": "incident",
+                    "title": item.get("title"),
+                    "description": item.get("description"),
+                    "url": f"/incidents/{item.get('id')}",
+                    "record": redact_incident(item, principal),
+                })
+
+    if record_type in ("all", "evidence"):
+        for item in evidence_service.list_evidence():
+            try:
+                incident_id = item.get("incident_id")
+                incident = incidents.get_incident(incident_id) if incident_id else None
+                if not incident:
+                    continue
+                require_region_access(incident.get("region", ""), principal)
+                require_incident_scope(principal, incident)
+            except HTTPException:
+                continue
+
+            if matches(item) and in_date_range(item, "ingested_at", "created_at"):
+                results["evidence"].append({
+                    "id": item.get("id"),
+                    "type": "evidence",
+                    "title": item.get("filename") or item.get("name") or item.get("id"),
+                    "url": f"/evidence/{item.get('id')}",
+                    "record": item,
+                })
+
+    if record_type in ("all", "threats"):
+        # Draft advisories are restricted to administrators and commanders.
+        if principal.role in ("admin", "commander"):
+            for item in regional_threat_mesh.list_micro_advisories(
+                status="PUBLISHED_ACTIVE"
+            ):
+                data = item.model_dump()
+                if matches(data) and in_date_range(data, "drafted_at", "published_at"):
+                    results["threats"].append({
+                        "id": data.get("id"),
+                        "type": "threat",
+                        "title": data.get("title") or data.get("scam_type") or data.get("id"),
+                        "url": f"/threat-mesh/advisories/{data.get('id')}",
+                        "record": data,
+                    })
+
+    return {
+        "query": q,
+        "record_type": record_type,
+        "total": sum(len(items) for items in results.values()),
+        "results": results,
+        "message": (
+            "No matching records found. Try different keywords or adjust your filters."
+            if not any(results.values()) else None
+        ),
+    }
+
+
