@@ -33,7 +33,7 @@ LIFECYCLE_STATES = ["open", "under_investigation", "resolved", "archived"]
 
 ALERT_LIFECYCLE_TRANSITIONS = {
     "new": {"acknowledged", "false_positive"},
-    "acknowledged": {"investigating", "escalated", "false_positive"},
+    "acknowledged": {"investigating", "escalated", "resolved", "false_positive"},
     "investigating": {"escalated", "resolved", "false_positive"},
     "escalated": {"investigating", "resolved", "false_positive"},
     "resolved": set(),
