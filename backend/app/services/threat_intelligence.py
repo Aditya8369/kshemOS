@@ -37,6 +37,16 @@ class IndicatorSubmission(BaseModel):
             raise ValueError("Unsupported indicator type")
         return value
 
+    @field_validator("source_reference_url")
+    @classmethod
+    def validate_source_reference_url(cls, value):
+        if value is None or not value.strip():
+            return None
+        parsed = urlsplit(value.strip())
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("Source reference must be a valid HTTP(S) URL")
+        return value.strip()
+
     @field_validator("value")
     @classmethod
     def validate_value(cls, value, info):
@@ -208,7 +218,7 @@ def import_indicators(payload: dict, publisher: str) -> dict:
                 "fingerprint": fingerprint,
                 "indicator_type": kind,
                 "value_hash": value_hash,
-                "confidence": max(0.0, min(1.0, float(item.get("confidence", 0.5)))),
+                "confidence": float(confidence),
                 "source_reliability": max(
                     0.0, min(1.0, float(item.get("source_reliability", 0.5)))
                 ),
