@@ -143,3 +143,30 @@ def test_concurrent_hold_vs_sweep_safety(tmp_path):
         assert status["erased"] is False
     else:
         assert status["verified"] is True
+
+def test_configurable_retention_policy_and_dry_run(tmp_path):
+    enforcer = DPDPRetentionEnforcer(
+        database_url=f"sqlite:///{tmp_path / 'custom_policy.db'}",
+        retention_ttl_days={
+            "closed_triage": 5,
+            "active_fir": 180,
+        },
+    )
+
+    old_time = datetime.now(timezone.utc) - timedelta(days=10)
+
+    enforcer.register_record(
+        record_id="REC-CUSTOM",
+        category="closed_triage",
+        pii_payload="SensitiveData",
+        created_at=old_time,
+    )
+
+    assert enforcer.get_retention_policy()["closed_triage"] == 5
+
+    preview = enforcer.sweep(dry_run=True)
+
+    assert preview["candidate_count"] == 1
+    assert preview["erased_count"] == 0
+    assert enforcer.reveal_pii("REC-CUSTOM") == "SensitiveData"
+
