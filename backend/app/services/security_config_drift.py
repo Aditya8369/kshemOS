@@ -293,3 +293,44 @@ def reset_state() -> None:
         _baselines.clear()
         _reports.clear()
         _assessments.clear()
+
+
+def assess_security_configuration() -> dict[str, Any]:
+    """Evaluate the active policy snapshot and retain a redacted assessment history."""
+    snapshot = _safe_snapshot(_current_snapshot())
+    rules = snapshot.get("rules")
+    issues: list[dict[str, str]] = []
+    if not isinstance(rules, list) or not rules:
+        issues.append({
+            "severity": "critical",
+            "setting": "rules",
+            "message": "No active policy rules are configured.",
+            "recommendation": "Restore and review the approved policy rule set.",
+        })
+    else:
+        for index, rule in enumerate(rules):
+            if not isinstance(rule, dict) or not rule.get("roles"):
+                issues.append({
+                    "severity": "high",
+                    "setting": f"rules[{index}].roles",
+                    "message": "A policy rule has no authorized roles.",
+                    "recommendation": "Assign explicit least-privilege roles to this rule.",
+                })
+    summary = {level: sum(issue["severity"] == level for issue in issues)
+               for level in ("critical", "high", "medium", "low")}
+    assessment = {
+        "assessment_id": str(uuid.uuid4()),
+        "assessed_at": _timestamp(),
+        "status": "unhealthy" if issues else "healthy",
+        "issue_count": len(issues),
+        "severity_summary": summary,
+        "issues": issues,
+    }
+    with _lock:
+        _assessments.append(deepcopy(assessment))
+    return _public_value(deepcopy(assessment))
+
+
+def list_security_assessments() -> list[dict[str, Any]]:
+    with _lock:
+        return [_public_value(deepcopy(item)) for item in _assessments]
