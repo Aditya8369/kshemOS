@@ -642,7 +642,7 @@ export default function IncidentDetail({
               >
                 <Clock size={12} aria-hidden="true" />
                 <span className="uppercase text-[9px] opacity-75" aria-hidden="true">[LOCAL]</span>
-                <span>Saved Locally Â· Pending Sync</span>
+                <span>Saved Locally · Pending Sync</span>
               </button>
             )}
           </div>
@@ -674,7 +674,7 @@ export default function IncidentDetail({
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-amber-300 font-semibold">
               <Clock size={15} aria-hidden="true" />
-              <span>Saved Locally On Device â€” Pending Sync</span>
+              <span>Saved Locally On Device — Pending Sync</span>
             </div>
             <span className="text-[10px] font-mono bg-amber-500/20 text-amber-300 px-2 py-0.5 rounded-full border border-amber-500/40 font-bold uppercase">
               Not at HQ
@@ -730,7 +730,7 @@ export default function IncidentDetail({
       {syncStatus === 'synced' && (
         <div className="rounded-lg bg-emerald-950/20 border border-emerald-800/40 px-3 py-1.5 text-[11px] text-emerald-400/90 flex items-center gap-1.5 font-mono">
           <CheckCircle2 size={12} className="text-emerald-400 shrink-0" aria-hidden="true" />
-          <span>Confirmed by Headquarters server Â· Version v{incident.version || 1} acknowledged</span>
+          <span>Confirmed by Headquarters server · Version v{incident.version || 1} acknowledged</span>
         </div>
       )}
 
