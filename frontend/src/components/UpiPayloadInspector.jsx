@@ -2,50 +2,30 @@ import { useState } from "react";
 import {
     SAMPLE_UPI_PAYLOADS,
     inspectUpiPayloadLocally,
-} from "../upiRiskRules";
+} from "../upiUriRules";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 
-const BAND_STYLES = {
-    critical: {
-        badge: "bg-red-500/15 text-red-300 border-red-500/40",
-        bar: "bg-red-500",
-        banner: "border-red-500/40 bg-red-950/30 text-red-200",
-    },
-    high: {
-        badge: "bg-orange-500/15 text-orange-300 border-orange-500/40",
-        bar: "bg-orange-500",
-        banner: "border-orange-500/40 bg-orange-950/30 text-orange-200",
-    },
-    medium: {
-        badge: "bg-amber-500/15 text-amber-300 border-amber-500/40",
-        bar: "bg-amber-400",
-        banner: "border-amber-500/40 bg-amber-950/30 text-amber-200",
-    },
-    low: {
-        badge: "bg-emerald-500/15 text-emerald-300 border-emerald-500/40",
-        bar: "bg-emerald-500",
-        banner: "border-emerald-500/40 bg-emerald-950/30 text-emerald-200",
-    },
-};
-
 export default function UpiPayloadInspector() {
-    const [payload, setPayload] = useState(SAMPLE_UPI_PAYLOADS[0].payload);
-    const [result, setResult] = useState(() =>
-        inspectUpiPayloadLocally(SAMPLE_UPI_PAYLOADS[0].payload)
-    );
-    const [sourceMode, setSourceMode] = useState("local");
+    const initialPayload = SAMPLE_UPI_PAYLOADS[0].payload;
+    const [payloadInput, setPayloadInput] = useState(initialPayload);
+    const [engineMode, setEngineMode] = useState("local");
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
+    const [result, setResult] = useState(() =>
+        inspectUpiPayloadLocally(initialPayload)
+    );
+
+    function applySample(sample) {
+        setPayloadInput(sample.payload);
+        setError("");
+        setResult(inspectUpiPayloadLocally(sample.payload));
+        setEngineMode("local");
+    }
 
     async function handleInspect(e) {
-        e?.preventDefault();
+        e.preventDefault();
         setError("");
-        const trimmed = payload.trim();
-        if (!trimmed) {
-            setError("Paste a UPI link, VPA handle, or decoded QR string first.");
-            return;
-        }
 
         if (API_BASE) {
             setLoading(true);
@@ -53,54 +33,58 @@ export default function UpiPayloadInspector() {
                 const res = await fetch(`${API_BASE}/api/upi/inspect`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ payload: trimmed }),
+                    body: JSON.stringify({ payload: payloadInput }),
                 });
-                if (!res.ok) {
-                    throw new Error(`Backend returned ${res.status}`);
+                if (res.ok) {
+                    setResult(await res.json());
+                    setEngineMode("backend");
+                    setLoading(false);
+                    return;
                 }
-                const data = await res.json();
-                setResult(data);
-                setSourceMode("backend");
-                setLoading(false);
-                return;
+                const errJson = await res.json().catch(() => ({}));
+                if (res.status === 400 && errJson.detail) {
+                    setError(errJson.detail);
+                    setLoading(false);
+                    return;
+                }
             } catch {
-                setSourceMode("local");
+                setEngineMode("local");
             }
             setLoading(false);
         }
 
         try {
-            const localResult = inspectUpiPayloadLocally(trimmed);
-            setResult(localResult);
-            setSourceMode("local");
+            setResult(inspectUpiPayloadLocally(payloadInput));
+            setEngineMode("local");
         } catch (err) {
-            setError(err.message || "Unable to parse UPI payload.");
+            setError(err.message || "Unable to inspect UPI payload.");
         }
     }
 
-    function applySample(samplePayload) {
-        setPayload(samplePayload);
-        setError("");
-        setResult(inspectUpiPayloadLocally(samplePayload));
-        setSourceMode("local");
-    }
-
-    const band = result?.risk_band || "low";
-    const theme = BAND_STYLES[band] || BAND_STYLES.low;
+    const score = result?.risk_score ?? 0;
+    const badgeStyle =
+        score >= 65
+            ? "border-red-500/40 bg-red-500/15 text-red-300"
+            : score >= 35
+                ? "border-amber-500/40 bg-amber-500/15 text-amber-300"
+                : "border-emerald-500/40 bg-emerald-500/15 text-emerald-300";
 
     return (
         <section className="mx-auto max-w-4xl space-y-6 p-6 text-slate-100">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-4">
                 <div>
-                    <h2 className="text-2xl font-bold tracking-tight text-white">
-                        UPI & QR Payload Inspector
+                    <span className="rounded bg-cyan-500/15 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                        Zero-Payment Static Parser
+                    </span>
+                    <h2 className="mt-1 text-2xl font-bold tracking-tight text-white">
+                        UPI Collect & QR Code Payload Inspector
                     </h2>
                     <p className="mt-1 text-sm text-slate-400">
-                        Unpack payment links, VPA handles, and decoded QR strings before entering your UPI PIN.
+                        Safely decode upi://pay URIs or VPA handles to verify payee name, pre-filled amounts, merchant category codes, and refund/collect lures without initiating any payment.
                     </p>
                 </div>
                 <span className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-xs font-medium text-slate-300">
-                    Engine: {sourceMode === "backend" ? "FastAPI Live" : "Client Rule Engine"}
+                    Parser: {engineMode === "backend" ? "FastAPI Live" : "Local Engine"}
                 </span>
             </div>
 
@@ -109,7 +93,7 @@ export default function UpiPayloadInspector() {
                     <button
                         key={sample.label}
                         type="button"
-                        onClick={() => applySample(sample.payload)}
+                        onClick={() => applySample(sample)}
                         className="rounded-lg border border-slate-700 bg-slate-900/80 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-cyan-500/60 hover:text-cyan-300"
                     >
                         {sample.label}
@@ -117,25 +101,32 @@ export default function UpiPayloadInspector() {
                 ))}
             </div>
 
-            <form onSubmit={handleInspect} className="space-y-3">
-                <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    UPI Deep Link / VPA / QR Text
-                </label>
-                <textarea
-                    rows={3}
-                    value={payload}
-                    onChange={(e) => setPayload(e.target.value)}
-                    placeholder="upi://pay?pa=example@okicici&pn=Merchant&am=500&tn=Payment"
-                    className="w-full rounded-xl border border-slate-700 bg-slate-950 p-3.5 font-mono text-sm text-slate-100 placeholder-slate-600 focus:border-cyan-500 focus:outline-none"
-                />
+            <form
+                onSubmit={handleInspect}
+                className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/60 p-5"
+            >
+                <div>
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        Raw UPI URI / Decoded QR String / VPA Handle
+                    </label>
+                    <textarea
+                        rows={3}
+                        value={payloadInput}
+                        onChange={(e) => setPayloadInput(e.target.value)}
+                        placeholder="upi://pay?pa=example@okicici&pn=Payee&am=5000&cu=INR&tn=Note"
+                        className="mt-1.5 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-slate-100 placeholder-slate-600 focus:border-cyan-500 focus:outline-none"
+                    />
+                </div>
+
                 {error && <p className="text-sm text-red-400">{error}</p>}
+
                 <div className="flex justify-end">
                     <button
                         type="submit"
                         disabled={loading}
                         className="rounded-xl bg-cyan-500 px-5 py-2.5 text-sm font-semibold text-slate-950 transition hover:bg-cyan-400 disabled:opacity-50"
                     >
-                        {loading ? "Inspecting..." : "Inspect Payload"}
+                        {loading ? "Inspecting Payload..." : "Inspect UPI Payload"}
                     </button>
                 </div>
             </form>
@@ -144,63 +135,83 @@ export default function UpiPayloadInspector() {
                 <div className="space-y-5 rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
                     <div className="flex flex-wrap items-center justify-between gap-4">
                         <div>
-                            <span className="text-xs uppercase tracking-wider text-slate-400">
-                                Intervention Risk Score
-                            </span>
+                            <div className="text-xs uppercase tracking-wider text-slate-400">
+                                UPI Payload Risk Score
+                            </div>
                             <div className="mt-1 flex items-baseline gap-3">
                                 <span className="text-4xl font-extrabold text-white">
                                     {result.risk_score}
-                                    <span className="text-lg font-normal text-slate-500">/100</span>
+                                    <span className="text-base font-normal text-slate-500">/100</span>
                                 </span>
                                 <span
-                                    className={`rounded-full border px-3 py-0.5 text-xs font-semibold uppercase ${theme.badge}`}
+                                    className={`rounded-full border px-3 py-0.5 font-mono text-xs font-semibold uppercase ${badgeStyle}`}
                                 >
-                                    {result.risk_band} risk
+                                    {result.verdict.replace(/_/g, " ")}
                                 </span>
                             </div>
                         </div>
-                        <div className="w-full max-w-xs">
-                            <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-800">
-                                <div
-                                    className={`h-full transition-all duration-300 ${theme.bar}`}
-                                    style={{ width: `${result.risk_score}%` }}
-                                />
-                            </div>
-                        </div>
+                        <span className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1 font-mono text-xs text-slate-300">
+                            Action: upi://{result.action_type}
+                        </span>
                     </div>
 
-                    <div className={`rounded-xl border p-4 text-sm font-medium ${theme.banner}`}>
+                    <div className="rounded-xl border border-slate-700 bg-slate-950/80 p-4 text-sm text-slate-200">
                         {result.recommendation}
                     </div>
 
-                    <div>
-                        <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                            Decoded URI Parameters
-                        </h3>
-                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-                            {Object.entries(result.parsed_fields).map(([key, val]) => (
-                                <div
-                                    key={key}
-                                    className="rounded-xl border border-slate-800 bg-slate-950/70 p-3"
-                                >
-                                    <div className="text-[11px] uppercase tracking-wider text-slate-500">
-                                        {key.replace(/_/g, " ")}
-                                    </div>
-                                    <div className="mt-1 truncate font-mono text-sm text-slate-200">
-                                        {val || "—"}
-                                    </div>
-                                </div>
-                            ))}
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 text-xs">
+                            <div className="text-[10px] uppercase text-slate-500">
+                                Payee VPA (pa)
+                            </div>
+                            <div className="mt-1 break-all font-mono font-bold text-cyan-300">
+                                {result.fields.pa || "Missing"}
+                            </div>
+                        </div>
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 text-xs">
+                            <div className="text-[10px] uppercase text-slate-500">
+                                Payee Name (pn)
+                            </div>
+                            <div className="mt-1 font-semibold text-white">
+                                {result.fields.pn}
+                            </div>
+                        </div>
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 text-xs">
+                            <div className="text-[10px] uppercase text-slate-500">
+                                Pre-Filled Amount (am)
+                            </div>
+                            <div className="mt-1 font-mono text-sm font-bold text-amber-300">
+                                {result.fields.am !== null
+                                    ? `${result.fields.cu} ${result.fields.am.toLocaleString("en-IN")}`
+                                    : "User-Entered (Open)"}
+                            </div>
+                        </div>
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 text-xs sm:col-span-2">
+                            <div className="text-[10px] uppercase text-slate-500">
+                                Transaction Note (tn)
+                            </div>
+                            <div className="mt-1 text-slate-200">{result.fields.tn}</div>
+                        </div>
+                        <div className="rounded-xl border border-slate-800 bg-slate-950/75 p-3.5 text-xs">
+                            <div className="text-[10px] uppercase text-slate-500">
+                                Merchant Category (mc)
+                            </div>
+                            <div className="mt-1 font-mono font-bold text-white">
+                                {result.fields.mc}
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-slate-400">
+                                {result.fields.mcc_description}
+                            </div>
                         </div>
                     </div>
 
                     <div>
                         <h3 className="mb-3 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                            Detected Risk Signals ({result.flags.length})
+                            Detected Risk Flags ({result.flags.length})
                         </h3>
                         {result.flags.length === 0 ? (
                             <p className="rounded-xl border border-slate-800 bg-slate-950/50 p-4 text-sm text-slate-400">
-                                No suspicious URI parameters detected.
+                                No suspicious VPA keywords, collect-lure notes, or unverified high-amount pre-fills detected.
                             </p>
                         ) : (
                             <ul className="space-y-2.5">
