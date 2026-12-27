@@ -1,0 +1,34 @@
+{
+  "entry": "index.html",
+  "routes": [
+    {
+      "name": "home",
+      "maxGzipBytes": 275000
+    },
+    {
+      "name": "citizen portal",
+      "module": "src/components/CitizenPortal.jsx",
+      "maxGzipBytes": 290000
+    },
+    {
+      "name": "officer portal",
+      "module": "src/components/OfficerCommandCenter.jsx",
+      "maxGzipBytes": 510000
+    },
+    {
+      "name": "toolbox",
+      "module": "src/components/CyberToolboxPage.jsx",
+      "maxGzipBytes": 285000
+    },
+    {
+      "name": "evidence vault",
+      "module": "src/components/EvidenceVaultView.jsx",
+      "maxGzipBytes": 335000
+    },
+    {
+      "name": "money trail",
+      "module": "src/components/MoneyTrailVisualizerView.jsx",
+      "maxGzipBytes": 300000
+    }
+  ]
+}
