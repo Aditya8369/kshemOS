@@ -9,7 +9,7 @@ from collections import defaultdict, deque
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
-﻿from fastapi import FastAPI
+from fastapi import FastAPI
 from app.routers import region_failover
 from app.routers import threat_intelligence
 from fastapi import FastAPI
