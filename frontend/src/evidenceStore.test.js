@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 
 import {
   createLocalEvidenceStore,
+  validateEvidenceMetadata,
   sha256Sync,
   generateRfc3161Token,
   computeLogHash,
@@ -412,4 +413,69 @@ test('verifyCaseIntegrityLocally really verifies and never fabricates all_valid'
   const empty = store.verifyCaseIntegrityLocally('CASE-NO-EXHIBITS-999');
   assert.equal(empty.exhibits_checked, 0);
   assert.equal(empty.all_valid, false);
+});
+
+test('evidence metadata checklist identifies missing required fields', () => {
+  const result = validateEvidenceMetadata({});
+  assert.equal(result.is_complete, false);
+  assert.equal(result.status, 'INCOMPLETE');
+  assert.equal(result.completion_percentage, 0);
+  assert.deepEqual(result.missing_fields, [
+    'title',
+    'description',
+    'source',
+    'submission_timestamp',
+    'incident_reference',
+  ]);
+});
+
+test('evidence metadata checklist accepts complete metadata', () => {
+  const result = validateEvidenceMetadata({
+    title: 'Incident photograph',
+    description: 'Photograph submitted by the reporting officer.',
+    source: 'officer_upload',
+    ingested_at: 1770000000000,
+    case_id: 'CASE-2026-001',
+  });
+
+  assert.equal(result.is_complete, true);
+  assert.equal(result.status, 'COMPLETE');
+  assert.equal(result.completion_percentage, 100);
+  assert.deepEqual(result.missing_fields, []);
+});
+
+test('evidence metadata checklist rejects placeholder titles and invalid timestamps', () => {
+  const result = validateEvidenceMetadata({
+    title: 'Untitled Evidence Item',
+    description: 'Evidence description',
+    source: 'officer_upload',
+    submitted_at: 'not-a-date',
+    incident_id: 'INC-2026-001',
+  });
+
+  assert.deepEqual(result.missing_fields, ['title', 'submission_timestamp']);
+});
+
+test('evidence metadata checklist accepts valid submitted_at timestamps', () => {
+  const result = validateEvidenceMetadata({
+    title: 'Evidence title',
+    description: 'Evidence description',
+    source: 'citizen_report',
+    submitted_at: '2026-12-27T08:00:00.000Z',
+    incident_id: 'INC-2026-001',
+  });
+
+  assert.equal(result.is_complete, true);
+});
+
+test('evidence metadata checklist treats whitespace-only values as missing', () => {
+  const result = validateEvidenceMetadata({
+    title: '   ',
+    description: '   ',
+    source: '   ',
+    ingested_at: 1770000000000,
+    case_id: 'CASE-2026-001',
+  });
+
+  assert.deepEqual(result.missing_fields, ['title', 'description', 'source']);
 });

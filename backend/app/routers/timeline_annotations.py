@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from app.services.timeline_annotations import timeline_annotation_service
+from app.services.timeline_annotations import AnnotationConflictError, timeline_annotation_service
 
 router = APIRouter(prefix="/api/incidents/{incident_id}/annotations", tags=["Incident Timeline Annotations"])
 
@@ -22,6 +22,7 @@ class UpdateAnnotationRequest(BaseModel):
     note: str | None = Field(default=None, min_length=1, max_length=1000)
     category: str | None = Field(default=None)
     bookmarked: bool | None = Field(default=None)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 @router.post("")
@@ -80,6 +81,8 @@ def update_annotation(
             actor=x_actor_id,
             **body.model_dump(),
         )
+    except AnnotationConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PermissionError as exc:
@@ -101,6 +104,8 @@ def delete_annotation(
             tenant_id=x_tenant_id,
             actor=x_actor_id,
         )
+    except AnnotationConflictError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PermissionError as exc:

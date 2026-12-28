@@ -236,7 +236,7 @@ def _ingest_database(payload: SecurityEventCreate, fingerprint: str) -> dict:
             )
             evidence = _score_relationship(
                 shared, campaign, payload,
-                abs(payload.occurred_at - campaign["last_seen"]),
+                gap,
             )
             campaign["confidence"] = evidence["confidence"]
             campaign["confidence_level"] = evidence["confidence_level"]
@@ -403,7 +403,7 @@ def ingest_event(payload: SecurityEventCreate) -> dict:
             campaign["_indicator_keys"].update(current)
             evidence = _score_relationship(
                 shared, campaign, payload,
-                abs(payload.occurred_at - campaign["last_seen"]),
+                gap,
             )
             campaign["confidence"] = evidence["confidence"]
             campaign["confidence_level"] = evidence["confidence_level"]

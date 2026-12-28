@@ -67,6 +67,33 @@ function getActiveFilterChips(filters = {}) {
       type: 'category',
     });
   }
+  if (filters.department) {
+    chips.push({
+      key: 'department',
+      category: 'Department',
+      label: filters.department,
+      fullLabel: `Department: ${filters.department}`,
+      type: 'department',
+    });
+  }
+  if (filters.dateFrom) {
+    chips.push({
+      key: 'dateFrom',
+      category: 'Date',
+      label: `From ${filters.dateFrom}`,
+      fullLabel: `From date: ${filters.dateFrom}`,
+      type: 'date',
+    });
+  }
+  if (filters.dateTo) {
+    chips.push({
+      key: 'dateTo',
+      category: 'Date',
+      label: `Until ${filters.dateTo}`,
+      fullLabel: `Until date: ${filters.dateTo}`,
+      type: 'date',
+    });
+  }
   if (filters.escalatingOnly) {
     chips.push({
       key: 'escalatingOnly',
@@ -100,6 +127,7 @@ export function FilterChips({
   totalCount = 0,
   matchingCount = 0,
   categories = [],
+  departments = [],
 }) {
   const chips = getActiveFilterChips(filters);
   const hasActiveFilters = chips.length > 0;
@@ -119,7 +147,7 @@ export function FilterChips({
             type="text"
             value={filters.query || ''}
             onChange={(e) => onFilterChange && onFilterChange('query', e.target.value)}
-            placeholder="Search report ID or description..."
+            placeholder="Search ID, title, description or location..."
             className="w-full bg-[var(--ink)] border border-[var(--navy-line)] rounded-lg pl-8 pr-7 py-1.5 text-xs text-white placeholder:text-[var(--mist)]/60 focus:outline-none focus:border-[var(--saffron)] transition-colors"
             aria-label="Filter incidents by keyword or ID"
           />
@@ -198,6 +226,43 @@ export function FilterChips({
               </option>
             ))}
           </select>
+        </div>
+
+        {/* Department Dropdown */}
+        <div className="shrink-0">
+          <select
+            value={filters.department || ''}
+            onChange={(e) => onFilterChange?.('department', e.target.value || null)}
+            className="bg-[var(--ink)] border border-[var(--navy-line)] rounded-lg px-2.5 py-1.5 text-xs text-white/90 focus:outline-none focus:border-[var(--saffron)] transition-colors cursor-pointer"
+            aria-label="Filter by department"
+          >
+            <option value="">All Departments</option>
+            {departments.map((department) => (
+              <option key={department} value={department}>
+                {department}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Date Range Filters */}
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="date"
+            value={filters.dateFrom || ''}
+            max={filters.dateTo || undefined}
+            onChange={(e) => onFilterChange?.('dateFrom', e.target.value)}
+            aria-label="Filter incidents from date"
+            className="bg-[var(--ink)] border border-[var(--navy-line)] rounded-lg px-2 py-1.5 text-xs text-white"
+          />
+          <input
+            type="date"
+            value={filters.dateTo || ''}
+            min={filters.dateFrom || undefined}
+            onChange={(e) => onFilterChange?.('dateTo', e.target.value)}
+            aria-label="Filter incidents until date"
+            className="bg-[var(--ink)] border border-[var(--navy-line)] rounded-lg px-2 py-1.5 text-xs text-white"
+          />
         </div>
 
         {/* Sorting Dropdown */}
@@ -429,9 +494,10 @@ export function IncidentList({
   }, [filters]);
 
   const totalPages = Math.max(1, Math.ceil(incidents.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
   const paginatedIncidents = incidents.slice(
-    (currentPage - 1) * PAGE_SIZE,
-    currentPage * PAGE_SIZE
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE
   );
   if (incidents.length === 0) {
     return (
@@ -445,6 +511,7 @@ export function IncidentList({
   }
 
   return (
+    <>
     <ul className="space-y-1.5 max-h-[32rem] overflow-y-auto pr-1" aria-label="Incident cases list">
       {paginatedIncidents.map((incident) => (
         <li key={incident.id}>
@@ -533,5 +600,32 @@ export function IncidentList({
         </li>
       ))}
     </ul>
+    {totalPages > 1 && (
+      <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-[var(--navy-line)] bg-[var(--navy)]/40 px-3 py-2 text-[11px] font-mono">
+        <span className="text-[var(--mist)]">
+          Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, incidents.length)} of {incidents.length}
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            disabled={safePage <= 1}
+            className="rounded-md border border-[var(--navy-line)] px-2.5 py-1 text-white disabled:opacity-40"
+          >
+            Previous
+          </button>
+          <span className="text-[var(--mist)]">Page {safePage} / {totalPages}</span>
+          <button
+            type="button"
+            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+            disabled={safePage >= totalPages}
+            className="rounded-md border border-[var(--navy-line)] px-2.5 py-1 text-white disabled:opacity-40"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    )}
+    </>
   );
 }

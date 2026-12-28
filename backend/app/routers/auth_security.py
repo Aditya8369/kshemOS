@@ -102,7 +102,7 @@ def _authorize_token_issuer(
                         status_code=status.HTTP_403_FORBIDDEN,
                         detail="Requested jurisdictions exceed caller scope",
                     )
-            if caller.case_ids and payload.case_ids:
+            if payload.case_ids:
                 if not set(payload.case_ids).issubset(caller.case_ids):
                     raise HTTPException(
                         status_code=status.HTTP_403_FORBIDDEN,

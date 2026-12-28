@@ -22,6 +22,7 @@ from app.models import (
     CommanderSignoffRequest,
 )
 from app.routers import regional_threat_mesh as router_endpoints
+from app.security import Principal
 from app.services import regional_threat_mesh
 
 
@@ -162,7 +163,7 @@ def test_router_endpoints_and_stats():
     advisories = router_endpoints.list_micro_advisories_endpoint()
     assert len(advisories) >= 2
 
-    # Test commander signoff endpoint
+    # Test commander signoff endpoint (verified commander principal)
     signed = router_endpoints.commander_signoff_endpoint(
         "ADV-MESH-SA-NORTH-01-electricity_bill_scam",
         CommanderSignoffRequest(
@@ -170,8 +171,12 @@ def test_router_endpoints_and_stats():
             commander_name="DCP Vikram Malhotra",
             action="approve_publish",
         ),
+        principal=Principal(
+            role="commander", subject="CMD-DELHI-NORTH", officer_id="CMD-DELHI-NORTH"
+        ),
     )
     assert signed.status == "PUBLISHED_ACTIVE"
+    assert signed.approved_by_commander_badge == "CMD-DELHI-NORTH"
 
     # Test portal banner endpoint
     banner_res = router_endpoints.query_citizen_portal_mesh_banner_endpoint(

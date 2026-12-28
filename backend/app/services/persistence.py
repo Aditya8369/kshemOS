@@ -913,3 +913,44 @@ def next_id(name: str, prefix: str) -> str:
     """Allocate sequential IDs atomically in the configured database."""
     value = next_sequence(name, start=1)
     return f"{prefix}-{value:04d}"
+
+
+class SecurityAlertRecord(Base):
+    """Durable SIM-Swap / ATO early-warning alert record."""
+
+    __tablename__ = "security_alerts"
+
+    alert_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_subject: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    dedup_key: Mapped[str] = mapped_column(String(256), nullable=False, unique=True, index=True)
+    category: Mapped[str] = mapped_column(String(64), nullable=False)
+    risk_level: Mapped[str] = mapped_column(String(16), nullable=False)
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    supporting_event_ids: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    recommendations: Mapped[list[str]] = mapped_column(JSON, nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="new")
+    investigation_id: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    detected_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class SecurityAlertDedupRecord(Base):
+    """Dedup keys for in-flight alert correlation (defensive duplicate guard)."""
+
+    __tablename__ = "security_alert_dedup"
+
+    dedup_key: Mapped[str] = mapped_column(String(256), primary_key=True)
+    alert_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class OfficerAvailabilityRecord(Base):
+    """Officer duty status (Available / Busy / Unavailable) owned by command."""
+
+    __tablename__ = "officer_availability"
+
+    officer_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )

@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Incident Assignment & Escalation Notification Store.
  *
  * Implements role-aware notification routing, jurisdiction boundary validation,
@@ -176,7 +176,11 @@ export class IncidentNotificationStore {
   constructor() {
     this.officers = INITIAL_OFFICER_DIRECTORY.map((o) => ({
       ...o,
-      preferences: { ...o.preferences },
+      preferences: {
+        ...o.preferences,
+        resolution_enabled: o.preferences.resolution_enabled ?? true,
+        status_update_enabled: o.preferences.status_update_enabled ?? true,
+      },
       regions: [...o.regions],
     }));
     this.notifications = [];
@@ -207,7 +211,11 @@ export class IncidentNotificationStore {
   reset() {
     this.officers = INITIAL_OFFICER_DIRECTORY.map((o) => ({
       ...o,
-      preferences: { ...o.preferences },
+      preferences: {
+        ...o.preferences,
+        resolution_enabled: o.preferences.resolution_enabled ?? true,
+        status_update_enabled: o.preferences.status_update_enabled ?? true,
+      },
       regions: [...o.regions],
     }));
     this.notifications = [];
@@ -305,6 +313,8 @@ export class IncidentNotificationStore {
       reassignment: "Incident Reassignment",
       escalation: "PRIORITY ESCALATION",
       supervisor_review: "SUPERVISOR REVIEW REQUIRED",
+      resolution: "INCIDENT RESOLUTION UPDATE",
+      status_update: "INCIDENT STATUS UPDATE",
     };
     const label = eventLabels[eventType] || "Incident Notification";
 
@@ -314,7 +324,7 @@ export class IncidentNotificationStore {
     const assignmentTimeIso = new Date(incident.updated_at || Date.now()).toISOString();
 
     const bodySnippet = [
-      `OFFICIAL DISPATCH NOTICE — RESTRICTED TO AUTHORIZED PERSONNEL`,
+      `OFFICIAL DISPATCH NOTICE â€” RESTRICTED TO AUTHORIZED PERSONNEL`,
       `Incident Reference ID: ${incId}`,
       `Jurisdiction Command: ${jurId}`,
       `Operational Sector: ${region}`,
@@ -426,8 +436,16 @@ export class IncidentNotificationStore {
       }
 
       // Preference check
-      const prefKey = `${eventType}_enabled`;
-      if (!prefs.email_enabled || prefs[prefKey] === false) {
+      const preferenceKeys = {
+        assignment: "assignment_enabled",
+        reassignment: "reassignment_enabled",
+        escalation: "escalation_enabled",
+        supervisor_review: "supervisor_review_enabled",
+        resolution: "resolution_enabled",
+        status_update: "status_update_enabled",
+      };
+      const prefKey = preferenceKeys[eventType];
+      if (!isCritical && (!prefs.email_enabled || (prefKey && prefs[prefKey] === false))) {
         const item = {
           notification_id: notifId,
           incident_id: incident.id,
@@ -650,3 +668,4 @@ export async function dispatchIncidentNotificationBackend(incidentId, eventType)
     count: body.dispatched_count ?? (body.outcomes || []).length,
   };
 }
+

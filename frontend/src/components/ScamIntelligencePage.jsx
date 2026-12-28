@@ -11,7 +11,7 @@ import { buildScamAnalysisSummary } from '../scamAnalysisSummary';
 const featureCards = [
   {
     title: 'Scam type detection',
-    description: 'Rule-based classification of the callerâ€™s intent, from payment demand to authority impersonation.',
+    description: 'Rule-based classification of the caller’s intent, from payment demand to authority impersonation.',
   },
   {
     title: 'Motive analysis',
@@ -164,7 +164,7 @@ export default function ScamIntelligencePage({ setActiveView }) {
             aria-label={loading ? 'Analyzing scam intelligence...' : 'Run scam intelligence'}
             className="mt-4 rounded-full bg-[var(--ink)] px-5 py-3 text-sm font-semibold text-white disabled:opacity-40 min-h-[44px] inline-flex items-center justify-center focus-visible:ring-2 focus-visible:ring-[var(--saffron)]"
           >
-            {loading ? 'Analyzingâ€¦' : 'Run scam intelligence'}
+            {loading ? 'Analyzing…' : 'Run scam intelligence'}
           </button>
 
           {error && (
@@ -255,7 +255,7 @@ export default function ScamIntelligencePage({ setActiveView }) {
                       key={label}
                       className="inline-flex items-center gap-2 rounded-full border border-[var(--paper-line)] bg-[var(--paper)] px-3 py-1 text-xs font-semibold"
                     >
-                      {label}: {(arr && arr.length) ? arr.slice(0, 2).join(', ') : 'â€”'}
+                      {label}: {(arr && arr.length) ? arr.slice(0, 2).join(', ') : '—'}
                     </span>
                   ))}
                 </div>
@@ -357,7 +357,7 @@ export default function ScamIntelligencePage({ setActiveView }) {
                         key={label}
                         className="inline-flex items-center gap-2 rounded-full border border-[var(--paper-line)] bg-[var(--paper)] px-3 py-1 text-xs font-semibold"
                       >
-                        {label}: {keys.length ? keys.slice(0, 2).join(', ') : 'â€”'}
+                        {label}: {keys.length ? keys.slice(0, 2).join(', ') : '—'}
                       </span>
                     );
                   })}
@@ -407,7 +407,7 @@ export default function ScamIntelligencePage({ setActiveView }) {
                             </span>
 
                             <span className="text-xs font-semibold text-[var(--saffron)]">
-                              {isExpanded ? 'Collapse âˆ’' : 'View evidence +'}
+                              {isExpanded ? 'Collapse −' : 'View evidence +'}
                             </span>
                           </div>
 

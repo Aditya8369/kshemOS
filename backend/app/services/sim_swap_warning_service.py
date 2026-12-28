@@ -1,13 +1,27 @@
-"""SIM-Swap & Account Takeover Early Warning Center service."""
+"""SIM-Swap & Account Takeover Early Warning Center service (durable store)."""
 
 from __future__ import annotations
 
 import hashlib
+import time
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timezone
-from threading import Lock
 from typing import Any
 from uuid import uuid4
+
+from sqlalchemy import delete, select
+from sqlalchemy.schema import CreateTable
+
+from app.services.persistence import (
+    SecurityAlertDedupRecord,
+    SecurityAlertRecord,
+    SecurityEventRecord,
+    _cached_session_factory_for_url,
+    database_url,
+    get_session_factory,
+    is_database_backend,
+)
 
 VALID_EVENT_TYPES = {
     "auth_success",
@@ -45,29 +59,31 @@ SENSITIVE_CHANGE_TYPES = {
 
 VALID_ALERT_STATUSES = {"new", "acknowledged", "under_investigation", "resolved", "dismissed"}
 
-_LOCK = Lock()
-_EVENTS: list[dict[str, Any]] = []
-_EVENT_FINGERPRINTS: set[str] = set()
-_ALERTS: dict[str, dict[str, Any]] = {}
-_ALERT_DEDUP_KEYS: set[str] = set()
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
 
 
-def _parse_ts(raw_ts: str | None) -> datetime:
-    if not raw_ts:
-        return datetime.now(timezone.utc)
-    cleaned = raw_ts.strip()
-    if cleaned.endswith("Z"):
-        cleaned = cleaned[:-1] + "+00:00"
-    dt = datetime.fromisoformat(cleaned)
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+@contextmanager
+def _session():
+    """Session that guarantees the sim-swap tables exist (sqlite default path)."""
+    if database_url() or is_database_backend():
+        factory = get_session_factory()
+    else:
+        factory = _cached_session_factory_for_url("sqlite:///kshemos.db")
+    with factory.begin() as session:
+        if session.get_bind().dialect.name == "sqlite":
+            session.execute(CreateTable(SecurityEventRecord.__table__, if_not_exists=True))
+            session.execute(CreateTable(SecurityAlertRecord.__table__, if_not_exists=True))
+            session.execute(CreateTable(SecurityAlertDedupRecord.__table__, if_not_exists=True))
+        yield session
 
 
 def reset_sim_swap_store() -> None:
-    with _LOCK:
-        _EVENTS.clear()
-        _EVENT_FINGERPRINTS.clear()
-        _ALERTS.clear()
-        _ALERT_DEDUP_KEYS.clear()
+    with _session() as session:
+        session.execute(delete(SecurityAlertRecord))
+        session.execute(delete(SecurityEventRecord))
+        session.execute(delete(SecurityAlertDedupRecord))
 
 
 def _recommendations_for_category(category: str) -> list[str]:
@@ -116,11 +132,13 @@ def ingest_security_event(
     fp_raw = f"{user_subject}|{etype}|{event_source}|{ts_iso}|{external_ref or ''}"
     fingerprint = hashlib.sha256(fp_raw.encode("utf-8")).hexdigest()
 
-    with _LOCK:
-        if fingerprint in _EVENT_FINGERPRINTS:
-            for existing in _EVENTS:
-                if existing["fingerprint"] == fingerprint:
-                    return {**deepcopy(existing), "duplicate": True}
+    with _session() as session:
+        existing = session.execute(
+            select(SecurityEventRecord).where(SecurityEventRecord.fingerprint == fingerprint)
+        ).scalar_one_or_none()
+        if existing is not None:
+            return {**deepcopy(existing.payload), "duplicate": True}
+
         event_id = f"seve-{uuid4().hex[:12]}"
         record = {
             "event_id": event_id,
@@ -135,9 +153,15 @@ def ingest_security_event(
             "fingerprint": fingerprint,
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
-        _EVENTS.append(record)
-        _EVENT_FINGERPRINTS.add(fingerprint)
-        return {**deepcopy(record), "duplicate": False}
+        session.add(
+            SecurityEventRecord(
+                event_id=event_id,
+                fingerprint=fingerprint,
+                payload=deepcopy(record),
+                created_at=_now_ms(),
+            )
+        )
+        return {**record, "duplicate": False}
 
 
 def list_user_events(
@@ -146,13 +170,15 @@ def list_user_events(
     event_type: str | None = None,
     category: str | None = None,
 ) -> list[dict[str, Any]]:
-    with _LOCK:
-        items = [deepcopy(e) for e in _EVENTS if e["user_subject"] == user_subject]
+    with _session() as session:
+        rows = session.execute(
+            select(SecurityEventRecord).order_by(SecurityEventRecord.created_at.desc())
+        ).scalars().all()
+    items = [deepcopy(r.payload) for r in rows if r.payload.get("user_subject") == user_subject]
     if event_type:
         items = [e for e in items if e["event_type"] == event_type]
     if category == "sim_swap":
         items = [e for e in items if e["event_type"] in SIM_EVENT_TYPES]
-    items.sort(key=lambda e: e["timestamp"], reverse=True)
     for item in items:
         item.pop("fingerprint", None)
     return items
@@ -165,14 +191,14 @@ def run_analysis_and_correlate(
     failure_threshold: int = 3,
 ) -> dict[str, Any]:
     """Run anomaly detection and multi-event correlation, generating deduplicated early-warning alerts."""
-    with _LOCK:
-        events = sorted(
-            [deepcopy(e) for e in _EVENTS if e["user_subject"] == user_subject],
-            key=lambda e: e["timestamp"],
-        )
+    events = sorted(
+        [deepcopy(e) for e in list_user_events(user_subject)],
+        key=lambda e: e["timestamp"],
+    )
 
     anomalies: list[dict[str, Any]] = []
     correlations: list[dict[str, Any]] = []
+    new_alerts: list[tuple[str, str, str, list[str]]] = []
 
     def emit_alert(
         category: str,
@@ -180,25 +206,7 @@ def run_analysis_and_correlate(
         explanation: str,
         event_ids: list[str],
     ) -> None:
-        dedup_key = f"{user_subject}|{category}|{'|'.join(sorted(event_ids))}"
-        with _LOCK:
-            if dedup_key in _ALERT_DEDUP_KEYS:
-                return
-            alert_id = f"ato-{uuid4().hex[:12]}"
-            alert = {
-                "alert_id": alert_id,
-                "user_subject": user_subject,
-                "category": category,
-                "risk_level": risk_level,
-                "explanation": explanation,
-                "supporting_event_ids": event_ids,
-                "recommendations": _recommendations_for_category(category),
-                "status": "new",
-                "investigation_id": None,
-                "detected_at": datetime.now(timezone.utc).isoformat(),
-            }
-            _ALERTS[alert_id] = alert
-            _ALERT_DEDUP_KEYS.add(dedup_key)
+        new_alerts.append((category, risk_level, explanation, list(event_ids)))
 
     def within_window(e1: dict[str, Any], e2: dict[str, Any]) -> bool:
         t1 = _parse_ts(e1["timestamp"])
@@ -276,6 +284,49 @@ def run_analysis_and_correlate(
                 correlations.append({"pattern": "failures_then_new_login", "events": ids, "explanation": desc})
                 emit_alert("failures_then_new_login", "High", desc, ids)
 
+    # Persist new alerts atomically with dedup guard.
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with _session() as session:
+        for category, risk_level, explanation, event_ids in new_alerts:
+            dedup_key = f"{user_subject}|{category}|{'|'.join(sorted(event_ids))}"
+            exists = session.execute(
+                select(SecurityAlertDedupRecord).where(SecurityAlertDedupRecord.dedup_key == dedup_key)
+            ).scalar_one_or_none()
+            if exists is not None:
+                continue
+            alert_id = f"ato-{uuid4().hex[:12]}"
+            alert_payload = {
+                "alert_id": alert_id,
+                "user_subject": user_subject,
+                "category": category,
+                "risk_level": risk_level,
+                "explanation": explanation,
+                "supporting_event_ids": event_ids,
+                "recommendations": _recommendations_for_category(category),
+                "status": "new",
+                "investigation_id": None,
+                "detected_at": now_iso,
+            }
+            session.add(
+                SecurityAlertRecord(
+                    alert_id=alert_id,
+                    user_subject=user_subject,
+                    dedup_key=dedup_key,
+                    category=category,
+                    risk_level=risk_level,
+                    explanation=explanation,
+                    supporting_event_ids=event_ids,
+                    recommendations=_recommendations_for_category(category),
+                    status="new",
+                    investigation_id=None,
+                    detected_at=now_iso,
+                    payload=deepcopy(alert_payload),
+                )
+            )
+            session.add(
+                SecurityAlertDedupRecord(dedup_key=dedup_key, alert_id=alert_id, created_at=_now_ms())
+            )
+
     return {
         "anomalies": anomalies,
         "correlations": correlations,
@@ -288,10 +339,13 @@ def run_analysis_and_correlate(
 
 
 def list_user_alerts(user_subject: str) -> list[dict[str, Any]]:
-    with _LOCK:
-        items = [deepcopy(a) for a in _ALERTS.values() if a["user_subject"] == user_subject]
-    items.sort(key=lambda a: a["detected_at"], reverse=True)
-    return items
+    with _session() as session:
+        rows = session.execute(
+            select(SecurityAlertRecord)
+            .where(SecurityAlertRecord.user_subject == user_subject)
+            .order_by(SecurityAlertRecord.detected_at.desc())
+        ).scalars().all()
+    return [deepcopy(r.payload) for r in rows]
 
 
 def update_alert_status(
@@ -303,15 +357,27 @@ def update_alert_status(
 ) -> dict[str, Any] | None:
     if status is not None and status not in VALID_ALERT_STATUSES:
         raise ValueError(f"Invalid alert status '{status}'.")
-    with _LOCK:
-        alert = _ALERTS.get(alert_id)
-        if not alert or alert["user_subject"] != user_subject:
+    with _session() as session:
+        alert = session.execute(
+            select(SecurityAlertRecord).where(
+                SecurityAlertRecord.alert_id == alert_id,
+                SecurityAlertRecord.user_subject == user_subject,
+            )
+        ).scalar_one_or_none()
+        if alert is None:
             return None
         if status is not None:
-            alert["status"] = status
+            alert.status = status
         if investigation_id is not None:
-            alert["investigation_id"] = investigation_id
-        return deepcopy(alert)
+            alert.investigation_id = investigation_id
+        # Keep the embedded payload snapshot in sync with the columns.
+        updated_payload = dict(alert.payload)
+        if status is not None:
+            updated_payload["status"] = status
+        if investigation_id is not None:
+            updated_payload["investigation_id"] = investigation_id
+        alert.payload = updated_payload
+        return deepcopy(alert.payload)
 
 
 def get_account_security_overview(user_subject: str) -> dict[str, Any]:
@@ -332,3 +398,13 @@ def get_account_security_overview(user_subject: str) -> dict[str, Any]:
         "carrier_integration_status": "not_configured",
         "carrier_note": "Live carrier/telecom signaling requires an authorized carrier integration; user-reported events are supported.",
     }
+
+
+def _parse_ts(raw_ts: str | None) -> datetime:
+    if not raw_ts:
+        return datetime.now(timezone.utc)
+    cleaned = raw_ts.strip()
+    if cleaned.endswith("Z"):
+        cleaned = cleaned[:-1] + "+00:00"
+    dt = datetime.fromisoformat(cleaned)
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
