@@ -1,6 +1,7 @@
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.security import Principal, get_current_principal, require_principal_roles
 from app.services.audit_chain import (
     append_audit_event,
     build_interagency_dossier,
@@ -10,10 +11,11 @@ from app.services.audit_chain import (
 
 router = APIRouter(prefix="/api/audit", tags=["Inter-Agency Audit & Export"])
 
+_READ_ROLES = ("officer", "supervisor", "commander", "command_officer", "admin")
+_EXPORT_ROLES = ("supervisor", "commander", "command_officer", "admin")
+
 
 class AuditEventCreateRequest(BaseModel):
-    actor: str = Field(..., min_length=1, max_length=100)
-    actor_role: str = Field(default="officer", max_length=40)
     action: str = Field(..., min_length=1, max_length=80)
     from_state: str = Field(..., min_length=1, max_length=60)
     to_state: str = Field(..., min_length=1, max_length=60)
@@ -35,7 +37,10 @@ class ChainVerifyRequest(BaseModel):
 
 
 @router.get("/{incident_id}")
-def fetch_audit_trail(incident_id: str):
+def fetch_audit_trail(
+    incident_id: str,
+    principal: Principal = Depends(require_principal_roles(*_READ_ROLES)),
+):
     try:
         return get_incident_audit_chain(incident_id)
     except ValueError as exc:
@@ -43,12 +48,17 @@ def fetch_audit_trail(incident_id: str):
 
 
 @router.post("/{incident_id}/events")
-def record_audit_transition(incident_id: str, body: AuditEventCreateRequest):
+def record_audit_transition(
+    incident_id: str,
+    body: AuditEventCreateRequest,
+    principal: Principal = Depends(require_principal_roles(*_READ_ROLES)),
+):
+    # Actor identity comes from the verified principal, never the request body.
     try:
         entry = append_audit_event(
             incident_id=incident_id,
-            actor=body.actor,
-            actor_role=body.actor_role,
+            actor=principal.officer_id or principal.subject or "unknown",
+            actor_role=principal.role,
             action=body.action,
             from_state=body.from_state,
             to_state=body.to_state,
@@ -61,12 +71,16 @@ def record_audit_transition(incident_id: str, body: AuditEventCreateRequest):
 
 
 @router.post("/{incident_id}/export")
-def export_incident_dossier(incident_id: str, body: DossierExportRequest):
+def export_incident_dossier(
+    incident_id: str,
+    body: DossierExportRequest,
+    principal: Principal = Depends(require_principal_roles(*_EXPORT_ROLES)),
+):
     try:
         return build_interagency_dossier(
             incident_id=incident_id,
             target_agency=body.target_agency,
-            exported_by=body.exported_by,
+            exported_by=principal.officer_id or principal.subject or body.exported_by,
             case_notes=body.case_notes,
         )
     except ValueError as exc:
@@ -74,5 +88,8 @@ def export_incident_dossier(incident_id: str, body: DossierExportRequest):
 
 
 @router.post("/verify-bundle")
-def verify_external_bundle(body: ChainVerifyRequest):
+def verify_external_bundle(
+    body: ChainVerifyRequest,
+    principal: Principal = Depends(require_principal_roles(*_READ_ROLES)),
+):
     return verify_hash_chain(body.entries)

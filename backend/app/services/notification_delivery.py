@@ -1,4 +1,4 @@
-﻿"""Notification delivery tracking with idempotency and bounded retries."""
+"""Notification delivery tracking with idempotency and bounded retries."""
 from __future__ import annotations
 
 import threading
@@ -68,7 +68,7 @@ class NotificationDeliveryService:
             raise ValueError("Tenant, recipient and idempotency key are required")
 
         with self._lock:
-            scoped_key = f"{tenant_id}:{idempotency_key}"
+            scoped_key = f"{tenant_id}:{event_ref}:{recipient_id}:{channel}:{idempotency_key}"
             existing_id = self._idem.get(scoped_key)
             if existing_id:
                 return asdict(self._records[existing_id])

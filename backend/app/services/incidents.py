@@ -31,6 +31,14 @@ SEVERITIES = ["critical", "high", "medium", "low"]
 STATUSES = ["new", "triaged", "in_progress", "escalated", "resolved"]
 LIFECYCLE_STATES = ["open", "under_investigation", "resolved", "archived"]
 
+# Default SLA targets in minutes, indexed by incident severity.
+SLA_POLICIES = {
+    "critical": {"response": 15, "resolution": 240},
+    "high": {"response": 30, "resolution": 480},
+    "medium": {"response": 120, "resolution": 1440},
+    "low": {"response": 240, "resolution": 4320},
+}
+
 ALERT_LIFECYCLE_TRANSITIONS = {
     "new": {"acknowledged", "false_positive"},
     "acknowledged": {"investigating", "escalated", "resolved", "false_positive"},
@@ -39,7 +47,6 @@ ALERT_LIFECYCLE_TRANSITIONS = {
     "resolved": set(),
     "false_positive": set(),
 }
-
 
 LIFECYCLE_TRANSITIONS: dict[str, set[str]] = {
     "open": {"under_investigation"},
@@ -260,9 +267,15 @@ def create_incident(
             "opened_at": now,
             "first_response_at": None,
             "resolved_at": None,
+            "response_target_ms": SLA_POLICIES[severity]["response"] * 60_000,
+            "resolution_target_ms": SLA_POLICIES[severity]["resolution"] * 60_000,
+            "response_due_at": now + SLA_POLICIES[severity]["response"] * 60_000,
+            "resolution_due_at": now + SLA_POLICIES[severity]["resolution"] * 60_000,
             "updated_at": now,
             "version": 1,
             "notes": [],
+            "impact_assessment": None,
+            "impact_assessment_history": [],
         }
 
         with get_session() as session:
@@ -313,9 +326,15 @@ def create_incident(
                 "opened_at": now,
                 "first_response_at": None,
                 "resolved_at": None,
+                "response_target_ms": SLA_POLICIES[severity]["response"] * 60_000,
+                "resolution_target_ms": SLA_POLICIES[severity]["resolution"] * 60_000,
+                "response_due_at": now + SLA_POLICIES[severity]["response"] * 60_000,
+                "resolution_due_at": now + SLA_POLICIES[severity]["resolution"] * 60_000,
                 "updated_at": now,
                 "version": 1,
                 "notes": [],
+                "impact_assessment": None,
+                "impact_assessment_history": [],
             }
 
             _incidents[incident_id] = incident
@@ -674,7 +693,6 @@ def transition_investigation_lifecycle(
         return dict(updated)
 
 
-
 def transition_alert_lifecycle(
     incident_id: str,
     target_state: str,
@@ -1030,6 +1048,121 @@ def sync_queue_items(
     }
 
 
+def update_impact_assessment(
+    incident_id: str,
+    *,
+    affected_population: int | None = None,
+    affected_areas: list[str] | None = None,
+    impacted_services: list[str] | None = None,
+    impact_category: str = "general",
+    source: str,
+    verification_status: str = "estimated",
+    now: int | None = None,
+) -> dict[str, Any] | None:
+    """Record an incident impact assessment and preserve its history."""
+    if affected_population is not None and (
+        not isinstance(affected_population, int)
+        or isinstance(affected_population, bool)
+        or affected_population < 0
+    ):
+        raise ValueError("affected_population must be a non-negative integer")
+
+    if not source or not source.strip():
+        raise ValueError("Assessment source is required")
+
+    if verification_status not in ("estimated", "verified"):
+        raise ValueError("verification_status must be estimated or verified")
+
+    if not impact_category or not impact_category.strip():
+        raise ValueError("impact_category is required")
+
+    now = now if now is not None else _now_ms()
+
+    assessment = {
+        "affected_population": affected_population,
+        "affected_areas": list(affected_areas or []),
+        "impacted_services": list(impacted_services or []),
+        "impact_category": impact_category.strip(),
+        "source": source.strip(),
+        "timestamp": now,
+        "verification_status": verification_status,
+    }
+
+    if _is_postgres():
+        with get_session() as session:
+            record = session.execute(
+                select(IncidentRecord)
+                .where(IncidentRecord.id == incident_id)
+                .with_for_update()
+            ).scalar_one_or_none()
+            if record is None:
+                return None
+
+            incident = _normalize_incident_payload(record.payload)
+            history = list(incident.get("impact_assessment_history", []))
+            history.append(assessment)
+
+            updated = {
+                **incident,
+                "impact_assessment": assessment,
+                "impact_assessment_history": history,
+                "updated_at": now,
+                "version": incident.get("version", 1) + 1,
+            }
+            record.payload = updated
+            record.updated_at = now
+            session.commit()
+            return {
+                **updated,
+                "impact_assessment": dict(assessment),
+                "impact_assessment_history": [dict(item) for item in history],
+            }
+
+    with _lock:
+        incident = _incidents.get(incident_id)
+        if incident is None:
+            return None
+
+        history = list(incident.get("impact_assessment_history", []))
+        history.append(assessment)
+
+        incident["impact_assessment"] = assessment
+        incident["impact_assessment_history"] = history
+        incident["updated_at"] = now
+        incident["version"] = incident.get("version", 1) + 1
+
+        return {
+            **incident,
+            "impact_assessment": dict(assessment),
+            "impact_assessment_history": [dict(item) for item in history],
+        }
+
+
+def get_impact_assessment_history(
+    incident_id: str,
+) -> list[dict[str, Any]] | None:
+    """Return the assessment history, or None if the incident does not exist."""
+    if _is_postgres():
+        with get_session() as session:
+            record = session.get(IncidentRecord, incident_id)
+            if record is None:
+                return None
+            incident = _normalize_incident_payload(record.payload)
+            return [
+                dict(item)
+                for item in incident.get("impact_assessment_history", [])
+            ]
+
+    with _lock:
+        incident = _incidents.get(incident_id)
+        if incident is None:
+            return None
+        return [
+            dict(item)
+            for item in incident.get("impact_assessment_history", [])
+        ]
+
+
 def set_staffing(region: str, officers_on_duty: int) -> bool:
     if region not in REGIONS:
         return False
@@ -1096,6 +1229,113 @@ def get_feed() -> dict[str, Any]:
             ],
             "incidents": enriched_incidents,
         }
+
+
+def validate_incident_relationship(
+    source_id: str,
+    target_id: str,
+    relationship_type: str,
+) -> bool:
+    """Validate an incident relationship and prevent circular dependencies."""
+    allowed_types = {"duplicate", "caused-by", "related-to", "parent-child"}
+
+    if not source_id or not target_id:
+        raise ValueError("Both incident IDs are required.")
+
+    if source_id == target_id:
+        raise ValueError("An incident cannot be related to itself.")
+
+    if relationship_type not in allowed_types:
+        raise ValueError("Unsupported incident relationship type.")
+
+    incidents = get_feed()["incidents"]
+    incident_map = {
+        str(item.get("id", item.get("incident_id"))): item
+        for item in incidents
+    }
+
+    if source_id not in incident_map or target_id not in incident_map:
+        raise ValueError("Source or target incident does not exist.")
+
+    source = incident_map[source_id]
+    relationships = source.get("relationships", [])
+
+    if any(
+        str(item.get("target_incident_id")) == target_id
+        and item.get("relationship_type") == relationship_type
+        for item in relationships
+    ):
+        raise ValueError("This incident relationship already exists.")
+
+    if relationship_type == "parent-child":
+        graph = {}
+
+        for incident in incidents:
+            incident_id = str(
+                incident.get("id", incident.get("incident_id"))
+            )
+            graph[incident_id] = [
+                str(link.get("target_incident_id"))
+                for link in incident.get("relationships", [])
+                if link.get("relationship_type") == "parent-child"
+            ]
+
+        # Adding source -> target is invalid if target already reaches source.
+        stack = [target_id]
+        visited = set()
+
+        while stack:
+            current = stack.pop()
+
+            if current == source_id:
+                raise ValueError("Circular parent-child dependency detected.")
+
+            if current in visited:
+                continue
+
+            visited.add(current)
+            stack.extend(graph.get(current, []))
+
+    return True
+
+
+def get_analyst_workload(max_workload: int = 5) -> dict[str, Any]:
+    """Summarize active incident assignments for each analyst."""
+    if max_workload < 1:
+        raise ValueError("Maximum workload must be at least 1")
+
+    incidents = get_feed()["incidents"]
+    workloads: dict[str, int] = {}
+    inactive_statuses = {"resolved", "closed", "false_positive"}
+
+    for incident in incidents:
+        analyst = (incident.get("assigned_to") or "").strip()
+        status = (incident.get("status") or "").strip().lower()
+
+        if not analyst or status in inactive_statuses:
+            continue
+
+        if incident.get("lifecycle_state") == "archived":
+            continue
+
+        workloads[analyst] = workloads.get(analyst, 0) + 1
+
+    analysts = [
+        {
+            "analyst_id": analyst,
+            "active_incidents": count,
+            "max_workload": max_workload,
+            "overloaded": count > max_workload,
+            "available_capacity": max(0, max_workload - count),
+        }
+        for analyst, count in sorted(workloads.items())
+    ]
+
+    return {
+        "analysts": analysts,
+        "analyst_count": len(analysts),
+        "total_active_assignments": sum(workloads.values()),
+    }
 
 
 def reset() -> None:
@@ -1168,6 +1408,10 @@ def update_incident_idempotent_authorized(
     from app.security import has_permission, require_incident_scope
 
 feat/727-privacy-request-management
+feat/727-privacy-request-management
+
+feat/732-analyst-shift-handover
+
         _incident_id_counter = itertools.count(1)
 
 
@@ -1385,6 +1629,7 @@ def get_shift_handovers(analyst_id: str) -> list[dict[str, Any]]:
             )
         ])
 
+ feat/727-privacy-request-management
 # ---------- Analyst Collaboration Notes (Issue #725) ----------
 
 _collaboration_notes: dict[str, dict[str, Any]] = {}
@@ -1481,6 +1726,7 @@ def update_collaboration_note(
         note["updated_at"] = now
 
         return copy.deepcopy(note)
+
 
     if not has_permission(principal, "incidents", "update"):
         raise HTTPException(status_code=403, detail="Access forbidden")

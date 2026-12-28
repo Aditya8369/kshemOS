@@ -1027,6 +1027,25 @@ def get_artifact(artifact_id: str) -> Optional[Dict[str, Any]]:
 DEFAULT_WEBHOOK_SECRET = "kshemos_syndicate_webhook_secret_2026"
 
 
+def _strict_mode() -> bool:
+    return (
+        os.getenv("KSHEMOS_STRICT_AUTH_CONFIG", "").strip() == "1"
+        or os.getenv("KSHEMOS_ENV", "").strip().lower() == "production"
+    )
+
+
+def _resolve_webhook_secret() -> Optional[str]:
+    """Resolve the webhook HMAC secret; fail-closed in strict mode without env config."""
+    configured = os.getenv("WEBHOOK_HMAC_SECRET")
+    if not configured:
+        if _strict_mode():
+            raise ValueError(
+                "WEBHOOK_HMAC_SECRET must be configured for inbound webhook authentication"
+            )
+        return DEFAULT_WEBHOOK_SECRET
+    return configured
+
+
 def extract_syndicate_entities(text: str) -> Dict[str, Any]:
     """
     Automated Entity Harvesting:
@@ -1133,7 +1152,7 @@ def extract_syndicate_entities(text: str) -> Dict[str, Any]:
 
 def generate_webhook_hmac(body: bytes, secret: Optional[str] = None) -> str:
     """Generate SHA-256 HMAC digest hex string for webhook payload validation & tests."""
-    sec = secret or os.getenv("WEBHOOK_HMAC_SECRET", DEFAULT_WEBHOOK_SECRET)
+    sec = secret or _resolve_webhook_secret()
     return hmac.new(sec.encode("utf-8"), body, hashlib.sha256).hexdigest()
 
 
@@ -1150,7 +1169,7 @@ def verify_webhook_hmac(raw_body: bytes, headers: Dict[str, str], secret: Option
     Fail-closed webhook authentication via WebhookSecurityGateway across Meta, Telegram, and generic HMAC headers.
     Note: preserves raw signature verification when invoked directly as a predicate.
     """
-    sec = secret or os.getenv("WEBHOOK_HMAC_SECRET") or DEFAULT_WEBHOOK_SECRET
+    sec = secret or _resolve_webhook_secret()
     normalized_headers = {k.lower(): v for k, v in (headers or {}).items()}
 
     tg_token = normalized_headers.get("x-telegram-bot-api-secret-token")
@@ -1193,7 +1212,7 @@ def process_inbound_webhook(
     """
     with _lock:
         headers = headers or {}
-        secret = os.getenv("WEBHOOK_HMAC_SECRET") or DEFAULT_WEBHOOK_SECRET
+        secret = _resolve_webhook_secret()
         check_body = raw_body or json.dumps(payload_data).encode("utf-8")
         try:
             webhook_gateway.verify_provider_webhook(

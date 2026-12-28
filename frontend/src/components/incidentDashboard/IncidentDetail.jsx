@@ -100,10 +100,10 @@ function FieldResponderBar({ incident, onUpdate }) {
   }
 
   const QUICK_ACTIONS = [
-    { status: 'triaged', label: 'En Route', icon: 'âš¡' },
-    { status: 'in_progress', label: 'On Scene', icon: 'ðŸš€' },
-    { status: 'escalated', label: 'Escalate to HQ', icon: 'ðŸš¨' },
-    { status: 'resolved', label: 'Resolve Case', icon: 'âœ…' },
+    { status: 'triaged', label: 'En Route', icon: '⚡' },
+    { status: 'in_progress', label: 'On Scene', icon: '🚀' },
+    { status: 'escalated', label: 'Escalate to HQ', icon: '🚨' },
+    { status: 'resolved', label: 'Resolve Case', icon: '✅' },
   ];
 
   return (
@@ -150,7 +150,7 @@ function FieldResponderBar({ incident, onUpdate }) {
         <input
           value={noteText}
           onChange={(e) => setNoteText(e.target.value)}
-          placeholder="Add on-site field note (offline cached)â€¦"
+          placeholder="Add on-site field note (offline cached)…"
           className="w-full min-w-0 flex-1 bg-[var(--navy)] border border-[var(--navy-line)] rounded-xl px-3 py-2 text-xs text-white placeholder:text-[var(--mist)]/70 focus:outline-none focus:border-[var(--saffron)]"
         />
 
@@ -313,7 +313,7 @@ function IncidentActions({ incident, onUpdate }) {
             onClick={() => setFeedback(null)}
             className="text-[10px] opacity-75 hover:opacity-100 font-bold"
           >
-            âœ•
+            ✕
           </button>
         </div>
       )}
@@ -434,19 +434,47 @@ function RiskAssessmentPanel({ incident }) {
             </ul>
           </div>
 
-          {assessment.history?.length > 0 && (
-            <details className="text-sm">
-              <summary className="cursor-pointer text-[var(--saffron)]">Scoring and override history ({assessment.history.length})</summary>
-              <ul className="mt-2 space-y-2">
-                {assessment.history.slice().reverse().map((entry, index) => (
-                  <li key={`${entry.timestamp}-${index}`} className="border-l border-[var(--navy-line)] pl-2">
-                    <p className="text-white">{entry.action_type}: {entry.previous_severity || 'new'} ? {entry.new_severity}</p>
-                    <p className="text-xs text-[var(--mist)]">{entry.reason}</p>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
+          <details className="text-sm">
+            <summary className="cursor-pointer text-[var(--saffron)]">
+              Escalation and override history ({assessment.history?.length || 0})
+            </summary>
+            {!assessment.history?.length ? (
+              <p className="mt-2 text-xs text-[var(--mist)]">
+                No escalation or override history is available.
+              </p>
+            ) : (
+              <ol className="mt-3 space-y-3">
+                {assessment.history.slice().reverse().map((entry, index) => {
+                  const timestamp = entry.timestamp
+                    ? new Date(entry.timestamp).toLocaleString()
+                    : 'Timestamp unavailable';
+                  const administrator =
+                    entry.actor || entry.actor_id || entry.admin_id ||
+                    entry.performed_by || entry.responsible_admin;
+
+                  return (
+                    <li
+                      key={`${entry.timestamp || 'history'}-${index}`}
+                      className="border-l-2 border-[var(--saffron)] pl-3"
+                    >
+                      <p className="font-semibold text-white">
+                        {entry.action_type || 'Severity update'}:
+                        {' '}{entry.previous_severity || 'new'}
+                        {' -> '}{entry.new_severity || 'unknown'}
+                      </p>
+                      <p className="mt-1 text-xs text-[var(--mist)]">
+                        Reason: {entry.reason || 'Not provided'}
+                      </p>
+                      <p className="mt-1 text-xs text-[var(--mist)]">
+                        {timestamp}
+                        {administrator ? ` | Administrator: ${administrator}` : ''}
+                      </p>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </details>
 
           <form onSubmit={submitOverride} className="border-t border-[var(--navy-line)] pt-3 space-y-2">
             <p className="text-xs font-mono uppercase tracking-widest text-[var(--saffron)]">Supervisor severity override</p>
@@ -637,7 +665,7 @@ export default function IncidentDetail({
                 type="button"
                 onClick={onOpenOutbox}
                 className="inline-flex items-center gap-1.5 text-[11px] font-mono font-bold text-amber-300 bg-amber-950/40 border border-amber-500/50 px-2.5 py-1 rounded-full hover:bg-amber-900/40 cursor-pointer"
-                title="Saved locally on this device only â€” has NOT reached Headquarters yet."
+                title="Saved locally on this device only — has NOT reached Headquarters yet."
                 aria-label="Saved locally on this device only; pending sync to headquarters. Click to open Outbox."
               >
                 <Clock size={12} aria-hidden="true" />
@@ -789,7 +817,7 @@ export default function IncidentDetail({
             {incident.voiceprint_match.linked_locations && incident.voiceprint_match.linked_locations.length > 0 && (
               <div className="p-2 rounded-lg bg-[var(--ink)]/80 border border-purple-500/30 sm:col-span-2">
                 <span className="text-[var(--mist)] block text-[10px] uppercase font-sans">Geographic Hotspots:</span>
-                <span className="text-purple-300">{incident.voiceprint_match.linked_locations.join(' Â· ')}</span>
+                <span className="text-purple-300">{incident.voiceprint_match.linked_locations.join(' · ')}</span>
               </div>
             )}
           </div>
@@ -1003,11 +1031,11 @@ export default function IncidentDetail({
                 <span className="font-mono text-white">
                   {ring.account_id}
                 </span>
-                {' Â· '}ring{' '}
+                {' · '}ring{' '}
                 <span className="font-mono text-white">
                   {ring.ring_id}
                 </span>
-                {' Â· '}mule probability{' '}
+                {' · '}mule probability{' '}
                 <span className="font-mono text-white">
                   {Math.round(ring.mule_probability * 100)}%
                 </span>
@@ -1027,7 +1055,7 @@ export default function IncidentDetail({
             </p>
           ) : (
             <p className="text-sm text-[var(--mist)]">
-              Loading fraud-graph dataâ€¦
+              Loading fraud-graph data…
             </p>
           )
         ) : (
@@ -1044,7 +1072,7 @@ export default function IncidentDetail({
           disabled={loading || !incident.linked_account}
           className="w-full sm:w-auto bg-[var(--saffron)] text-white rounded-full px-4 py-2 text-sm font-semibold disabled:opacity-40 hover:brightness-110 transition-all"
         >
-          {loading ? 'Generatingâ€¦' : 'Generate case summary'}
+          {loading ? 'Generating…' : 'Generate case summary'}
         </button>
 
         {!incident.linked_account && (

@@ -22,13 +22,13 @@ import Section63AffidavitCompilerView from './Section63AffidavitCompilerView.jsx
 import FieldSeizureCompanionView from './FieldSeizureCompanionView.jsx';
 
 const TYPE_ICONS = {
-  audio_recording: '🎙️',
-  document: '📄',
-  transaction_receipt: '💳',
-  image_screenshot: '🖼️',
-  chat_transcript: '💬',
-  video: '📹',
-  other: '📁',
+  audio_recording: 'ðŸŽ™ï¸',
+  document: 'ðŸ“„',
+  transaction_receipt: 'ðŸ’³',
+  image_screenshot: 'ðŸ–¼ï¸',
+  chat_transcript: 'ðŸ’¬',
+  video: 'ðŸ“¹',
+  other: 'ðŸ“',
 };
 
 const CATEGORY_LABELS = {
@@ -450,7 +450,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
         >
           <div className="text-[10px] font-mono uppercase text-cyan-300 flex items-center justify-between">
             <span>Citizen Upload Links</span>
-            <span className="animate-pulse">🔗</span>
+            <span className="animate-pulse">ðŸ”—</span>
           </div>
           <div className="font-mono text-2xl font-bold text-cyan-300 mt-1">{activeLinksCount} Active</div>
           <div className="text-[11px] text-cyan-200/80 mt-0.5">Zero-Email Custody</div>
@@ -459,7 +459,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
         <div className="bg-[var(--navy)] border border-amber-500/40 rounded-xl p-4 bg-amber-950/20">
           <div className="text-[10px] font-mono uppercase text-amber-300 flex items-center justify-between">
             <span>Litigation Holds</span>
-            <span>🔒</span>
+            <span>ðŸ”’</span>
           </div>
           <div className="font-mono text-2xl font-bold text-amber-300 mt-1">{activeLegalHolds}</div>
           <div className="text-[11px] text-amber-200/80 mt-0.5">Retention Freeze Active</div>
@@ -477,14 +477,14 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
         >
           <div className="text-[10px] font-mono uppercase text-[var(--saffron)]">Forensic Bundles</div>
           <div className="font-mono text-base font-bold text-white mt-1">Court Package</div>
-          <div className="text-[11px] text-[var(--saffron)] mt-0.5">Generate § 65B Bundle →</div>
+          <div className="text-[11px] text-[var(--saffron)] mt-0.5">Generate Â§ 65B Bundle â†’</div>
         </div>
       </div>
 
       {copyNotification && (
         <div className="p-3 rounded-xl bg-emerald-950/60 border border-emerald-500/50 text-emerald-200 text-xs flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <span>✓</span>
+            <span>âœ“</span>
             <span className="font-semibold">{copyNotification}</span>
           </div>
           <button onClick={() => setCopyNotification('')} className="text-emerald-400 hover:underline">
@@ -497,7 +497,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
       <div className="bg-[var(--navy)] border border-emerald-500/30 rounded-2xl p-4 text-white flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-sm">
-            🛡️
+            ðŸ›¡ï¸
           </span>
           <div>
             <div className="text-xs font-mono uppercase tracking-wider text-emerald-300 font-bold">
@@ -506,9 +506,9 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
             <div className="text-xs text-[var(--mist)] mt-0.5">
               {caseIntegrityResult
                 ? caseIntegrityResult.exhibits_checked === 0
-                  ? `No exhibits found for ${caseIntegrityResult.case_id} — nothing to verify`
+                  ? `No exhibits found for ${caseIntegrityResult.case_id} â€” nothing to verify`
                   : caseIntegrityResult.all_valid
-                    ? `Verified ${caseIntegrityResult.exhibits_checked} exhibits for ${caseIntegrityResult.case_id} — Hash chain intact (0 tampered)`
+                    ? `Verified ${caseIntegrityResult.exhibits_checked} exhibits for ${caseIntegrityResult.case_id} â€” Hash chain intact (0 tampered)`
                     : `TAMPER ALERT: ${caseIntegrityResult.tampered_exhibits?.length || 0} exhibit(s) failed SHA-256 verification`
                 : 'Recompute SHA-256 digests against the immutable audit chain or package a court-ready ZIP bundle.'}
             </div>
@@ -558,13 +558,13 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
               onClick={() => setShowCreateLinkModal(true)}
               className="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white shadow-md transition flex items-center gap-1.5"
             >
-              <span>🔗</span> New Upload Link
+              <span>ðŸ”—</span> New Upload Link
             </button>
             <button
               onClick={() => handleGenerateBundle(selectedCaseFilter)}
               className="px-4 py-2 rounded-xl text-xs font-semibold border border-[var(--navy-line)] text-white hover:border-[var(--saffron)] hover:bg-white/5 transition flex items-center gap-1.5"
             >
-              <span>🏛️</span> Export Court Bundle
+              <span>ðŸ›ï¸</span> Export Court Bundle
             </button>
             <button
               onClick={() => setShowIngestModal(true)}
@@ -586,7 +586,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                   : 'bg-[var(--ink)] text-[var(--mist)] hover:text-white border border-[var(--navy-line)]'
               }`}
             >
-              📁 Vaulted Evidence Items ({items.length})
+              ðŸ“ Vaulted Evidence Items ({items.length})
             </button>
             <button
               onClick={() => setVaultSubTab('upload_links')}
@@ -596,7 +596,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                   : 'bg-[var(--ink)] text-[var(--mist)] hover:text-white border border-[var(--navy-line)]'
               }`}
             >
-              <span>🔗</span>
+              <span>ðŸ”—</span>
               <span>Secure Citizen Upload Links ({uploadLinks.length})</span>
               {activeLinksCount > 0 && (
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse ml-1" />
@@ -610,7 +610,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                   : 'bg-[var(--ink)] text-[var(--mist)] hover:text-white border border-[var(--navy-line)]'
               }`}
             >
-              <span>📜</span>
+              <span>ðŸ“œ</span>
               <span>Section 63 BSA Affidavit Compiler</span>
             </button>
             <button
@@ -621,7 +621,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                   : 'bg-[var(--ink)] text-[var(--mist)] hover:text-white border border-[var(--navy-line)]'
               }`}
             >
-              <span>📱</span>
+              <span>ðŸ“±</span>
               <span>Field Seizure Companion</span>
             </button>
           </div>
@@ -681,14 +681,14 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                       : 'bg-[var(--navy)] text-[var(--mist)] border-[var(--navy-line)] hover:text-white'
                   }`}
                 >
-                  <span>🔒</span> {holdOnlyFilter ? 'Filtering: Holds Only' : 'Show Legal Holds Only'}
+                  <span>ðŸ”’</span> {holdOnlyFilter ? 'Filtering: Holds Only' : 'Show Legal Holds Only'}
                 </button>
               </div>
             </div>
 
             {/* Evidence Table */}
             {loading ? (
-              <div className="p-12 text-center text-sm text-[var(--mist)]">Loading evidence vault repository…</div>
+              <div className="p-12 text-center text-sm text-[var(--mist)]">Loading evidence vault repositoryâ€¦</div>
             ) : filteredItems.length === 0 ? (
               <div className="p-10 text-center border border-dashed border-[var(--navy-line)] rounded-xl text-xs text-[var(--mist)]">
                 No evidence artifacts matched the selected filter criteria.
@@ -712,7 +712,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                       <tr key={item.id} className="hover:bg-white/5 transition">
                         <td className="py-3 px-3">
                           <div className="flex items-center gap-2">
-                            <span className="text-lg">{TYPE_ICONS[item.evidence_type] || '📁'}</span>
+                            <span className="text-lg">{TYPE_ICONS[item.evidence_type] || 'ðŸ“'}</span>
                             <div>
                               <div className="font-mono font-bold text-white">{item.id}</div>
                               <div className="text-[10px] font-mono text-[var(--mist)] capitalize">
@@ -724,9 +724,21 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
 
                         <td className="py-3 px-3">
                           <div className="font-semibold text-white">{item.title}</div>
+                          <div className="mt-1 text-[10px] text-[var(--mist)] space-y-0.5">
+                            <div>
+                              Attachment: <span className="text-cyan-300">{item.file_name || 'Filename unavailable'}</span>
+                            </div>
+                            <div>
+                              Size: {Number(item.file_size_bytes || 0).toLocaleString()} bytes
+                              <span className="mx-2">•</span>
+                              Uploaded: {item.uploaded_at || item.created_at || item.ingested_at
+                                ? new Date(item.uploaded_at || item.created_at || item.ingested_at).toLocaleString()
+                                : 'Date unavailable'}
+                            </div>
+                          </div>
                           <div className="text-[11px] text-[var(--mist)] flex items-center gap-1.5 mt-0.5">
                             <span className="font-mono text-[var(--saffron)]">{item.case_id}</span>
-                            <span>•</span>
+                            <span>â€¢</span>
                             <span className="text-white/80">{CATEGORY_LABELS[item.category] || item.category}</span>
                             {item.source === 'citizen_upload_link' && (
                               <span className="px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-800 text-[9px] font-mono">
@@ -755,7 +767,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                                 onClick={() => handleOpenTsaVerification(item)}
                                 className="text-[10px] text-cyan-400 hover:text-cyan-300 hover:underline flex items-center gap-1 font-mono cursor-pointer"
                               >
-                                <span>🛡️</span> Verify TSA Chain
+                                <span>ðŸ›¡ï¸</span> Verify TSA Chain
                               </button>
                             </div>
                           </div>
@@ -777,7 +789,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                                 : 'bg-gray-800 text-gray-400 border-gray-700 hover:text-white'
                             }`}
                           >
-                            <span>{item.legal_hold ? '🔒 Hold Imposed' : '🔓 Unlocked'}</span>
+                            <span>{item.legal_hold ? 'ðŸ”’ Hold Imposed' : 'ðŸ”“ Unlocked'}</span>
                           </button>
                         </td>
 
@@ -786,7 +798,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                             onClick={() => handleOpenLedger(item)}
                             className="px-3 py-1 rounded-lg text-xs font-semibold bg-[var(--ink)] border border-[var(--navy-line)] hover:border-[var(--saffron)] hover:text-white text-[var(--mist)] transition"
                           >
-                            View Custody Ledger →
+                            View Custody Ledger â†’
                           </button>
                         </td>
                       </tr>
@@ -845,7 +857,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                             <div className="font-mono font-bold text-cyan-300">{link.link_id}</div>
                             <div className="text-[11px] font-mono text-[var(--saffron)] mt-0.5">
                               {link.report_id}
-                              {link.incident_id && ` • ${link.incident_id}`}
+                              {link.incident_id && ` â€¢ ${link.incident_id}`}
                             </div>
                             <div className="text-[10px] text-[var(--mist)] mt-0.5">
                               By: {link.created_by_badge}
@@ -876,11 +888,11 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                           <td className="py-3 px-3">
                             {link.status === 'completed' ? (
                               <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                                ✓ FULFILLED
+                                âœ“ FULFILLED
                               </span>
                             ) : link.status === 'revoked' ? (
                               <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-red-500/20 text-red-300 border border-red-500/40">
-                                ✕ REVOKED
+                                âœ• REVOKED
                               </span>
                             ) : isExpired ? (
                               <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-gray-700 text-gray-300 border border-gray-600">
@@ -901,7 +913,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                           <td className="py-3 px-3">
                             {link.requires_passcode ? (
                               <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40" title={link.passcode_hint || ''}>
-                                🔒 Passcode Req
+                                ðŸ”’ Passcode Req
                               </span>
                             ) : (
                               <span className="text-[10px] font-mono text-gray-400">Standard</span>
@@ -915,21 +927,21 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                                 className="px-2.5 py-1 rounded bg-[var(--ink)] hover:bg-[var(--navy-line)] border border-[var(--navy-line)] text-cyan-300 text-[11px] font-semibold transition"
                                 title="Copy upload URL"
                               >
-                                📋 Copy URL
+                                ðŸ“‹ Copy URL
                               </button>
                               <button
                                 onClick={() => setPreviewCitizenToken(link.token)}
                                 className="px-2.5 py-1 rounded bg-cyan-950/60 hover:bg-cyan-900 border border-cyan-700 text-cyan-200 text-[11px] font-semibold transition"
                                 title="Test upload link directly as citizen"
                               >
-                                🌐 Open Portal
+                                ðŸŒ Open Portal
                               </button>
                               {link.status === 'completed' && link.receipt && (
                                 <button
                                   onClick={() => setSelectedReceipt(link.receipt)}
                                   className="px-2.5 py-1 rounded bg-emerald-950/60 hover:bg-emerald-900 border border-emerald-700 text-emerald-200 text-[11px] font-semibold transition"
                                 >
-                                  🧾 Receipt
+                                  ðŸ§¾ Receipt
                                 </button>
                               )}
                               {link.status === 'active' && !isExpired && (
@@ -941,7 +953,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                                   className="px-2.5 py-1 rounded bg-red-950/60 hover:bg-red-900 border border-red-700 text-red-200 text-[11px] font-semibold transition"
                                   title="Revoke active upload link"
                                 >
-                                  ✕ Revoke
+                                  âœ• Revoke
                                 </button>
                               )}
                             </div>
@@ -976,7 +988,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
           >
             <div className="flex items-center justify-between border-b border-[var(--navy-line)] pb-3">
               <div className="flex items-center gap-2">
-                <span className="text-xl">🔗</span>
+                <span className="text-xl">ðŸ”—</span>
                 <h3 className="font-semibold text-lg text-white">Generate Secure Evidence Upload Link</h3>
               </div>
               <button
@@ -984,7 +996,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                 onClick={() => setShowCreateLinkModal(false)}
                 className="text-gray-400 hover:text-white"
               >
-                ✕
+                âœ•
               </button>
             </div>
 
@@ -1124,7 +1136,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                 disabled={creatingLink}
                 className="px-5 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-semibold shadow-md transition disabled:opacity-40"
               >
-                {creatingLink ? 'Generating…' : 'Generate Secure Link'}
+                {creatingLink ? 'Generatingâ€¦' : 'Generate Secure Link'}
               </button>
             </div>
           </form>
@@ -1140,7 +1152,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
           >
             <div className="flex items-center justify-between border-b border-[var(--navy-line)] pb-2">
               <div className="flex items-center gap-2">
-                <span className="text-xl">🛑</span>
+                <span className="text-xl">ðŸ›‘</span>
                 <h3 className="font-semibold text-base text-white">Revoke Evidence Upload Link</h3>
               </div>
               <button
@@ -1148,7 +1160,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                 onClick={() => setShowRevokeModal(false)}
                 className="text-gray-400 hover:text-white"
               >
-                ✕
+                âœ•
               </button>
             </div>
 
@@ -1193,14 +1205,14 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
           <div className="bg-[var(--navy)] border border-emerald-500/40 rounded-2xl max-w-lg w-full p-6 text-white space-y-4 shadow-2xl">
             <div className="flex items-center justify-between border-b border-[var(--navy-line)] pb-3">
               <div className="flex items-center gap-2">
-                <span className="text-xl">🧾</span>
+                <span className="text-xl">ðŸ§¾</span>
                 <h3 className="font-semibold text-lg text-white">Cryptographic Upload Receipt</h3>
               </div>
               <button
                 onClick={() => setSelectedReceipt(null)}
                 className="text-gray-400 hover:text-white"
               >
-                ✕
+                âœ•
               </button>
             </div>
 
@@ -1269,14 +1281,14 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                   <span className="font-mono text-xs text-[var(--saffron)] uppercase">Chain of Custody Ledger</span>
                   <h3 className="font-display text-xl font-semibold mt-0.5">{selectedItemForLedger.title}</h3>
                   <div className="font-mono text-xs text-[var(--mist)] mt-0.5">
-                    {selectedItemForLedger.id} • Case: {selectedItemForLedger.case_id}
+                    {selectedItemForLedger.id} â€¢ Case: {selectedItemForLedger.case_id}
                   </div>
                 </div>
                 <button
                   onClick={() => setSelectedItemForLedger(null)}
                   className="p-1 rounded-lg bg-[var(--ink)] text-[var(--mist)] hover:text-white"
                 >
-                  ✕
+                  âœ•
                 </button>
               </div>
 
@@ -1296,8 +1308,8 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                     </span>
                   </div>
                   <div className="font-mono text-[11px] space-y-1">
-                    <div>SHA-256 Digest Match: {verificationResult.sha256_match ? '✓ MATCHED' : '✕ MISMATCH'}</div>
-                    <div>Custody Chain Intact: {verificationResult.custodial_ledger_intact ? '✓ UNBROKEN' : '✕ BROKEN'}</div>
+                    <div>SHA-256 Digest Match: {verificationResult.sha256_match ? 'âœ“ MATCHED' : 'âœ• MISMATCH'}</div>
+                    <div>Custody Chain Intact: {verificationResult.custodial_ledger_intact ? 'âœ“ UNBROKEN' : 'âœ• BROKEN'}</div>
                     <div>RFC 3161 TSA Serial: {verificationResult.rfc3161_serial}</div>
                   </div>
                   <button
@@ -1305,7 +1317,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                     onClick={() => handleOpenTsaVerification(selectedItemForLedger)}
                     className="w-full mt-2 py-1.5 px-3 rounded-lg bg-cyan-900/40 hover:bg-cyan-800/60 border border-cyan-500/50 text-cyan-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
                   >
-                    <span>🛡️</span> Verify TSA Certificate Chain
+                    <span>ðŸ›¡ï¸</span> Verify TSA Certificate Chain
                   </button>
                 </div>
               )}
@@ -1316,7 +1328,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                   Custodial Trail ({ledgerEntries.length} Actions Recorded)
                 </div>
                 {ledgerLoading ? (
-                  <div className="p-8 text-center text-xs text-[var(--mist)]">Verifying custodial chain…</div>
+                  <div className="p-8 text-center text-xs text-[var(--mist)]">Verifying custodial chainâ€¦</div>
                 ) : (
                   <div className="space-y-3">
                     {ledgerEntries.map((log, idx) => (
@@ -1381,7 +1393,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                 onClick={() => setShowIngestModal(false)}
                 className="text-gray-400 hover:text-white"
               >
-                ✕
+                âœ•
               </button>
             </div>
 
@@ -1467,7 +1479,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                 disabled={ingesting}
                 className="px-5 py-2 bg-[var(--saffron)] text-white text-xs font-semibold rounded-xl"
               >
-                {ingesting ? 'Ingesting…' : 'Ingest & Seal'}
+                {ingesting ? 'Ingestingâ€¦' : 'Ingest & Seal'}
               </button>
             </div>
           </form>
@@ -1487,18 +1499,18 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                 onClick={() => setShowBundleModal(false)}
                 className="text-[var(--mist)] hover:text-white"
               >
-                ✕
+                âœ•
               </button>
             </div>
 
             {bundleLoading ? (
-              <div className="p-10 text-center text-sm text-[var(--mist)]">Compiling court forensic package…</div>
+              <div className="p-10 text-center text-sm text-[var(--mist)]">Compiling court forensic packageâ€¦</div>
             ) : bundleData ? (
               <div className="space-y-4 text-xs">
                 {/* Official Attestation Banner */}
                 <div className="p-4 rounded-xl bg-emerald-950/40 border border-emerald-500/40 text-emerald-200 space-y-2">
                   <div className="font-bold flex items-center gap-2 text-emerald-300">
-                    <span>🏛️</span> Section 65B Indian Evidence Act / BSA § 63 Certificate
+                    <span>ðŸ›ï¸</span> Section 65B Indian Evidence Act / BSA Â§ 63 Certificate
                   </div>
                   <p className="text-[11px] leading-relaxed text-emerald-100">
                     {bundleData.attestation_statement}
@@ -1530,7 +1542,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                         <div>
                           <div className="font-semibold text-white">{it.title}</div>
                           <div className="font-mono text-[10px] text-[var(--mist)]">
-                            {it.id} • {it.file_name} • SHA-256: {it.sha256_hash?.slice(0, 16)}...
+                            {it.id} â€¢ {it.file_name} â€¢ SHA-256: {it.sha256_hash?.slice(0, 16)}...
                           </div>
                         </div>
                       </div>
@@ -1575,7 +1587,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
           <div className="bg-[var(--navy)] border border-cyan-500/40 rounded-2xl max-w-2xl w-full p-6 text-white space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-[var(--navy-line)] pb-3">
               <div className="flex items-center gap-2">
-                <span className="text-2xl">🏛️</span>
+                <span className="text-2xl">ðŸ›ï¸</span>
                 <div>
                   <h3 className="font-display text-lg font-bold text-white flex items-center gap-2">
                     RFC 3161 Hardware TSA Certificate Verification
@@ -1584,7 +1596,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                     </span>
                   </h3>
                   <div className="text-xs text-[var(--mist)] font-mono">
-                    Statutory Temporal Authenticity • Section 63 BSA 2023 / Section 65B IEA
+                    Statutory Temporal Authenticity â€¢ Section 63 BSA 2023 / Section 65B IEA
                   </div>
                 </div>
               </div>
@@ -1597,14 +1609,14 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                 }}
                 className="text-[var(--mist)] hover:text-white font-bold text-lg"
               >
-                ✕
+                âœ•
               </button>
             </div>
 
             {tsaVerificationLoading ? (
               <div className="py-12 text-center space-y-3">
                 <div className="text-cyan-400 font-mono text-xs animate-pulse">
-                  Querying Certificate Authority & Evaluating ASN.1 DER Token Hierarchy…
+                  Querying Certificate Authority & Evaluating ASN.1 DER Token Hierarchyâ€¦
                 </div>
                 <div className="text-[11px] text-[var(--mist)]">
                   Validating against Controller of Certifying Authorities (CCA) India Root Anchor
@@ -1629,8 +1641,8 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                       <span>
                         {tsaVerificationData.verification_status === 'VERIFIED_VALID' ||
                         tsaVerificationData.status === 'VERIFIED_VALID'
-                          ? '✅'
-                          : '⚠️'}
+                          ? 'âœ…'
+                          : 'âš ï¸'}
                       </span>
                       <span>
                         Status: {tsaVerificationData.verification_status || tsaVerificationData.status}
@@ -1742,7 +1754,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                     <div className="ml-8 p-2 rounded bg-cyan-950/40 border border-cyan-500/40 flex items-center justify-between">
                       <div>
                         <span className="text-white font-bold block">3. [LEAF NOTARY] CERT-In Hardware Time Notary #04</span>
-                        <span className="text-[9px] text-cyan-200">FIPS 140-2 Level 3 HSM • Policy: 1.3.6.1.4.1.61498.1.1</span>
+                        <span className="text-[9px] text-cyan-200">FIPS 140-2 Level 3 HSM â€¢ Policy: 1.3.6.1.4.1.61498.1.1</span>
                       </div>
                       <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 text-[9px]">
                         LEAF SIGNER
@@ -1773,7 +1785,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                       onClick={() => handleBindTsaUplink(selectedTsaItem?.id)}
                       className="w-full py-2 px-4 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-xs transition disabled:opacity-50 flex items-center justify-center gap-2 cursor-pointer shadow"
                     >
-                      {tsaBindingLoading ? 'Binding to Hardware TSA…' : '🚀 Bind to Central Hardware TSA Now'}
+                      {tsaBindingLoading ? 'Binding to Hardware TSAâ€¦' : 'ðŸš€ Bind to Central Hardware TSA Now'}
                     </button>
                   </div>
                 )}
@@ -1790,7 +1802,7 @@ export default function EvidenceVaultView({ activeCaseId = null }) {
                     }}
                     className="px-4 py-2 rounded-xl bg-[var(--ink)] border border-[var(--navy-line)] text-white hover:bg-white/5 transition"
                   >
-                    📋 Copy Verification JSON
+                    ðŸ“‹ Copy Verification JSON
                   </button>
                   <button
                     type="button"

@@ -329,7 +329,7 @@ function GraphPanel({ analystToken, setAnalystToken }) {
             />
             <Stat
               label="Ring ID"
-              value={ring.ring_id || 'â€”'}
+              value={ring.ring_id || '—'}
             />
             <Stat
               label="Flagged"
@@ -416,7 +416,7 @@ function GraphPanel({ analystToken, setAnalystToken }) {
             disabled={!selectedEdgeId || !analystToken.trim() || reviewLoading}
             className="text-xs rounded-lg px-3 py-2 border border-[var(--navy-line)] text-white hover:border-[var(--saffron)] disabled:opacity-40 transition-colors"
           >
-            {reviewLoading ? 'Loadingâ€¦' : 'Load review history'}
+            {reviewLoading ? 'Loading…' : 'Load review history'}
           </button>
         </div>
 
@@ -525,7 +525,7 @@ function GraphPanel({ analystToken, setAnalystToken }) {
                         </span>
                       </div>
                       <p className="text-xs text-[var(--mist)]">
-                        Analyst: {event.analyst_id} Â· {new Date(event.created_at).toLocaleString()}
+                        Analyst: {event.analyst_id} · {new Date(event.created_at).toLocaleString()}
                       </p>
                       <p className="text-sm text-white break-words">
                         {event.reason}
@@ -617,7 +617,7 @@ function CaseSummaryPanel() {
       badge="Citizen Report Ingestion"
     >
       <p className="text-sm text-[var(--mist)] mb-3">
-        Look up a report submitted via the Citizen Portal (e.g. <code className="font-mono text-white">RPT-0001</code>) â€”
+        Look up a report submitted via the Citizen Portal (e.g. <code className="font-mono text-white">RPT-0001</code>) —
         the copilot pulls in linked fraud-graph data automatically.
       </p>
 
@@ -764,7 +764,7 @@ export default function OfficerCommandCenter() {
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono uppercase bg-amber-500/15 border border-amber-500/40 text-amber-300 font-semibold">
                   <span className="w-2 h-2 rounded-full bg-amber-400" />
-                  Field Mode Â· Local Cache Active
+                  Field Mode · Local Cache Active
                 </span>
               )}
             </div>
@@ -844,7 +844,7 @@ export default function OfficerCommandCenter() {
               <div className="hidden sm:flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[var(--ink)] border border-[var(--navy-line)] text-xs text-[var(--mist)]">
                 <Users size={15} className="text-[var(--saffron)] shrink-0" aria-hidden="true" />
                 <div>
-                  <span className="text-white font-semibold">{headline.officers_on_duty}</span> Officers on Duty Â·{' '}
+                  <span className="text-white font-semibold">{headline.officers_on_duty}</span> Officers on Duty ·{' '}
                   <span className="text-white font-semibold">{headline.active}</span> Open Intake Cases
                 </div>
               </div>

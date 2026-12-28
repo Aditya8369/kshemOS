@@ -15,9 +15,11 @@ import HighImpactReviewModal from './HighImpactReviewModal';
 import SnapshotHistoryDrawer from './SnapshotHistoryDrawer';
 import MutualAidRebalanceView from './MutualAidRebalanceView';
 import ZeroFirDossierView from './ZeroFirDossierView';
+import JurisdictionCoverageReport from './JurisdictionCoverageReport';
 
 const TABS = [
   { key: 'zones', label: 'Zones & Service Areas' },
+  { key: 'coverage', label: 'Coverage Report' },
   { key: 'rules', label: 'Dispatch Routing Rules' },
   { key: 'zero_fir', label: 'Inter-State Zero-FIR (Sec 173 BNSS)' },
   { key: 'mutual_aid', label: 'Mutual Aid & Dynamic Rebalancing' },
@@ -267,6 +269,11 @@ export default function JurisdictionConfigView() {
             )}
           </div>
         </div>
+      ) : activeTab === 'coverage' ? (
+        <JurisdictionCoverageReport
+          jurisdictions={data.jurisdictions}
+          serviceAreas={data.serviceAreas}
+        />
       ) : activeTab === 'snapshots' ? (
         <div className="bg-[var(--navy)] border border-[var(--navy-line)] rounded-2xl p-6 text-white space-y-4">
           <div className="flex items-center justify-between">

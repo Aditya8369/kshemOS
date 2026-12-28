@@ -1,4 +1,5 @@
  feat/727-privacy-request-management
+ feat/727-privacy-request-management
 from fastapi import APIRouter, HTTPException
 
 
@@ -147,15 +148,23 @@ def update_staffing(region: str, payload: StaffingUpdateRequest):
 
 # ---------- Incident Resolution Quality Review API ----------
 
+
+from datetime import datetime, timezone
+
 import json as _review_json
 import os as _review_os
 import secrets as _review_secrets
+
+ feat/727-privacy-request-management
+
+from fastapi import APIRouter, Body as _HandoverBody, Depends, HTTPException, Query
 
 from fastapi import Depends as _ReviewDepends
 from fastapi import HTTPException as _ReviewHTTPException
 from fastapi import status as _ReviewStatus
 from fastapi.security import HTTPAuthorizationCredentials as _ReviewCredentials
 from fastapi.security import HTTPBearer as _ReviewHTTPBearer
+ feat/727-privacy-request-management
 
 from app.models import ResolutionReviewRequest
 from app.services import audit as incident_review_audit
@@ -440,19 +449,21 @@ def edit_incident_collaboration_note(
 
 ﻿from fastapi import APIRouter, Depends, HTTPException, Query
 
+
 from app.models import (
+    AlertLifecycleRequest,
     Incident,
     IncidentCreateRequest,
     IncidentFeedResponse,
-    AlertLifecycleRequest,
     IncidentUpdateRequest,
     InvestigationLifecycleRequest,
     RegionStaffing,
+    ResolutionReviewRequest,
     StaffingUpdateRequest,
     SyncBatchRequest,
     SyncBatchResponse,
 )
-from app.services import incidents, audit, incident_event_bridge
+from app.routers.graph import require_graph_analyst as require_handover_analyst
 from app.security import (
     Principal,
     get_current_principal,
@@ -462,11 +473,63 @@ from app.security import (
     require_incident_scope,
     require_region_access,
 )
+from app.services import audit, evidence as evidence_service, incident_event_bridge, incidents, regional_threat_mesh
 
 router = APIRouter(
     prefix="/api/incidents",
     tags=["Operational Incident Dashboard"],
 )
+
+_incident_reviewer_bearer = _ReviewHTTPBearer(auto_error=False)
+
+
+def require_incident_reviewer(
+    credentials: _ReviewCredentials | None = _ReviewDepends(_incident_reviewer_bearer),
+) -> str:
+    if credentials is None:
+        raise _ReviewHTTPException(
+            status_code=_ReviewStatus.HTTP_401_UNAUTHORIZED,
+            detail="Reviewer authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    raw_mapping = _review_os.getenv("INCIDENT_REVIEWER_TOKENS", "")
+
+    try:
+        configured_tokens = _review_json.loads(raw_mapping)
+    except (ValueError, TypeError):
+        configured_tokens = None
+
+    if not isinstance(configured_tokens, dict):
+        raise _ReviewHTTPException(
+            status_code=_ReviewStatus.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Reviewer authentication is not configured",
+        )
+
+    supplied_token = credentials.credentials
+    matched_reviewer = None
+
+    for token, reviewer_id in configured_tokens.items():
+        if (
+            isinstance(token, str)
+            and len(token) >= 32
+            and isinstance(reviewer_id, str)
+            and reviewer_id.strip()
+            and _review_secrets.compare_digest(
+                supplied_token.encode("utf-8"),
+                token.encode("utf-8"),
+            )
+        ):
+            matched_reviewer = reviewer_id.strip()
+
+    if matched_reviewer is None:
+        raise _ReviewHTTPException(
+            status_code=_ReviewStatus.HTTP_401_UNAUTHORIZED,
+            detail="Invalid reviewer credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    return matched_reviewer
 
 
 def _require_action(principal: Principal, action: str) -> None:
@@ -652,6 +715,248 @@ def archived_investigations(
     return results
 
 
+@router.get("/search")
+def unified_search(
+    q: str = Query(..., min_length=1, max_length=200),
+    record_type: str = Query("all", pattern="^(all|incidents|evidence|threats)$"),
+    start_date: str | None = None,
+    end_date: str | None = None,
+    principal: Principal = Depends(get_current_principal),
+):
+    """Search authorized incidents, evidence metadata and published threat intelligence."""
+    _require_action(principal, "read")
+
+    term = q.strip().lower()
+    if not term:
+        raise HTTPException(status_code=422, detail="Search query cannot be empty")
+
+    def matches(item):
+        if hasattr(item, "model_dump"):
+            item = item.model_dump()
+        return term in str(item).lower()
+
+    def in_date_range(item, *date_fields):
+        value = next((item.get(field) for field in date_fields if item.get(field)), None)
+        if value is None:
+            return not start_date and not end_date
+        try:
+            if isinstance(value, (int, float)):
+                date_value = datetime.fromtimestamp(
+                    value / 1000 if value > 10_000_000_000 else value,
+                    tz=timezone.utc,
+                ).date()
+            else:
+                date_value = datetime.fromisoformat(
+                    str(value).replace("Z", "+00:00")
+                ).date()
+            if start_date and date_value < datetime.fromisoformat(start_date).date():
+                return False
+            if end_date and date_value > datetime.fromisoformat(end_date).date():
+                return False
+            return True
+        except (ValueError, TypeError, OverflowError):
+            return False
+
+    results = {"incidents": [], "evidence": [], "threats": []}
+
+    if record_type in ("all", "incidents"):
+        for item in incidents.get_feed().get("incidents", []):
+            try:
+                require_incident_scope(principal, item)
+            except HTTPException:
+                continue
+            if matches(item) and in_date_range(item, "opened_at", "updated_at"):
+                results["incidents"].append({
+                    "id": item.get("id"),
+                    "type": "incident",
+                    "title": item.get("title"),
+                    "description": item.get("description"),
+                    "url": f"/incidents/{item.get('id')}",
+                    "record": redact_incident(item, principal),
+                })
+
+    if record_type in ("all", "evidence"):
+        for item in evidence_service.list_evidence():
+            try:
+                incident_id = item.get("incident_id")
+                incident = incidents.get_incident(incident_id) if incident_id else None
+                if not incident:
+                    continue
+                require_region_access(incident.get("region", ""), principal)
+                require_incident_scope(principal, incident)
+            except HTTPException:
+                continue
+
+            if matches(item) and in_date_range(item, "ingested_at", "created_at"):
+                results["evidence"].append({
+                    "id": item.get("id"),
+                    "type": "evidence",
+                    "title": item.get("filename") or item.get("name") or item.get("id"),
+                    "url": f"/evidence/{item.get('id')}",
+                    "record": item,
+                })
+
+    if record_type in ("all", "threats"):
+        if principal.role in ("admin", "commander"):
+            for item in regional_threat_mesh.list_micro_advisories(
+                status="PUBLISHED_ACTIVE"
+            ):
+                data = item.model_dump()
+                if matches(data) and in_date_range(data, "drafted_at", "published_at"):
+                    results["threats"].append({
+                        "id": data.get("id"),
+                        "type": "threat",
+                        "title": data.get("title") or data.get("scam_type") or data.get("id"),
+                        "url": f"/threat-mesh/advisories/{data.get('id')}",
+                        "record": data,
+                    })
+
+    return {
+        "query": q,
+        "record_type": record_type,
+        "total": sum(len(items) for items in results.values()),
+        "results": results,
+        "message": (
+            "No matching records found. Try different keywords or adjust your filters."
+            if not any(results.values()) else None
+        ),
+    }
+
+
+# ---------- Incident Resolution Quality Review API ----------
+
+@router.post("/{incident_id}/resolution-reviews", status_code=201)
+def submit_incident_resolution_review(
+    incident_id: str,
+    request: ResolutionReviewRequest,
+    reviewer_id: str = _ReviewDepends(require_incident_reviewer),
+):
+    try:
+        review = incidents.submit_resolution_review(
+            incident_id,
+            reviewer_id=reviewer_id,
+            decision=request.decision,
+            documentation_rating=request.documentation_rating,
+            feedback=request.feedback,
+        )
+    except ValueError as exc:
+        raise _ReviewHTTPException(
+            status_code=_ReviewStatus.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
+    if review is None:
+        raise _ReviewHTTPException(
+            status_code=_ReviewStatus.HTTP_404_NOT_FOUND,
+            detail="Incident not found",
+        )
+
+    audit.record_event(
+        actor_id=reviewer_id,
+        actor_role="reviewer",
+        action="INCIDENT_RESOLUTION_REVIEWED",
+        resource_type="incident",
+        resource_id=incident_id,
+        metadata={
+            "review_id": review["review_id"],
+            "decision": review["decision"],
+            "documentation_rating": review["documentation_rating"],
+        },
+    )
+
+    return review
+
+
+@router.get("/resolution-reviews/incomplete")
+def list_incomplete_resolution_reviews(
+    reviewer_id: str = _ReviewDepends(require_incident_reviewer),
+):
+    return incidents.get_incomplete_resolution_reviews()
+
+
+@router.get("/resolution-reviews/statistics")
+def resolution_review_statistics(
+    reviewer_id: str = _ReviewDepends(require_incident_reviewer),
+):
+    return incidents.get_resolution_review_statistics()
+
+
+# ---------- Analyst Shift Handover API ----------
+
+@router.post("/shift-handovers", status_code=201)
+def create_analyst_shift_handover(
+    payload: dict = _HandoverBody(...),
+    analyst_id: str = Depends(require_handover_analyst),
+):
+    outgoing = str(payload.get("outgoing_analyst", "")).strip()
+
+    if outgoing != analyst_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the authenticated outgoing analyst can initiate this handover",
+        )
+
+    try:
+        handover = incidents.create_shift_handover(
+            outgoing_analyst=outgoing,
+            incoming_analyst=str(payload.get("incoming_analyst", "")),
+            summary=str(payload.get("summary", "")),
+            outstanding_actions=payload.get("outstanding_actions", []),
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    audit.record_event(
+        actor_id=analyst_id,
+        actor_role="analyst",
+        action="ANALYST_SHIFT_HANDOVER_CREATED",
+        resource_type="incident_handover",
+        resource_id=handover["handover_id"],
+        metadata={
+            "incoming_analyst": handover["incoming_analyst"],
+            "transferred_count": len(handover["transferred_incident_ids"]),
+        },
+    )
+
+    return handover
+
+
+@router.post("/shift-handovers/{handover_id}/acknowledge")
+def acknowledge_analyst_shift_handover(
+    handover_id: str,
+    analyst_id: str = Depends(require_handover_analyst),
+):
+    try:
+        handover = incidents.acknowledge_shift_handover(
+            handover_id,
+            analyst_id,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if handover is None:
+        raise HTTPException(status_code=404, detail="Handover not found")
+
+    audit.record_event(
+        actor_id=analyst_id,
+        actor_role="analyst",
+        action="ANALYST_SHIFT_HANDOVER_ACKNOWLEDGED",
+        resource_type="incident_handover",
+        resource_id=handover_id,
+    )
+
+    return handover
+
+
+@router.get("/shift-handovers")
+def list_analyst_shift_handovers(
+    analyst_id: str = Depends(require_handover_analyst),
+):
+    return incidents.get_shift_handovers(analyst_id)
+
+
 @router.post("/{incident_id}/lifecycle", response_model=Incident)
 def update_investigation_lifecycle(
     incident_id: str,
@@ -696,7 +1001,6 @@ def update_investigation_lifecycle(
         },
     )
     return redact_incident(updated, principal)
-
 
 
 @router.post("/{incident_id}/alert-lifecycle", response_model=Incident)
@@ -745,6 +1049,8 @@ def incident_activity(
     _require_action(principal, "read")
     _incident_for_principal(incident_id, principal)
     return incident_event_bridge.list_outbox_events(incident_id)
+
+
 @router.patch("/{incident_id}", response_model=Incident)
 def update(
     incident_id: str,
@@ -760,6 +1066,26 @@ def update(
     changes.pop("force", None)
     force = payload.force
     _validate_update(changes, current, principal, force)
+
+    new_assignee = (changes.get("assigned_to") or "").strip()
+    old_assignee = (current.get("assigned_to") or "").strip()
+    inactive_statuses = {"resolved", "closed", "false_positive"}
+    if (
+        new_assignee
+        and new_assignee != old_assignee
+        and current.get("status") not in inactive_statuses
+    ):
+        workload = incidents.get_analyst_workload()
+        analyst = next(
+            (item for item in workload["analysts"]
+             if item["analyst_id"] == new_assignee),
+            None,
+        )
+        if analyst and analyst["available_capacity"] <= 0:
+            raise HTTPException(
+                status_code=409,
+                detail="Analyst has reached maximum active incident capacity",
+            )
 
     if current.get("lifecycle_state", "open") == "archived":
         raise HTTPException(status_code=409, detail="Archived investigations are read-only")
@@ -884,6 +1210,7 @@ def update_staffing(
     require_region_access(region, principal)
     if not incidents.set_staffing(region, payload.officers_on_duty):
         raise HTTPException(status_code=404, detail="Unknown region")
+ feat/727-privacy-request-management
     return {"region": region, "officers_on_duty": payload.officers_on_duty}
 
 from datetime import datetime, timezone
@@ -999,4 +1326,7 @@ def unified_search(
     }
 
 
+
+
+    return {"region": region, "officers_on_duty": payload.officers_on_duty}
 

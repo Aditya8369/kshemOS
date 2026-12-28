@@ -55,6 +55,14 @@ def test_created_incident_appears_in_feed_with_scored_severity():
     assert created["region"] == "East Zone"
     assert created["severity"] in ("high", "critical")
     assert created["first_response_at"] is None
+    assert created["response_target_ms"] > 0
+    assert created["resolution_target_ms"] > created["response_target_ms"]
+    assert created["response_due_at"] == (
+        created["opened_at"] + created["response_target_ms"]
+    )
+    assert created["resolution_due_at"] == (
+        created["opened_at"] + created["resolution_target_ms"]
+    )
 
     feed = client.get("/api/incidents").json()
     assert [i["id"] for i in feed["incidents"]] == [created["id"]]
