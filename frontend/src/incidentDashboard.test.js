@@ -13,6 +13,7 @@ import {
   escalationReasons,
   filterIncidents,
   findEscalations,
+  findPotentialDuplicates,
   getDashboardSnapshot,
   incidentsToCsv,
   summarizeBySeverityAndRegion,
@@ -234,10 +235,10 @@ test('applies officer updates: first response, raised severity, resolve and reop
   assert.equal(raised.previous_severity, 'medium');
   assert.deepEqual(escalationReasons(raised, NOW + MIN), ['Severity raised from medium to critical']);
 
-  const resolved = applyIncidentUpdate(raised, { status: 'resolved' }, NOW + 2 * MIN);
+  const resolved = applyIncidentUpdate(raised, { status: 'resolved', resolution_notes: 'Investigation completed.' }, NOW + 2 * MIN);
   assert.equal(resolved.resolved_at, NOW + 2 * MIN);
 
-  const reopened = applyIncidentUpdate(resolved, { status: 'in_progress' }, NOW + 3 * MIN);
+  const reopened = applyIncidentUpdate(resolved, { status: 'in_progress', reopen_reason: 'Issue persists.' }, NOW + 3 * MIN);
   assert.equal(reopened.resolved_at, null);
 
   const unassigned = applyIncidentUpdate(reopened, { assigned_to: '' }, NOW + 4 * MIN);
@@ -246,6 +247,48 @@ test('applies officer updates: first response, raised severity, resolve and reop
 
   const triaged = applyIncidentUpdate(opened, { status: 'triaged' }, NOW);
   assert.equal(triaged.first_response_at, NOW, 'leaving "new" counts as the first response');
+});
+
+test('rejects invalid incident status transitions and missing required reasons', () => {
+  const opened = incident({ status: 'new' });
+
+  assert.throws(
+    () => applyIncidentUpdate(opened, { status: 'unknown' }, NOW),
+    /Invalid incident status/
+  );
+
+  assert.throws(
+    () => applyIncidentUpdate(opened, { status: 'resolved' }, NOW),
+    /Resolution notes are required/
+  );
+
+  const resolved = incident({ status: 'resolved', resolved_at: NOW });
+
+  assert.throws(
+    () => applyIncidentUpdate(resolved, { status: 'in_progress' }, NOW + MIN),
+    /reopening reason is required/
+  );
+});
+
+test('records valid incident status transitions in history', () => {
+  const opened = incident({ status: 'new' });
+
+  const triaged = applyIncidentUpdate(opened, { status: 'triaged' }, NOW);
+  assert.deepEqual(triaged.status_history[0], {
+    from: 'new',
+    to: 'triaged',
+    timestamp: NOW,
+    reason: '',
+  });
+
+  const resolved = applyIncidentUpdate(
+    triaged,
+    { status: 'resolved', resolution_notes: 'Investigation completed.' },
+    NOW + MIN
+  );
+
+  assert.equal(resolved.status_history.length, 2);
+  assert.equal(resolved.status_history[1].reason, 'Investigation completed.');
 });
 
 function memoryStorage() {
@@ -429,4 +472,42 @@ test('combines severity and status filters using AND logic', () => {
     }, NOW).map((i) => i.id),
     ['a']
   );
+});
+
+test('finds potential duplicate incidents using category, region, and reporting time', () => {
+  const candidate = incident({
+    id: 'INC-NEW',
+    category: 'scam_call',
+    region: 'North',
+    opened_at: NOW,
+  });
+
+  const existing = [
+    incident({ id: 'INC-MATCH', category: 'scam_call', region: 'North', opened_at: NOW - 30 * MIN }),
+    incident({ id: 'INC-WRONG-CATEGORY', category: 'phishing', region: 'North', opened_at: NOW }),
+    incident({ id: 'INC-WRONG-REGION', category: 'scam_call', region: 'South', opened_at: NOW }),
+    incident({ id: 'INC-TOO-OLD', category: 'scam_call', region: 'North', opened_at: NOW - 2 * HOUR }),
+    candidate,
+  ];
+
+  const matches = findPotentialDuplicates(candidate, existing);
+
+  assert.deepEqual(matches.map((match) => match.incident.id), ['INC-MATCH']);
+  assert.equal(matches[0].time_difference_minutes, 30);
+  assert.deepEqual(matches[0].match_reasons, ['category', 'region', 'reporting_time']);
+  assert.equal(existing[0].status, 'triaged', 'original report remains unchanged');
+});
+
+test('supports a configurable duplicate detection time window', () => {
+  const candidate = incident({ id: 'NEW', opened_at: NOW });
+  const existing = incident({ id: 'OLD', opened_at: NOW - 90 * MIN });
+
+  assert.equal(findPotentialDuplicates(candidate, [existing]).length, 0);
+  assert.equal(findPotentialDuplicates(candidate, [existing], 120).length, 1);
+});
+
+test('returns no duplicate suggestions for invalid or empty input', () => {
+  assert.deepEqual(findPotentialDuplicates(null, []), []);
+  assert.deepEqual(findPotentialDuplicates(incident({ opened_at: null }), []), []);
+  assert.deepEqual(findPotentialDuplicates(incident({ id: 'NEW' }), []), []);
 });

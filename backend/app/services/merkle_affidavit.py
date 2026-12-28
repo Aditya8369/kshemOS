@@ -10,6 +10,28 @@ from datetime import datetime, timezone
 from typing import Any
 
 
+_DEV_FALLBACK_KEY = "kshemos-dev-affidavit-key"
+
+
+def _strict_mode() -> bool:
+    return (
+        os.getenv("KSHEMOS_STRICT_AUTH_CONFIG", "").strip() == "1"
+        or os.getenv("KSHEMOS_ENV", "").strip().lower() == "production"
+    )
+
+
+def _resolve_key(secret: str | None) -> bytes:
+    """Resolve the manifest signing key; fail-closed in strict mode without env config."""
+    configured = secret or os.getenv("KSHEMOS_AFFIDAVIT_HMAC_KEY")
+    if not configured:
+        if _strict_mode():
+            raise RuntimeError(
+                "KSHEMOS_AFFIDAVIT_HMAC_KEY must be configured for forensic manifest signing"
+            )
+        configured = _DEV_FALLBACK_KEY
+    return configured.encode("utf-8")
+
+
 def _hash_pair(left: str, right: str) -> str:
     return hashlib.sha256(f"{left}:{right}".encode("ascii")).hexdigest()
 
@@ -81,7 +103,7 @@ def compile_signed_manifest(
         "artifact_count": len(artifact_digests),
         "issued_at": datetime.now(timezone.utc).isoformat(),
     }
-    key = (secret or os.getenv("KSHEMOS_AFFIDAVIT_HMAC_KEY", "kshemos-dev-affidavit-key")).encode("utf-8")
+    key = _resolve_key(secret)
     canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
     sig = hmac.new(key, canonical, hashlib.sha256).hexdigest()
     return {
@@ -98,7 +120,7 @@ def verify_signed_manifest(
     secret: str | None = None,
 ) -> bool:
     """Verify detached HMAC-SHA256 signature over canonical manifest."""
-    key = (secret or os.getenv("KSHEMOS_AFFIDAVIT_HMAC_KEY", "kshemos-dev-affidavit-key")).encode("utf-8")
+    key = _resolve_key(secret)
     canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
     expected_sig = hmac.new(key, canonical, hashlib.sha256).hexdigest()
     return hmac.compare_digest(detached_signature.strip(), expected_sig)

@@ -1,68 +1,61 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.services.notice_generator import (
-    BANK_NODAL_DIRECTORY,
-    generate_bank_freeze_notice,
+from app.services.nodal_notice_builder import (
+    NODAL_BANK_DIRECTORY,
+    build_nodal_freeze_notice,
+    resolve_bank_nodal_info,
 )
 
-router = APIRouter(prefix="/api/notices", tags=["Bank Lien & Freeze Notices"])
+router = APIRouter(prefix="/api/freeze-notice", tags=["Bank Nodal Freeze Notice"])
 
 
-class DisputedTransactionInput(BaseModel):
-    utr: str = Field(..., min_length=4, max_length=64)
+class FreezeTransferHop(BaseModel):
+    utr: str = Field(..., min_length=6, max_length=32)
+    channel: str = Field(default="UPI", max_length=16)
     beneficiary_account: str = Field(..., min_length=3, max_length=64)
-    ifsc: str = Field(..., min_length=4, max_length=20)
+    beneficiary_ifsc: str = Field(..., min_length=4, max_length=11)
     amount: float = Field(..., gt=0)
-    channel: str = Field(default="IMPS", max_length=24)
 
 
-class FreezeNoticeRequest(BaseModel):
-    incident_id: str = Field(..., min_length=2, max_length=40)
-    report_id: str | None = Field(default=None, max_length=40)
-    complainant_name: str = Field(default="Aggrieved Citizen", max_length=120)
-    category: str = Field(default="Digital Arrest / Cyber Extortion", max_length=120)
-    region: str = Field(default="Pune", max_length=80)
-    suspect_account_id: str = Field(default="ACC-1002", max_length=64)
-    bank_code: str = Field(default="ICICI", max_length=40)
-    ring_id: str = Field(default="RING-ALPHA-01", max_length=64)
-    mule_probability: float = Field(default=0.87, ge=0.0, le=1.0)
-    case_summary: str = Field(default="", max_length=1500)
-    issuing_officer: str = Field(
-        default="Duty Inspector — Cyber Crime Cell", max_length=120
-    )
-    issuing_unit: str = Field(
-        default="District Cyber Police Station", max_length=120
-    )
-    transactions: list[DisputedTransactionInput] = Field(default_factory=list)
+class NodalNoticeRequest(BaseModel):
+    ncrp_ack_number: str = Field(default="3261226001945", max_length=40)
+    police_station: str = Field(default="Cyber Crime Police Station, Pune", max_length=120)
+    district: str = Field(default="Pune", max_length=64)
+    state: str = Field(default="Maharashtra", max_length=64)
+    investigating_officer: str = Field(default="PI S. Deshmukh", max_length=100)
+    officer_contact: str = Field(default="cybercell.pune@mahapolice.gov.in", max_length=120)
+    scam_category: str = Field(default="Digital Arrest / Fake Authority Extortion", max_length=120)
+    transfers: list[FreezeTransferHop] = Field(..., min_length=1, max_length=25)
 
 
-@router.get("/banks")
-def list_nodal_banks():
+@router.get("/directory")
+def get_nodal_directory():
     return {
+        "count": len(NODAL_BANK_DIRECTORY),
         "banks": [
-            {"code": code, **meta} for code, meta in BANK_NODAL_DIRECTORY.items()
-        ]
+            {"prefix": prefix, **meta} for prefix, meta in NODAL_BANK_DIRECTORY.items()
+        ],
     }
 
 
-@router.post("/freeze")
-def create_bank_freeze_notice(body: FreezeNoticeRequest):
+@router.get("/resolve-ifsc")
+def resolve_ifsc_endpoint(ifsc: str = Query(..., min_length=4, max_length=11)):
+    return resolve_bank_nodal_info(ifsc)
+
+
+@router.post("/generate")
+def generate_nodal_notice_endpoint(body: NodalNoticeRequest):
     try:
-        return generate_bank_freeze_notice(
-            incident_id=body.incident_id,
-            report_id=body.report_id,
-            complainant_name=body.complainant_name,
-            category=body.category,
-            region=body.region,
-            suspect_account_id=body.suspect_account_id,
-            bank_code=body.bank_code,
-            ring_id=body.ring_id,
-            mule_probability=body.mule_probability,
-            case_summary=body.case_summary,
-            issuing_officer=body.issuing_officer,
-            issuing_unit=body.issuing_unit,
-            transactions=[tx.model_dump() for tx in body.transactions],
+        return build_nodal_freeze_notice(
+            ncrp_ack_number=body.ncrp_ack_number,
+            police_station=body.police_station,
+            district=body.district,
+            state=body.state,
+            investigating_officer=body.investigating_officer,
+            officer_contact=body.officer_contact,
+            scam_category=body.scam_category,
+            transfers=[t.model_dump() for t in body.transfers],
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

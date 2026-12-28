@@ -101,3 +101,18 @@ def test_retry_limit_is_enforced():
     )
     assert final["status"] == "permanently_undeliverable"
     assert final["attempt_count"] == 3
+
+
+def test_idempotency_does_not_suppress_different_recipients():
+    svc = NotificationDeliveryService()
+    first = svc.record_delivery(
+        tenant_id="tenant-a", event_ref="INC-10",
+        recipient_id="u1", channel="email", status="queued",
+        provider_code="", idempotency_key="shared-key",
+    )
+    second = svc.record_delivery(
+        tenant_id="tenant-a", event_ref="INC-10",
+        recipient_id="u2", channel="email", status="queued",
+        provider_code="", idempotency_key="shared-key",
+    )
+    assert first["delivery_id"] != second["delivery_id"]

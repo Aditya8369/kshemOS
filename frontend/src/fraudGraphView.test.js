@@ -192,3 +192,17 @@ test('FraudGraphView: Explains empty-filter results and synthetic-data notices c
     'Evidence cards must clearly label synthetic items with a Synthetic Demo badge'
   );
 });
+
+
+test('FraudGraphView: Filters relationships by supplied confidence strength', () => {
+  const code = readComponent('components/FraudGraphView.jsx');
+
+  assert.match(code, /const \[strengthFilter, setStrengthFilter\] = useState\('all'\)/);
+  assert.match(code, /strengthFilter === 'high' && confidence >= 0\.8/);
+  assert.match(code, /strengthFilter === 'medium' && confidence >= 0\.5 && confidence < 0\.8/);
+  assert.match(code, /strengthFilter === 'low' && confidence < 0\.5/);
+  assert.match(code, /value=\{strengthFilter\}/);
+  assert.match(code, /Relationship strength/);
+  assert.match(code, /setStrengthFilter\('all'\)/);
+  assert.match(code, /Number\.isFinite\(confidence\)/);
+});

@@ -13,6 +13,7 @@ export default function EvidenceVaultPanel({ apiBase = "" }) {
   const [record, setRecord] = useState(null);
   const [verification, setVerification] = useState(null);
   const [error, setError] = useState("");
+  const [copied, setCopied] = useState(false);
 
   async function handleIntake(e) {
     e.preventDefault();
@@ -51,6 +52,17 @@ export default function EvidenceVaultPanel({ apiBase = "" }) {
     }
   }
 
+  async function handleCopyHash() {
+    if (!record?.artifact_sha256) return;
+
+    try {
+      await navigator.clipboard.writeText(record.artifact_sha256);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError("Unable to copy the SHA-256 hash. Please copy it manually.");
+    }
+  }
   return (
     <div className="rounded-xl border border-slate-700 bg-slate-900 p-5 text-slate-100">
       <h2 className="text-lg font-semibold">Encrypted Evidence Vault &amp; Custody Ledger</h2>
@@ -87,6 +99,12 @@ export default function EvidenceVaultPanel({ apiBase = "" }) {
           <p className="font-mono">Artifact ID: {record.artifact_id}</p>
           <p className="mt-1 font-mono break-all">SHA-256: {record.artifact_sha256}</p>
           <button
+            type="button"
+            onClick={handleCopyHash}
+            className="mt-3 mr-2 rounded bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white"
+          >
+            {copied ? "Hash Copied!" : "Copy SHA-256"}
+          </button>          <button
             type="button"
             onClick={handleVerify}
             className="mt-3 rounded bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white"

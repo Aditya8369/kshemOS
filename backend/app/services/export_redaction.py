@@ -177,7 +177,7 @@ class ExportRedactionService:
                 version_num=next_num,
                 purpose=purpose.strip(),
                 remove_fields=sorted(set(remove_fields)),
-                mask_fields=sorted(set(mask_fields)),
+                mask_fields=sorted(set(mask_fields) - set(remove_fields)),
                 created_at=now,
             )
             session.add(row)

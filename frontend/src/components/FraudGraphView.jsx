@@ -60,12 +60,14 @@ export default function FraudGraphView({
 }) {
   const [relationshipFilter, setRelationshipFilter] = useState('all');
   const [provenanceFilter, setProvenanceFilter] = useState('all');
+  const [strengthFilter, setStrengthFilter] = useState('all');
   const [hoveredNode, setHoveredNode] = useState(null);
   const [inspectedNode, setInspectedNode] = useState(null);
 
   useEffect(() => {
     setRelationshipFilter('all');
     setProvenanceFilter('all');
+    setStrengthFilter('all');
     setHoveredNode(null);
     setInspectedNode(null);
   }, [centerId]);
@@ -78,11 +80,28 @@ export default function FraudGraphView({
     [edges, paths]
   );
 
-  const matchesFilters = (edge) =>
-    (relationshipFilter === 'all' ||
-      edge.relationship_type === relationshipFilter) &&
-    (provenanceFilter === 'all' ||
-      edge.provenance === provenanceFilter);
+  const matchesFilters = (edge) => {
+    const confidence = Number(edge.confidence);
+    const hasConfidence =
+      edge.confidence !== null &&
+      edge.confidence !== undefined &&
+      Number.isFinite(confidence);
+
+    const matchesStrength =
+      strengthFilter === 'all' ||
+      (hasConfidence &&
+        ((strengthFilter === 'high' && confidence >= 0.8) ||
+          (strengthFilter === 'medium' && confidence >= 0.5 && confidence < 0.8) ||
+          (strengthFilter === 'low' && confidence < 0.5)));
+
+    return (
+      (relationshipFilter === 'all' ||
+        edge.relationship_type === relationshipFilter) &&
+      (provenanceFilter === 'all' ||
+        edge.provenance === provenanceFilter) &&
+      matchesStrength
+    );
+  };
 
   const relationshipTypes = useMemo(
     () => [
@@ -107,7 +126,9 @@ export default function FraudGraphView({
   );
 
   const hasActiveFilters =
-    relationshipFilter !== 'all' || provenanceFilter !== 'all';
+    relationshipFilter !== 'all' ||
+    provenanceFilter !== 'all' ||
+    strengthFilter !== 'all';
 
   if (!centerId) {
     return (
@@ -249,6 +270,19 @@ export default function FraudGraphView({
                 {formatLabel(type)}
               </option>
             ))}
+          </select>
+        </label>
+        <label className="text-xs text-[var(--mist)] min-w-0">
+          Relationship strength
+          <select
+            value={strengthFilter}
+            onChange={(event) => setStrengthFilter(event.target.value)}
+            className="block w-full mt-1 rounded-lg bg-[var(--ink)] border border-[var(--navy-line)] text-white p-2 text-xs truncate"
+          >
+            <option value="all">All strengths</option>
+            <option value="high">High (80%+)</option>
+            <option value="medium">Medium (50–79%)</option>
+            <option value="low">Low (below 50%)</option>
           </select>
         </label>
       </div>
@@ -533,7 +567,7 @@ export default function FraudGraphView({
                 </span>
                 {activeNode.isHarvested && (
                   <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold uppercase text-[9px]">
-                    🍯 Trapped by Honeypot
+                    ðŸ¯ Trapped by Honeypot
                   </span>
                 )}
                 {inspectedNode && (
@@ -557,7 +591,7 @@ export default function FraudGraphView({
                   onClick={() => onSelectNode(activeNode.id)}
                   className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-[var(--saffron)] text-white hover:bg-[#e06610] transition-colors"
                 >
-                  Trace Ring →
+                  Trace Ring â†’
                 </button>
               )}
 
@@ -634,6 +668,8 @@ export default function FraudGraphView({
               onClick={() => {
                 setRelationshipFilter('all');
                 setProvenanceFilter('all');
+                setStrengthFilter('all');
+    setStrengthFilter('all');
               }}
               className="inline-flex items-center justify-center text-xs font-semibold px-3 py-1.5 rounded-lg bg-[var(--navy)] border border-[var(--saffron)] text-[var(--saffron)] hover:bg-[var(--saffron)] hover:text-white transition-colors"
             >
@@ -681,7 +717,7 @@ export default function FraudGraphView({
               </div>
 
               <p className="text-xs text-[var(--mist)] font-mono break-all sm:break-normal">
-                {edge.source} ↔ {edge.target}
+                {edge.source} â†” {edge.target}
               </p>
 
               <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs min-w-0">
@@ -754,7 +790,7 @@ export default function FraudGraphView({
                 </p>
 
                 <p className="text-xs font-mono text-white break-all sm:break-words mt-1">
-                  {path.accounts.join(' ↔ ')}
+                  {path.accounts.join(' â†” ')}
                 </p>
 
                 <p className="text-xs text-[var(--mist)] mt-1">
@@ -785,7 +821,7 @@ export default function FraudGraphView({
                     </div>
 
                     <p className="text-xs font-mono text-[var(--mist)] break-all sm:break-normal">
-                      {edge.source} ↔ {edge.target}
+                      {edge.source} â†” {edge.target}
                     </p>
 
                     <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs min-w-0">

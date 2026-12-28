@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Automated Chain of Custody & Digital Evidence Vault Store for KshemOS.
  *
  * Provides cryptographic SHA-256 fingerprinting, RFC 3161-compliant timestamping,
@@ -65,7 +65,7 @@ export const DEFAULT_SAMPLE_UPLOAD_LINKS = [
     status: 'active',
     requires_passcode: true,
     passcode: '7492',
-    passcode_hint: 'Passcode required (last 2 digits: ••92)',
+    passcode_hint: 'Passcode required (last 2 digits: â€¢â€¢92)',
     created_by_badge: 'DSP-VERMA-1011',
     officer_name: 'DSP Ananya Verma',
     recipient_email: 'complainant.delhi@example.org',
@@ -113,35 +113,35 @@ export const DEFAULT_RETENTION_POLICIES = [
   {
     category: 'digital_arrest',
     retention_days: 1825, // 5 years
-    statutory_reference: 'BNS § 318 / IT Act § 66D Organized Cyber Syndicate Investigation',
+    statutory_reference: 'BNS Â§ 318 / IT Act Â§ 66D Organized Cyber Syndicate Investigation',
     auto_purge_allowed: false,
     description: '5-year statutory hold for digital-arrest syndicate evidence and audio intercepts.',
   },
   {
     category: 'financial_fraud',
     retention_days: 1095, // 3 years
-    statutory_reference: 'Prevention of Money Laundering Act § 12 / RBI Cyber Framework',
+    statutory_reference: 'Prevention of Money Laundering Act Â§ 12 / RBI Cyber Framework',
     auto_purge_allowed: true,
     description: '3-year mandatory preservation for UPI mule transactions and bank slips.',
   },
   {
     category: 'counterfeit_currency',
     retention_days: 2555, // 7 years
-    statutory_reference: 'BNS § 178-182 Counterfeit Currency / RBI Note Forgery Directives',
+    statutory_reference: 'BNS Â§ 178-182 Counterfeit Currency / RBI Note Forgery Directives',
     auto_purge_allowed: false,
     description: '7-year preservation for physical & digital currency scans and optical analyses.',
   },
   {
     category: 'identity_theft',
     retention_days: 1095, // 3 years
-    statutory_reference: 'IT Act § 66C Impersonation & Aadhaar/PAN Identity Compromise',
+    statutory_reference: 'IT Act Â§ 66C Impersonation & Aadhaar/PAN Identity Compromise',
     auto_purge_allowed: true,
     description: '3-year preservation for forged KYC credentials and identity leaks.',
   },
   {
     category: 'cyber_extortion',
     retention_days: 1825, // 5 years
-    statutory_reference: 'BNS § 308 Extortion via Electronic Channels',
+    statutory_reference: 'BNS Â§ 308 Extortion via Electronic Channels',
     auto_purge_allowed: false,
     description: '5-year statutory retention for ransomware messages and threat logs.',
   },
@@ -311,7 +311,7 @@ export const DEFAULT_SAMPLE_EVIDENCE = [
   {
     id: 'EVID-2026-00104',
     case_id: 'CASE-2026-NCR-02',
-    title: 'Counterfeit ₹500 Banknote High-Resolution Optical Scan',
+    title: 'Counterfeit â‚¹500 Banknote High-Resolution Optical Scan',
     description: 'Multi-spectrum optical scan of counterfeit Mahatma Gandhi New Series note seized in Saket.',
     evidence_type: 'image_screenshot',
     category: 'counterfeit_currency',
@@ -343,6 +343,51 @@ export function safeLocalStorage() {
     // Memory fallback
   }
   return null;
+}
+
+export function validateEvidenceMetadata(evidence = {}) {
+  const fields = [
+    {
+      key: 'title',
+      valid: typeof evidence.title === 'string'
+        && evidence.title.trim().length > 0
+        && evidence.title.trim() !== 'Untitled Evidence Item',
+    },
+    {
+      key: 'description',
+      valid: typeof evidence.description === 'string'
+        && evidence.description.trim().length > 0,
+    },
+    {
+      key: 'source',
+      valid: typeof evidence.source === 'string'
+        && evidence.source.trim().length > 0,
+    },
+    {
+      key: 'submission_timestamp',
+      valid: Number.isFinite(
+        typeof evidence.ingested_at === 'number'
+          ? evidence.ingested_at
+          : Date.parse(evidence.submitted_at || '')
+      ),
+    },
+    {
+      key: 'incident_reference',
+      valid: [evidence.case_id, evidence.incident_id]
+        .some((value) => typeof value === 'string' && value.trim().length > 0),
+    },
+  ];
+
+  const missingFields = fields.filter((field) => !field.valid).map((field) => field.key);
+  const completedCount = fields.length - missingFields.length;
+
+  return {
+    is_complete: missingFields.length === 0,
+    completion_percentage: Math.round((completedCount / fields.length) * 100),
+    missing_fields: missingFields,
+    invalid_fields: missingFields,
+    status: missingFields.length === 0 ? 'COMPLETE' : 'INCOMPLETE',
+  };
 }
 
 export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify = () => {} } = {}) {
@@ -518,6 +563,12 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
       custodial_status: 'vaulted',
       tags: data.tags || [],
       metadata: data.metadata || {},
+      review_required: data.review_required === true,
+      review_status: data.review_required === true ? 'pending' : 'not_required',
+      reviewed_by: null,
+      reviewer_name: null,
+      reviewed_at: null,
+      review_comment: '',
     };
 
     items.unshift(item);
@@ -706,7 +757,7 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
         `CERTIFICATE OF EVIDENCE INTEGRITY: I hereby certify that the ${items.length} ` +
         `digital evidence item(s) in this archive were ingested, hashed via SHA-256, and timestamped ` +
         `under RFC 3161 by the KshemOS Vault Authority. The chain of custody is unbroken and ` +
-        `satisfies the requirements of Section 65B of the Indian Evidence Act / BSA § 63.`,
+        `satisfies the requirements of Section 65B of the Indian Evidence Act / BSA Â§ 63.`,
       export_format: 'court_package_v1',
     };
   }
@@ -766,7 +817,7 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
       status: 'active',
       requires_passcode: requiresPasscode,
       passcode,
-      passcode_hint: passcode ? `Passcode required (last 2 digits: ••${passcode.slice(-2)})` : null,
+      passcode_hint: passcode ? `Passcode required (last 2 digits: â€¢â€¢${passcode.slice(-2)})` : null,
       created_by_badge: data.created_by_badge || 'OFF-DESK-01',
       officer_name: data.officer_name || 'Investigating Officer',
       recipient_email: data.recipient_email || null,
@@ -1021,7 +1072,7 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
     upgraded.queued_for_tsa_uplink = false;
     upgraded.verification_status = 'VERIFIED_VALID';
     item.rfc3161_token = upgraded;
-    // Persist like toggleLegalHold — getEvidenceItem returns a fresh parse,
+    // Persist like toggleLegalHold â€” getEvidenceItem returns a fresh parse,
     // so mutating it alone loses the binding on the next read.
     write(EVIDENCE_STORE_KEY, items);
 
@@ -1036,8 +1087,75 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
     return item;
   }
 
+  function markAttachmentReviewed(evidenceId, {
+    reviewerBadgeId,
+    reviewerName = 'OFFICER',
+    comment = '',
+    authorized = false,
+  } = {}) {
+    if (authorized !== true) {
+      throw new Error('Only authorized reviewers can review attachments.');
+    }
+
+    if (!reviewerBadgeId || !String(reviewerBadgeId).trim()) {
+      throw new Error('Reviewer badge ID is required.');
+    }
+
+    const items = read(EVIDENCE_STORE_KEY, []);
+    const item = items.find((entry) => entry.id === evidenceId);
+
+    if (!item) throw new Error(`Evidence item '${evidenceId}' not found.`);
+    if (item.review_required !== true) {
+      throw new Error('This attachment does not require mandatory review.');
+    }
+    if (item.review_status === 'reviewed') {
+      throw new Error('This attachment has already been reviewed.');
+    }
+
+    item.review_status = 'reviewed';
+    item.reviewed_by = String(reviewerBadgeId).trim();
+    item.reviewer_name = String(reviewerName || 'OFFICER').trim();
+    item.reviewed_at = Date.now();
+    item.review_comment = String(comment || '').trim();
+
+    write(EVIDENCE_STORE_KEY, items);
+
+    logCustodialAction(evidenceId, {
+      action: 'ATTACHMENT_REVIEWED',
+      officerBadgeId: item.reviewed_by,
+      officerName: item.reviewer_name,
+      details: `Attachment reviewed. Comment: ${item.review_comment || 'No comment provided.'}`,
+    });
+
+    notify();
+    return JSON.parse(JSON.stringify(item));
+  }
+
+  function getAttachmentReviewSummary(caseId) {
+    const attachments = getEvidenceItems({ caseId });
+    const required = attachments.filter((item) => item.review_required === true);
+    const completed = required.filter((item) => item.review_status === 'reviewed');
+    const pending = required.filter((item) => item.review_status !== 'reviewed');
+
+    return {
+      total: attachments.length,
+      required: required.length,
+      completed: completed.length,
+      pending: pending.length,
+      attachments: JSON.parse(JSON.stringify(attachments)),
+      pending_attachment_ids: pending.map((item) => item.id),
+    };
+  }
+
+  function validateAttachmentReviews(caseId) {
+    const summary = getAttachmentReviewSummary(caseId);
+    return { valid: summary.pending === 0, ...summary };
+  }
   return {
     getEvidenceItems,
+    markAttachmentReviewed,
+    getAttachmentReviewSummary,
+    validateAttachmentReviews,
     getUploadLinks,
     getUploadLink,
     createUploadLink,
@@ -1045,6 +1163,7 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
     uploadEvidenceViaLink,
     revokeUploadLink,
     getEvidenceItem,
+    validateEvidenceMetadata,
     ingestEvidenceItem,
     getCustodialLedger,
     logCustodialAction,
@@ -1472,3 +1591,4 @@ export async function uploadChunkedEvidenceFile({
   }
   return finRes.json();
 }
+

@@ -1,32 +1,62 @@
-import sqlite3
-from datetime import datetime, timezone
-from pathlib import Path
+"""Officer availability / duty status store (durable, shared database)."""
 
-DB_PATH = Path(__file__).resolve().parents[2] / "officer_availability.db"
+from __future__ import annotations
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Any, Optional
+
+from sqlalchemy import delete, select
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.schema import CreateTable
+
+from app.services.persistence import (
+    OfficerAvailabilityRecord,
+    _cached_session_factory_for_url,
+    database_url,
+    get_session_factory,
+    init_db,
+    is_database_backend,
+)
 
 VALID_STATUSES = {"Available", "Busy", "Unavailable"}
 
 
-def get_connection():
-    connection = sqlite3.connect(DB_PATH, timeout=10)
-    connection.row_factory = sqlite3.Row
-    return connection
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
-def initialize_database():
-    with get_connection() as connection:
-        connection.execute("""
-            CREATE TABLE IF NOT EXISTS officer_availability (
-                officer_id TEXT PRIMARY KEY,
-                status TEXT NOT NULL CHECK (
-                    status IN ('Available', 'Busy', 'Unavailable')
-                ),
-                updated_at TEXT NOT NULL
-            )
-        """)
+def _row_to_dict(row: OfficerAvailabilityRecord) -> dict[str, Any]:
+    return {
+        "officer_id": row.officer_id,
+        "status": row.status,
+        "updated_at": row.updated_at.isoformat(),
+    }
 
 
-def register_officer(officer_id, status="Available"):
+@contextmanager
+def _session():
+    """Session backed by the configured DATABASE_URL (sqlite default: kshemos.db)."""
+    if database_url() or is_database_backend():
+        factory = get_session_factory()
+    else:
+        factory = _cached_session_factory_for_url("sqlite:///kshemos.db")
+    with factory.begin() as session:
+        if session.get_bind().dialect.name == "sqlite":
+            session.execute(CreateTable(OfficerAvailabilityRecord.__table__, if_not_exists=True))
+        yield session
+
+
+def reset() -> None:
+    with _session() as session:
+        session.execute(delete(OfficerAvailabilityRecord))
+
+
+def initialize_database() -> None:
+    init_db()
+
+
+def register_officer(officer_id: str, status: str = "Available") -> dict[str, Any]:
     officer_id = officer_id.strip() if officer_id else ""
 
     if not officer_id:
@@ -35,68 +65,42 @@ def register_officer(officer_id, status="Available"):
     if status not in VALID_STATUSES:
         raise ValueError("Invalid availability status")
 
-    timestamp = datetime.now(timezone.utc).isoformat()
-
-    with get_connection() as connection:
-        connection.execute("""
-            INSERT OR IGNORE INTO officer_availability
-            (officer_id, status, updated_at)
-            VALUES (?, ?, ?)
-        """, (officer_id, status, timestamp))
-
+    now = _now()
+    with _session() as session:
+        session.execute(
+            sqlite_insert(OfficerAvailabilityRecord)
+            .values(officer_id=officer_id, status=status, updated_at=now)
+            .on_conflict_do_update(
+                index_elements=[OfficerAvailabilityRecord.officer_id],
+                set_={"status": status, "updated_at": now},
+            )
+        )
     return get_availability(officer_id)
 
 
-def get_availability(officer_id):
-    with get_connection() as connection:
-        row = connection.execute("""
-            SELECT officer_id, status, updated_at
-            FROM officer_availability
-            WHERE officer_id = ?
-        """, (officer_id,)).fetchone()
-
-    return dict(row) if row else None
+def get_availability(officer_id: str) -> Optional[dict[str, Any]]:
+    with _session() as session:
+        row = session.get(OfficerAvailabilityRecord, officer_id)
+    return _row_to_dict(row) if row else None
 
 
-def list_availability():
-    with get_connection() as connection:
-        rows = connection.execute("""
-            SELECT officer_id, status, updated_at
-            FROM officer_availability
-            ORDER BY officer_id
-        """).fetchall()
-
-    return [dict(row) for row in rows]
+def list_availability() -> list[dict[str, Any]]:
+    with _session() as session:
+        rows = session.execute(
+            select(OfficerAvailabilityRecord).order_by(OfficerAvailabilityRecord.officer_id)
+        ).scalars().all()
+    return [_row_to_dict(row) for row in rows]
 
 
-def update_availability(officer_id, status):
+def update_availability(officer_id: str, status: str) -> Optional[dict[str, Any]]:
     if status not in VALID_STATUSES:
         raise ValueError("Invalid availability status")
 
-    timestamp = datetime.now(timezone.utc).isoformat()
-
-    with get_connection() as connection:
-        cursor = connection.execute("""
-            UPDATE officer_availability
-            SET status = ?, updated_at = ?
-            WHERE officer_id = ?
-        """, (status, timestamp, officer_id))
-
-        if cursor.rowcount == 0:
+    now = _now()
+    with _session() as session:
+        row = session.get(OfficerAvailabilityRecord, officer_id)
+        if row is None:
             return None
-
-        row = connection.execute("""
-            SELECT officer_id, status, updated_at
-            FROM officer_availability
-            WHERE officer_id = ?
-        """, (officer_id,)).fetchone()
-
-    return dict(row)
-
-
-def reset():
-    with get_connection() as connection:
-        connection.execute("DELETE FROM officer_availability")
-
-
-initialize_database()
+        row.status = status
+        row.updated_at = now
+    return _row_to_dict(row)

@@ -1,5 +1,5 @@
-/*
- * Operational incident dashboard — incident model and aggregation logic.
+﻿/*
+ * Operational incident dashboard â€” incident model and aggregation logic.
  *
  * Incidents come from citizen reports (see `incidentStore.js`). Every
  * aggregation function only depends on this shape:
@@ -19,6 +19,39 @@
 export const SEVERITIES = ['critical', 'high', 'medium', 'low'];
 export const ACTIVE_STATUSES = ['new', 'triaged', 'in_progress', 'escalated'];
 export const STATUSES = [...ACTIVE_STATUSES, 'resolved'];
+
+export const INCIDENT_STATUS_TRANSITIONS = {
+  new: ['triaged', 'in_progress', 'escalated', 'resolved'],
+  triaged: ['in_progress', 'escalated', 'resolved'],
+  in_progress: ['triaged', 'escalated', 'resolved'],
+  escalated: ['in_progress', 'resolved'],
+  resolved: ['triaged', 'in_progress'],
+};
+
+export function validateIncidentStatusTransition(incident, changes = {}) {
+  if (!Object.hasOwn(changes, 'status')) return;
+
+  const current = incident.status;
+  const next = changes.status;
+
+  if (!STATUSES.includes(next)) {
+    throw new Error(`Invalid incident status: ${next}`);
+  }
+
+  if (next === current) return;
+
+  if (!INCIDENT_STATUS_TRANSITIONS[current]?.includes(next)) {
+    throw new Error(`Invalid status transition: ${current} -> ${next}`);
+  }
+
+  if (next === 'resolved' && !String(changes.resolution_notes || '').trim()) {
+    throw new Error('Resolution notes are required before resolving an incident.');
+  }
+
+  if (current === 'resolved' && !String(changes.reopen_reason || '').trim()) {
+    throw new Error('A reopening reason is required.');
+  }
+}
 
 export const REGIONS = ['North Zone', 'South Zone', 'East Zone', 'West Zone', 'Central Zone'];
 export const UNSPECIFIED_REGION = 'Unspecified';
@@ -46,7 +79,7 @@ const TITLE_MAX_LENGTH = 80;
 const MINUTE = 60 * 1000;
 const HOUR = 60 * MINUTE;
 
-// Nobody is on duty until an officer says so — no assumed staffing.
+// Nobody is on duty until an officer says so â€” no assumed staffing.
 export function defaultStaffing() {
   return REGIONS.map((region) => ({ region, officers_on_duty: 0 }));
 }
@@ -55,7 +88,7 @@ export function deriveTitle(description) {
   const text = (description || '').split(/\s+/).filter(Boolean).join(' ');
   const firstSentence = text.split('. ')[0];
   if (firstSentence.length <= TITLE_MAX_LENGTH) return firstSentence || 'Untitled report';
-  return `${firstSentence.slice(0, TITLE_MAX_LENGTH - 1).trimEnd()}…`;
+  return `${firstSentence.slice(0, TITLE_MAX_LENGTH - 1).trimEnd()}â€¦`;
 }
 
 export function createIncident({ category, description, region, report_id, linked_account, voiceprint_match }, { id, severity, now }) {
@@ -78,15 +111,18 @@ export function createIncident({ category, description, region, report_id, linke
     updated_at: now,
     version: 1,
     notes: [],
+    status_history: [],
   };
 }
 
 /*
- * Apply officer changes. The first officer action — assigning someone or moving
- * the status off "new" — counts as the first response for response targets.
+ * Apply officer changes. The first officer action â€” assigning someone or moving
+ * the status off "new" â€” counts as the first response for response targets.
  * Empty strings clear `assigned_to` / `linked_account`.
  */
 export function applyIncidentUpdate(incident, changes, now) {
+  validateIncidentStatusTransition(incident, changes);
+
   const updated = { ...incident };
 
   if (changes.severity && changes.severity !== incident.severity) {
@@ -99,9 +135,26 @@ export function applyIncidentUpdate(incident, changes, now) {
   if (changes.linked_account != null) {
     updated.linked_account = changes.linked_account.trim().toUpperCase() || null;
   }
-  if (changes.status) {
+  if (changes.status && changes.status !== incident.status) {
+    const previousStatus = incident.status;
     updated.status = changes.status;
-    updated.resolved_at = changes.status === 'resolved' ? incident.resolved_at || now : null;
+    updated.resolved_at = changes.status === 'resolved'
+      ? incident.resolved_at || now
+      : null;
+
+    updated.status_history = [
+      ...(incident.status_history || []),
+      {
+        from: previousStatus,
+        to: changes.status,
+        timestamp: now,
+        reason: changes.status === 'resolved'
+          ? String(changes.resolution_notes).trim()
+          : previousStatus === 'resolved'
+            ? String(changes.reopen_reason).trim()
+            : '',
+      },
+    ];
   }
   if (changes.notes) {
     const note = String(changes.notes).trim();
@@ -214,6 +267,34 @@ export function computeCoverage(incidents, staffing) {
   });
 }
 
+// Default time window for identifying reports that may describe the same incident.
+export const DUPLICATE_WINDOW_MINUTES = 60;
+
+/**
+ * Find reports that may describe the same incident.
+ * Matching requires the same category and region within the configured time window.
+ * Original incidents are never modified.
+ */
+export function findPotentialDuplicates(candidate, incidents, windowMinutes = DUPLICATE_WINDOW_MINUTES) {
+  if (!candidate || !Array.isArray(incidents)) return [];
+  if (!Number.isFinite(candidate.opened_at) || windowMinutes < 0) return [];
+
+  const windowMs = windowMinutes * MINUTE;
+
+  return incidents.filter((existing) => {
+    if (!existing || existing.id === candidate.id) return false;
+    if (existing.category !== candidate.category) return false;
+    if (existing.region !== candidate.region) return false;
+    if (!Number.isFinite(existing.opened_at)) return false;
+
+    return Math.abs(existing.opened_at - candidate.opened_at) <= windowMs;
+  }).map((existing) => ({
+    incident: existing,
+    time_difference_minutes: Math.abs(existing.opened_at - candidate.opened_at) / MINUTE,
+    match_reasons: ['category', 'region', 'reporting_time'],
+  }));
+}
+
 export function escalationReasons(incident, now) {
   if (!isActive(incident)) return [];
   const reasons = [];
@@ -253,7 +334,7 @@ function wasActiveAt(incident, t) {
 
 /*
  * Backlog and load ratio per region at hourly points over the last `hours`.
- * Assumes current staffing and severity held for the whole window — there is
+ * Assumes current staffing and severity held for the whole window â€” there is
  * no staffing or severity history in the data yet.
  */
 export function computeLoadTrend(incidents, staffing, now, hours = 12) {
@@ -291,17 +372,78 @@ export function computeDemandTrend(incidents, regions, now, windowHours = 6) {
   });
 }
 
+/**
+ * Forecasts next-window incident demand using four completed historical windows.
+ * This is a lightweight baseline, not an automatic incident classifier.
+ */
+export function forecastIncidentDemand(incidents, regions, now, windowHours = 6) {
+  const windowMs = windowHours * HOUR;
+
+  return regions.map((region) => {
+    const historical = Array.from({ length: 4 }, (_, index) => {
+      const end = now - index * windowMs;
+      const start = end - windowMs;
+
+      return incidents.filter((incident) =>
+        incident.region === region &&
+        Number.isFinite(Number(incident.opened_at)) &&
+        incident.opened_at > start &&
+        incident.opened_at <= end
+      );
+    }).reverse();
+
+    const counts = historical.map((window) => window.length);
+    const total = counts.reduce((sum, count) => sum + count, 0);
+
+    const categoryTotals = {};
+    historical.flat().forEach((incident) => {
+      const category = incident.category || 'Uncategorized';
+      categoryTotals[category] = (categoryTotals[category] || 0) + 1;
+    });
+
+    if (total < 3) {
+      return {
+        region,
+        predicted: null,
+        confidence: 'insufficient_data',
+        historical_counts: counts,
+        category_totals: categoryTotals,
+        limitation: 'At least three historical incidents are required.',
+      };
+    }
+
+    const average = total / counts.length;
+    const variance = counts.reduce(
+      (sum, count) => sum + (count - average) ** 2, 0
+    ) / counts.length;
+    const coefficientOfVariation = average > 0
+      ? Math.sqrt(variance) / average
+      : 0;
+
+    return {
+      region,
+      predicted: Math.round(average * 10) / 10,
+      confidence: coefficientOfVariation <= 0.25
+        ? 'high'
+        : coefficientOfVariation <= 0.75
+          ? 'moderate'
+          : 'low',
+      historical_counts: counts,
+      category_totals: categoryTotals,
+      limitation: 'Estimate uses a four-window historical average; sudden changes may not be captured.',
+    };
+  });
+}
 export function filterIncidents(incidents, filters = {}, now = Date.now()) {
   const {
-    region,
-    severity,
-    status,
-    category,
-    escalatingOnly,
-    unassignedOnly,
-    query,
-    sortBy = 'priority',
+    region, severity, status, category, department,
+    dateFrom, dateTo, escalatingOnly, unassignedOnly,
+    query, sortBy = 'priority',
   } = filters;
+
+  const normalizedQuery = String(query || '').trim().toLowerCase();
+  const startDate = dateFrom ? new Date(`${dateFrom}T00:00:00`).getTime() : null;
+  const endDate = dateTo ? new Date(`${dateTo}T23:59:59.999`).getTime() : null;
 
   const filtered = incidents
     .filter((i) => isActive(i))
@@ -309,28 +451,25 @@ export function filterIncidents(incidents, filters = {}, now = Date.now()) {
     .filter((i) => !severity || i.severity === severity)
     .filter((i) => !status || i.status === status)
     .filter((i) => !category || i.category === category)
+    .filter((i) => !department || [
+      i.department, i.assigned_department, i.department_name,
+    ].some((value) => String(value || '').toLowerCase() === department.toLowerCase()))
+    .filter((i) => !dateFrom || (Number.isFinite(startDate) && Number(i.opened_at) >= startDate))
+    .filter((i) => !dateTo || (Number.isFinite(endDate) && Number(i.opened_at) <= endDate))
     .filter((i) => !unassignedOnly || !i.assigned_to)
     .filter((i) => !escalatingOnly || escalationReasons(i, now).length > 0)
     .filter((i) => {
-      if (!query || !query.trim()) return true;
-      const q = query.trim().toLowerCase();
-      return (
-        i.title?.toLowerCase().includes(q) ||
-        i.id?.toLowerCase().includes(q) ||
-        String(i.report_id || '').toLowerCase().includes(q) ||
-        i.description?.toLowerCase().includes(q) ||
-        i.region?.toLowerCase().includes(q) ||
-        i.severity?.toLowerCase().includes(q) ||
-        i.status?.toLowerCase().includes(q) ||
-        i.category?.toLowerCase().includes(q) ||
-        i.assigned_to?.toLowerCase().includes(q)
-      );
+      if (!normalizedQuery) return true;
+      return [
+        i.id, i.report_id, i.title, i.description, i.region, i.location,
+        i.severity, i.status, i.category, i.assigned_to,
+        i.department, i.assigned_department, i.department_name,
+      ].some((value) => String(value || '').toLowerCase().includes(normalizedQuery));
     });
 
   return filtered.sort((a, b) => {
     if (sortBy === 'newest') return b.opened_at - a.opened_at;
     if (sortBy === 'oldest') return a.opened_at - b.opened_at;
-
     return severityRank(a.severity) - severityRank(b.severity) ||
       a.opened_at - b.opened_at;
   });
@@ -346,6 +485,9 @@ export function getDashboardSnapshot(incidents, staffing, now) {
     generated_at: now,
     headline: {
       active: active.length,
+      pending: active.filter((i) => i.status === 'new').length,
+      escalated: active.filter((i) => i.status === 'escalated').length,
+      resolved: incidents.filter((i) => i.status === 'resolved' || i.resolved_at != null).length,
       critical: active.filter((i) => i.severity === 'critical').length,
       escalating: escalations.length,
       unassigned: active.filter((i) => !i.assigned_to).length,
@@ -395,3 +537,119 @@ export function incidentsToCsv(incidents = []) {
     .map((row) => row.map(escapeCsvValue).join(','))
     .join('\r\n');
 }
+
+
+function parseCsvRow(line) {
+  const values = [];
+  let value = '';
+  let quoted = false;
+
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i];
+
+    if (char === '"') {
+      if (quoted && line[i + 1] === '"') {
+        value += '"';
+        i += 1;
+      } else {
+        quoted = !quoted;
+      }
+    } else if (char === ',' && !quoted) {
+      values.push(value.trim());
+      value = '';
+    } else {
+      value += char;
+    }
+  }
+
+  if (quoted) {
+    throw new Error('Unclosed quoted field');
+  }
+
+  values.push(value.trim());
+  return values;
+}
+
+/**
+ * Validate an incident CSV before importing records.
+ * Returns valid records and row-specific validation errors.
+ */
+export function validateIncidentCsv(csv, existingReportIds = []) {
+  const lines = String(csv || '')
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .filter((line) => line.trim());
+
+  if (lines.length < 2) {
+    return { validRows: [], errors: [{ row: 0, reason: 'CSV contains no incident records.' }] };
+  }
+
+  let headers;
+  try {
+    headers = parseCsvRow(lines[0]).map((header) => header.toLowerCase());
+  } catch {
+    return { validRows: [], errors: [{ row: 1, reason: 'Invalid CSV header format.' }] };
+  }
+
+  const requiredHeaders = ['report id', 'incident type', 'severity', 'status', 'timestamp'];
+  const missingHeaders = requiredHeaders.filter((header) => !headers.includes(header));
+
+  if (missingHeaders.length) {
+    return {
+      validRows: [],
+      errors: [{ row: 1, reason: `Missing columns: ${missingHeaders.join(', ')}` }],
+    };
+  }
+
+  const indexes = Object.fromEntries(
+    requiredHeaders.map((header) => [header, headers.indexOf(header)])
+  );
+
+  const seenIds = new Set(existingReportIds.map((id) => String(id).trim()));
+  const validRows = [];
+  const errors = [];
+
+  lines.slice(1).forEach((line, index) => {
+    const rowNumber = index + 2;
+
+    try {
+      const values = parseCsvRow(line);
+      const reportId = values[indexes['report id']] || '';
+      const category = values[indexes['incident type']] || '';
+      const severity = (values[indexes.severity] || '').toLowerCase();
+      const status = (values[indexes.status] || '').toLowerCase();
+      const timestamp = values[indexes.timestamp] || '';
+      const openedAt = Date.parse(timestamp);
+      const reasons = [];
+
+      if (!reportId) reasons.push('Report ID is required.');
+      if (!category) reasons.push('Incident Type is required.');
+      if (!SEVERITIES.includes(severity)) reasons.push('Invalid severity.');
+      if (!STATUSES.includes(status)) reasons.push('Invalid status.');
+      if (!timestamp || Number.isNaN(openedAt)) reasons.push('Invalid timestamp.');
+
+      if (reportId && seenIds.has(reportId)) {
+        reasons.push('Duplicate report ID.');
+      }
+
+      if (reasons.length) {
+        errors.push({ row: rowNumber, reportId, reason: reasons.join(' ') });
+        return;
+      }
+
+      seenIds.add(reportId);
+      validRows.push({
+        report_id: reportId,
+        category,
+        severity,
+        status,
+        opened_at: openedAt,
+      });
+    } catch {
+      errors.push({ row: rowNumber, reason: 'Malformed CSV row.' });
+    }
+  });
+
+  return { validRows, errors };
+}
+

@@ -234,14 +234,37 @@ def init_defaults():
 
 # ---------- Hotspot Clustering Algorithm (DBSCAN / Spatial Grid) ----------
 
+def _has_valid_coordinates(item: dict[str, Any]) -> bool:
+    """Return whether an item contains valid geographic coordinates."""
+    try:
+        lat = float(item["lat"])
+        lng = float(item["lng"])
+        return (
+            math.isfinite(lat)
+            and math.isfinite(lng)
+            and -90 <= lat <= 90
+            and -180 <= lng <= 180
+        )
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def run_spatial_clustering(eps_meters: float = 1600.0, min_samples: int = 2) -> list[dict[str, Any]]:
     """
     Cluster spatial incidents within eps_meters using spatial density reachability.
     Computes centroid, cluster radius, severity density, and proximity to financial POIs.
     """
+    if not math.isfinite(eps_meters) or eps_meters <= 0:
+        raise ValueError("eps_meters must be a positive finite number")
+    if not isinstance(min_samples, int) or isinstance(min_samples, bool) or min_samples < 1:
+        raise ValueError("min_samples must be a positive integer")
+
     with _lock:
         now = _now_ms()
-        incidents = list(_spatial_incidents)
+        incidents = [
+            item for item in _spatial_incidents
+            if _has_valid_coordinates(item)
+        ]
         if not incidents:
             return []
 
@@ -314,7 +337,8 @@ def run_spatial_clustering(eps_meters: float = 1600.0, min_samples: int = 2) -> 
             # Map nearby vulnerable ATMs & bank branches
             nearby_pois = [
                 p for p in _financial_pois
-                if haversine_distance(c_lat, c_lng, p["lat"], p["lng"]) <= (radius_m + 800.0)
+                if _has_valid_coordinates(p)
+                and haversine_distance(c_lat, c_lng, p["lat"], p["lng"]) <= (radius_m + 800.0)
             ]
             atm_names = [p["name"] for p in nearby_pois if p["poi_type"] == "atm"]
 
