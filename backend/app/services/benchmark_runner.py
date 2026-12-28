@@ -190,3 +190,59 @@ def run_scam_rule_benchmark(
         "misclassified_cases": misclassified,
         "results": case_results,
     }
+
+
+def run_regression_benchmark(
+    threshold: int = 50,
+    baseline_fp_rate: float = 0.02,
+    custom_cases: list[dict] | None = None,
+) -> dict:
+    """
+    Execute corpus_validator / benchmark datasets against active rules, compute
+    per-category precision/recall, and flag any >2% false-positive regression diff.
+    """
+    base = run_scam_rule_benchmark(threshold=threshold, custom_cases=custom_cases)
+    results = base["results"]
+    cm = base["confusion_matrix"]
+    fp = cm["false_positives"]
+    tn = cm["true_negatives"]
+    current_fp_rate = round(fp / max(1, fp + tn), 4)
+    fp_delta = round(current_fp_rate - baseline_fp_rate, 4)
+    fp_regression_flagged = fp_delta > 0.02
+
+    by_cat: dict[str, dict] = {}
+    for r in results:
+        cat = r["category"]
+        entry = by_cat.setdefault(cat, {"tp": 0, "fp": 0, "tn": 0, "fn": 0})
+        exp = bool(r["expected_is_scam"])
+        pred = bool(r["predicted_is_scam"])
+        if exp and pred:
+            entry["tp"] += 1
+        elif not exp and pred:
+            entry["fp"] += 1
+        elif not exp and not pred:
+            entry["tn"] += 1
+        else:
+            entry["fn"] += 1
+
+    per_category = []
+    for cat, c in by_cat.items():
+        prec = c["tp"] / (c["tp"] + c["fp"]) if (c["tp"] + c["fp"]) > 0 else 1.0
+        rec = c["tp"] / (c["tp"] + c["fn"]) if (c["tp"] + c["fn"]) > 0 else 1.0
+        per_category.append({
+            "category": cat,
+            "precision": round(prec, 4),
+            "recall": round(rec, 4),
+            "false_positives": c["fp"],
+        })
+
+    return {
+        **base,
+        "per_category_metrics": per_category,
+        "regression_diff": {
+            "baseline_fp_rate": baseline_fp_rate,
+            "current_fp_rate": current_fp_rate,
+            "fp_delta": fp_delta,
+            "fp_regression_flagged": fp_regression_flagged,
+        },
+    }

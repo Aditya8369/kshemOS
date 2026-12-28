@@ -3,6 +3,7 @@ from pydantic import BaseModel, Field
 
 from app.services.benchmark_runner import (
     BENCHMARK_TEST_SUITE,
+    run_regression_benchmark,
     run_scam_rule_benchmark,
 )
 
@@ -37,6 +38,18 @@ def run_default_benchmark(threshold: int = Query(default=50, ge=1, le=99)):
 @router.post("/run")
 def run_custom_benchmark(body: BenchmarkRunRequest):
     return run_scam_rule_benchmark(
+        threshold=body.threshold,
+        custom_cases=[c.model_dump() for c in body.custom_cases],
+    )
+
+
+rules_benchmark_router = APIRouter(prefix="/api/rules/benchmark", tags=["Rule Engine Benchmark"])
+
+
+@rules_benchmark_router.post("/run")
+def run_rules_regression_benchmark(body: BenchmarkRunRequest):
+    """Run corpus benchmark returning per-category precision/recall and >2% FP regression diffs."""
+    return run_regression_benchmark(
         threshold=body.threshold,
         custom_cases=[c.model_dump() for c in body.custom_cases],
     )
