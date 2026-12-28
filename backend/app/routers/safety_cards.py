@@ -39,3 +39,20 @@ def generate_safety_card_endpoint(body: SafetyCardRequest):
         family_contacts=[c.model_dump() for c in body.family_contacts],
         layout=body.layout,
     )
+
+
+safety_rat_router = APIRouter(prefix="/api/safety", tags=["RAT & Screen-Share Coercion Detector"])
+
+
+class RatCheckRequest(BaseModel):
+    transcript: str = Field(..., min_length=1, max_length=10000)
+
+
+@safety_rat_router.post("/rat-check")
+def check_rat_coercion_endpoint(body: RatCheckRequest):
+    """
+    Detect RAT APK package names, port signatures, and 9-digit session IDs in
+    pasted chat/call transcripts and return uninstall/network-cut instructions.
+    """
+    from app.services.rat_heuristics import check_rat_signatures
+    return check_rat_signatures(body.transcript)

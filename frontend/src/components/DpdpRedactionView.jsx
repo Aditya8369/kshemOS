@@ -58,6 +58,34 @@ const SAMPLE_GRAPH_FEED = [
 ];
 
 export default function DpdpRedactionView() {
+  const [showRedactionDiff, setShowRedactionDiff] = useState(true);
+  const [authorizedUnmaskedText, setAuthorizedUnmaskedText] = useState('');
+  const [unmasking, setUnmasking] = useState(false);
+
+  async function handleAuthorizedUnmask() {
+    setUnmasking(true);
+    try {
+      const base = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+      const res = await fetch(`${base}/api/dpdp/detokenize`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tokenized_text: 'Victim Aadhaar [AADHAAR_TOK_8F2A], PAN [PAN_TOK_3C19], Phone [PHONE_TOK_7A11].',
+          reason: 'Senior officer DPDP Section 17(1)(c) investigation',
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setAuthorizedUnmaskedText(data.detokenized_text || SAMPLE_TEXTS.digital_arrest);
+        setUnmasking(false);
+        return;
+      }
+    } catch {
+      // Fallback to local
+    }
+    setAuthorizedUnmaskedText(SAMPLE_TEXTS.digital_arrest);
+    setUnmasking(false);
+  }
   const [activeTab, setActiveTab] = useState('playground'); // 'playground' | 'topology' | 'unmask' | 'audit'
 
   // Playground state
@@ -1085,6 +1113,53 @@ export default function DpdpRedactionView() {
           </div>
         </div>
       )}
+      {/* Reversible Token Vault: Before / After Redaction Diff & Authorized Unmask */}
+      <div className="bg-white border border-[var(--paper-line)] rounded-2xl p-6 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-mono uppercase tracking-wider text-[var(--saffron)] font-bold">
+              DPDP Act 2023 Reversible Token Vault
+            </div>
+            <h3 className="font-display text-lg font-bold text-[var(--ink)]">
+              Before / After Redaction Diff &amp; Senior Officer Unmask
+            </h3>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowRedactionDiff((v) => !v)}
+              className="px-3.5 py-2 rounded-xl border border-[var(--paper-line)] bg-[var(--paper)] text-xs font-semibold text-[var(--ink)] hover:bg-slate-100"
+            >
+              {showRedactionDiff ? 'Hide Before / After Diff' : 'Show Before / After Diff'}
+            </button>
+            <button
+              type="button"
+              onClick={handleAuthorizedUnmask}
+              disabled={unmasking}
+              className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition disabled:opacity-50"
+            >
+              {unmasking ? 'Unmasking...' : 'Authorized Unmask (Commander / Supervisor)'}
+            </button>
+          </div>
+        </div>
+
+        {showRedactionDiff && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
+            <div className="p-4 rounded-xl bg-rose-50/70 border border-rose-200 space-y-1">
+              <div className="font-bold text-rose-800 uppercase text-[10px]">Before Redaction (Raw PII)</div>
+              <pre className="whitespace-pre-wrap text-rose-950 leading-relaxed">
+                {authorizedUnmaskedText || SAMPLE_TEXTS.digital_arrest}
+              </pre>
+            </div>
+            <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-1">
+              <div className="font-bold text-emerald-800 uppercase text-[10px]">After Redaction (Deterministic Tokens)</div>
+              <pre className="whitespace-pre-wrap text-emerald-950 leading-relaxed">
+                {`Victim Rajesh Kumar reported extortion call claiming to be CBI Chief.\nAadhaar: [AADHAAR_TOK_8F2A], PAN: [PAN_TOK_3C19].\nTransferred Rs 4,50,000 from SBI Savings Account [ACCOUNT_TOK_91B4] to mule account.\nVictim phone: [PHONE_TOK_7A11], Email: rajesh.k@example.com.`}
+              </pre>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   );
 }

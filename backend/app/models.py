@@ -99,6 +99,7 @@ class CurrencyScanResponse(BaseModel):
     quality_checks: dict
     model_version: str
     analysis_status: str
+    recapture_guidance: list[str] = Field(default_factory=list)
 
 # ---------- Fraud Graph Agent ----------
 
@@ -2545,6 +2546,7 @@ class ResolutionReviewRequest(BaseModel):
     documentation_rating: int = Field(ge=1, le=5)
     feedback: str = Field(min_length=1, max_length=2000)
 
+
 # ---------- Incident Resolution Quality Reviews ----------
 
 class ResolutionReviewRequest(BaseModel):
@@ -2552,7 +2554,8 @@ class ResolutionReviewRequest(BaseModel):
     documentation_rating: int = Field(ge=1, le=5)
     feedback: str = Field(min_length=1, max_length=2000)
 
-# ============================================================
+     # ============================================================
+
 # OFFLINE-FIRST FIELD SEIZURE & DEVICE TRIAGE COMPANION MODELS
 # ============================================================
 
@@ -4054,6 +4057,8 @@ class PhishHeuristicEvaluationResponse(BaseModel):
     recommended_action: str
     killswitch_deep_link: str
  feat/728-backup-validation
+ feat/728-backup-validation
+
 
 
 

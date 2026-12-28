@@ -84,3 +84,55 @@ def analyze_telecom_events(
         "anomaly_count": len(anomalies),
         "anomalies": anomalies,
     }
+
+
+def correlate_sim_and_forwarding(
+    phone_number: str,
+    sim_swap_timestamp: str | None = None,
+    forwarding_code: str = "",
+    hours_since_swap: float | None = None,
+) -> dict:
+    """
+    Correlate recent SIM-swap timestamps with silent call-forwarding USSD codes
+    (*21* / *401* / **21*) and return a 0-100 takeover risk score plus immediate
+    carrier-lock / deactivation USSD codes.
+    """
+    import re
+
+    code_clean = (forwarding_code or "").strip()
+    has_unconditional_forward = bool(re.search(r"(\*21\*|\*\*21\*|\*401\*|\*402\*)", code_clean))
+    recent_swap = (hours_since_swap is not None and hours_since_swap <= 48.0) or bool(sim_swap_timestamp)
+
+    score = 0
+    signals: list[dict] = []
+    if recent_swap:
+        score += 50
+        signals.append({
+            "type": "recent_sim_swap",
+            "severity": "critical",
+            "timestamp": sim_swap_timestamp or "Within 48h",
+            "detail": "Recent IMSI / SIM-swap event detected on subscriber line.",
+        })
+    if has_unconditional_forward:
+        score += 45
+        signals.append({
+            "type": "silent_call_forwarding",
+            "severity": "critical",
+            "timestamp": "Active",
+            "detail": f"Silent call-forwarding USSD pattern detected: {code_clean}",
+        })
+    if recent_swap and has_unconditional_forward:
+        score = min(100, score + 5)
+
+    verdict = "CRITICAL_TAKEOVER_RISK" if score >= 70 else "ELEVATED_RISK" if score >= 35 else "NORMAL"
+    return {
+        "phone_number": phone_number,
+        "takeover_risk_score": score,
+        "verdict": verdict,
+        "signals": signals,
+        "carrier_lock_ussd_codes": [
+            {"action": "Disable All Call Forwarding", "ussd": "##002#"},
+            {"action": "Cancel Unconditional Forwarding (*21*)", "ussd": "##21#"},
+            {"action": "Jio/Airtel SIM Lock & Aadhaar Biometric Lock", "ussd": "*99*99*1#"},
+        ],
+    }

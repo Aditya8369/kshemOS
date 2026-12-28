@@ -26,7 +26,6 @@ import time
 from typing import Any, Dict, List, Literal, Optional
 
 from app.data.standard_operating_procedures import retrieve_relevant_sops
-from app.services import incidents as incidents_service
 from app.services.fraud_graph import get_ring_info
 from app.services.incidents import _incidents
 from app.services.store import get_report
@@ -62,27 +61,20 @@ def generate_grounded_copilot_analysis(
     incident = None
     report = None
 
-    def _find_incident(inc_id: str) -> dict[str, Any] | None:
-        return incidents_service.get_incident(inc_id) or _incidents.get(inc_id)
-
-    def _find_by_report_id(rpt_id: str) -> dict[str, Any] | None:
-        for inc in incidents_service.get_feed().get("incidents", []):
-            if inc.get("report_id") == rpt_id:
-                return inc
-        for inc in _incidents.values():
-            if inc.get("report_id") == rpt_id:
-                return inc
-        return None
-
     if target_id.startswith("INC-"):
-        incident = _find_incident(target_id)
+        incident = _incidents.get(target_id)
         if incident and incident.get("report_id"):
             report = get_report(incident["report_id"])
     elif target_id.startswith("RPT-"):
         report = get_report(target_id)
-        incident = _find_by_report_id(target_id)
+        # Search for linked incident
+        for inc in _incidents.values():
+            if inc.get("report_id") == target_id:
+                incident = inc
+                break
     else:
-        incident = _find_incident(target_id)
+        # Check by incident first, then report
+        incident = _incidents.get(target_id)
         if not incident:
             report = get_report(target_id)
 
@@ -462,6 +454,13 @@ def submit_feedback(
                 "officer_feedback": None,
             }
             _RECOMMENDATION_REGISTRY[rec_id] = rec
+
+        rec.setdefault("feedback_history", []).append({
+            "feedback": feedback,
+            "notes": notes,
+            "officer_badge": officer_badge,
+            "submitted_at": _now_ms(),
+        })
 
         rec["officer_feedback"] = feedback
         rec["feedback_notes"] = notes

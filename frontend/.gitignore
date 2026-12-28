@@ -22,3 +22,8 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Playwright reproduction artifacts (may contain test inputs)
+playwright-report/
+test-results/
+playwright/.cache/

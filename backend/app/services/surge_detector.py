@@ -188,3 +188,57 @@ def compute_regional_heatmap(window_hours: int = 6) -> dict:
         "surge_alerts": surge_alerts,
         "clusters": clusters,
     }
+
+
+REGION_PINCODES = {
+    "Pune": ["411001", "411004", "411038", "411057"],
+    "Mumbai": ["400001", "400051", "400076", "400093"],
+    "Bengaluru": ["560001", "560034", "560066", "560103"],
+    "Delhi NCR": ["110001", "110019", "110075", "110092"],
+    "Hyderabad": ["500001", "500032", "500081", "500084"],
+    "Jaipur": ["302001", "302015", "302019", "302021"],
+}
+
+
+def detect_regional_surges(window_hours: int = 2) -> dict:
+    """
+    Rolling-window z-score / EWMA anomaly detector grouped by region and
+    scam_category, returning active surge zones and affected pincodes.
+    """
+    import math
+
+    all_events = [*_SEED_EVENTS, *_LIVE_EVENTS]
+    grouped: dict[tuple[str, str], list[dict]] = {}
+    for ev in all_events:
+        key = (ev["region"], ev["typology"])
+        grouped.setdefault(key, []).append(ev)
+
+    surge_zones = []
+    for (region, scam_category), evs in grouped.items():
+        recent = [e for e in evs if e["hours_ago"] <= window_hours]
+        baseline = [e for e in evs if e["hours_ago"] > window_hours]
+        recent_count = len(recent)
+        baseline_rate = max(0.5, len(baseline) / 22.0) * window_hours
+        # EWMA + z-score approximation
+        ewma = round(0.7 * recent_count + 0.3 * baseline_rate, 2)
+        std = max(0.5, math.sqrt(baseline_rate))
+        z_score = round((recent_count - baseline_rate) / std, 2)
+
+        if z_score >= 1.5 or recent_count >= 3:
+            surge_zones.append({
+                "region": region,
+                "scam_category": scam_category,
+                "recent_incidents": recent_count,
+                "ewma_score": ewma,
+                "z_score": z_score,
+                "affected_pincodes": REGION_PINCODES.get(region, ["110001"]),
+                "severity": "CRITICAL" if z_score >= 3.0 else "HIGH",
+            })
+
+    surge_zones.sort(key=lambda s: s["z_score"], reverse=True)
+    return {
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "window_hours": window_hours,
+        "active_surge_count": len(surge_zones),
+        "surge_zones": surge_zones,
+    }
