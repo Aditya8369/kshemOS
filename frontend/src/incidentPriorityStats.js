@@ -21,7 +21,6 @@ export function calculatePriorityStats(incidents = []) {
   return stats;
 }
 
-// Configurable severity × urgency matrix.
 // Rows represent incident severity; columns represent urgency.
 export const DEFAULT_PRIORITY_MATRIX = {
   critical: { critical: 'critical', high: 'critical', medium: 'critical', low: 'critical' },

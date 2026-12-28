@@ -16,7 +16,7 @@ DIGITAL_ARREST = (
 
 
 @pytest.fixture(autouse=True)
-def clean_store(monkeypatch):
+def clean_store(monkeypatch, isolated_incident_state):
     monkeypatch.setenv(
         "KSHEMOS_API_TOKENS",
         f'{{"{TOKEN}": "OFF-CMD-METRO"}}',
@@ -31,9 +31,7 @@ def clean_store(monkeypatch):
             "regions": ["North Zone", "East Zone", "Central Zone", "Unspecified"],
         } if officer_id == "OFF-CMD-METRO" else None,
     )
-    incidents.reset()
     yield
-    incidents.reset()
 
 def test_feed_starts_empty_with_zero_staffing():
     body = client.get("/api/incidents").json()

@@ -77,6 +77,12 @@ def _translate_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=500, detail="Unexpected drill service error")
 
 
+@router.get("/next-adaptive")
+def get_next_adaptive_drill_endpoint():
+    """Serve the next drill scenario weighted toward the user's lowest-scoring category."""
+    return drill_service.get_next_adaptive_drill()
+
+
 @router.get("/scenarios")
 def scenarios():
     """List available scenarios and their objectives without scoring keys."""

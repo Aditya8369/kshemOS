@@ -16,7 +16,7 @@ client = TestClient(
 
 
 @pytest.fixture(autouse=True)
-def configure_graph_auth(monkeypatch):
+def configure_graph_auth(monkeypatch, isolated_graph_state):
     monkeypatch.setenv(
         "FRAUD_GRAPH_ANALYST_TOKENS",
         json.dumps({TOKEN: "ANALYST-001"}),

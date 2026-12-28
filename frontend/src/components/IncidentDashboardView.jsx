@@ -1,10 +1,18 @@
 import DetectionPerformancePanel from './DetectionPerformancePanel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { checkApiHealth } from '../utils/apiHealth';
+import { appendLocalAuditEvent } from '../auditVerifier';
 
-import { Clock, Inbox, Radio, WifiOff, ShieldAlert, Users, Network, ArrowRightLeft, X, Filter, RotateCcw, Download, Mail } from 'lucide-react';
+import { Clock, Inbox, Radio, WifiOff, ShieldAlert, Users, Network, ArrowRightLeft, X, Filter, RotateCcw, Download } from 'lucide-react';
 import MutualAidRebalanceView from './jurisdiction/MutualAidRebalanceView';
 import IncidentNotificationConsole from './incidentDashboard/IncidentNotificationConsole';
+import {
+  getSavedIncidentFilters,
+  saveIncidentFilter,
+  updateIncidentFilter,
+  deleteIncidentFilter,
+} from '../savedIncidentFilters';
+
 
 import {
   getSyncQueue,
@@ -204,6 +212,7 @@ function buildDepartmentAnalytics(incidents, fromDate, toDate) {
     }
   }
 
+
   return [...groups.values()].map((row) => ({
     ...row,
     averageResolutionHours: row.resolutionCount
@@ -220,9 +229,15 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
   const refresh = externalFeed?.refresh ?? ownFeed.refresh;
   const source = externalFeed?.source ?? ownFeed.source;
 
+  const [savedFilters, setSavedFilters] = useState([]);
+  const [selectedSavedFilterId, setSelectedSavedFilterId] = useState('');
+  const [savedFilterName, setSavedFilterName] = useState('');
+  const [savedFilterError, setSavedFilterError] = useState('');
+
   const [filters, setFilters] = useState(readFiltersFromUrl);
   const [analyticsFrom, setAnalyticsFrom] = useState('');
   const [analyticsTo, setAnalyticsTo] = useState('');
+
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -262,8 +277,16 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
   });
 
   useEffect(() => {
+    setSavedFilters(getSavedIncidentFilters(analystToken));
+    setSelectedSavedFilterId('');
+    setSavedFilterName('');
+    setSavedFilterError('');
+  }, [analystToken]);
+
+  useEffect(() => {
     localStorage.setItem(WIDGET_LAYOUT_KEY, JSON.stringify(widgetLayout));
   }, [widgetLayout]);
+
 
   const restoreWidgetLayout = () => setWidgetLayout(DEFAULT_WIDGET_LAYOUT);
 
@@ -367,6 +390,58 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
   function handleResetFilters() {
     setFilters(NO_FILTERS);
     setSelectedId(null);
+  }
+
+
+  function handleSaveIncidentFilter() {
+    try {
+      const saved = saveIncidentFilter(analystToken, savedFilterName, filters);
+      setSavedFilters((current) => [...current, saved]);
+      setSelectedSavedFilterId(saved.id);
+      setSavedFilterName(saved.name);
+      setSavedFilterError('');
+    } catch (error) {
+      setSavedFilterError(error.message);
+    }
+  }
+
+  function handleApplyIncidentFilter() {
+    const saved = savedFilters.find((item) => item.id === selectedSavedFilterId);
+    if (!saved) return;
+    setFilters({ ...NO_FILTERS, ...saved.filters });
+    setSelectedId(null);
+    setSavedFilterName(saved.name);
+    setSavedFilterError('');
+  }
+
+  function handleUpdateIncidentFilter() {
+    try {
+      const updated = updateIncidentFilter(
+        analystToken,
+        selectedSavedFilterId,
+        savedFilterName,
+        filters
+      );
+      setSavedFilters((current) =>
+        current.map((item) => item.id === updated.id ? updated : item)
+      );
+      setSavedFilterError('');
+    } catch (error) {
+      setSavedFilterError(error.message);
+    }
+  }
+
+  function handleDeleteIncidentFilter() {
+    if (!selectedSavedFilterId) return;
+    try {
+      const next = deleteIncidentFilter(analystToken, selectedSavedFilterId);
+      setSavedFilters(next);
+      setSelectedSavedFilterId('');
+      setSavedFilterName('');
+      setSavedFilterError('');
+    } catch (error) {
+      setSavedFilterError(error.message);
+    }
   }
 
   const hasActiveFilters = Boolean(
@@ -696,7 +771,83 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
             eyebrow="Drill-down"
             title={`Active cases (${visible.length}${visible.length !== incidents.length ? ` of ${incidents.length}` : ''})`}
           >
-            <FilterChips
+
+            <div className="mb-4 rounded-xl border border-[var(--navy-line)] bg-[var(--navy-surface)] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-[var(--cream)]">Saved incident filters</h3>
+              <span className="text-xs text-[var(--mist)]">
+                {savedFilters.length} saved
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <input
+                aria-label="Saved filter name"
+                value={savedFilterName}
+                onChange={(event) => setSavedFilterName(event.target.value)}
+                placeholder="Enter filter name"
+                maxLength={60}
+                disabled={!analystToken}
+                className="min-w-0 flex-1 rounded-lg border border-[var(--navy-line)] bg-transparent px-3 py-2 text-sm text-[var(--cream)]"
+              />
+              <button
+                type="button"
+                onClick={handleSaveIncidentFilter}
+                disabled={!analystToken}
+                className="rounded-lg bg-[var(--saffron)] px-3 py-2 text-sm font-semibold text-black disabled:opacity-40"
+              >
+                Save current
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <select
+                aria-label="Choose saved incident filter"
+                value={selectedSavedFilterId}
+                onChange={(event) => {
+                  const id = event.target.value;
+                  setSelectedSavedFilterId(id);
+                  const selectedFilter = savedFilters.find((item) => item.id === id);
+                  setSavedFilterName(selectedFilter?.name || '');
+                  setSavedFilterError('');
+                }}
+                className="min-w-0 flex-1 rounded-lg border border-[var(--navy-line)] bg-[var(--navy-surface)] px-3 py-2 text-sm text-[var(--cream)]"
+              >
+                <option value="">Choose a saved filter</option>
+                {savedFilters.map((item) => (
+                  <option key={item.id} value={item.id}>{item.name}</option>
+                ))}
+              </select>
+
+              <button type="button" onClick={handleApplyIncidentFilter}
+                disabled={!selectedSavedFilterId}
+                className="rounded-lg border border-[var(--navy-line)] px-3 py-2 text-sm text-[var(--cream)] disabled:opacity-40">
+                Apply
+              </button>
+              <button type="button" onClick={handleUpdateIncidentFilter}
+                disabled={!selectedSavedFilterId}
+                className="rounded-lg border border-[var(--navy-line)] px-3 py-2 text-sm text-[var(--cream)] disabled:opacity-40">
+                Update
+              </button>
+              <button type="button" onClick={handleDeleteIncidentFilter}
+                disabled={!selectedSavedFilterId}
+                className="rounded-lg border border-red-500/50 px-3 py-2 text-sm text-red-400 disabled:opacity-40">
+                Delete
+              </button>
+            </div>
+
+            {!analystToken && (
+              <p className="text-xs text-[var(--caution)]">
+                Sign in as an analyst to save personal filters.
+              </p>
+            )}
+            {savedFilterError && (
+              <p role="alert" className="text-sm text-red-400">{savedFilterError}</p>
+            )}
+          </div>
+
+          <FilterChips
+
               filters={filters}
               totalCount={incidents.length}
               matchingCount={visible.length}
@@ -711,6 +862,71 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
               onFilterChange={handleFilterChange}
             />
 
+            <section className="my-5 rounded-xl border border-[var(--navy-line)] p-4" aria-label="Bulk incident tagging">
+              <h3 className="mb-3 font-semibold">Bulk incident tagging</h3>
+
+              <div className="mb-3 flex flex-wrap gap-2">
+                <input
+                  value={bulkTag}
+                  onChange={(event) => setBulkTag(event.target.value)}
+                  placeholder="Tag (max 32 characters)"
+                  maxLength={32}
+                  aria-label="Tag name"
+                  className="rounded-lg border border-[var(--navy-line)] bg-transparent px-3 py-2"
+                />
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => handleBulkTag('add')}
+                  className="rounded-lg bg-blue-700 px-4 py-2 text-white disabled:opacity-50"
+                >
+                  Add tag
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => handleBulkTag('remove')}
+                  className="rounded-lg border px-4 py-2 disabled:opacity-50"
+                >
+                  Remove tag
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkSelectedIds(visible.map((item) => item.id))}
+                  className="rounded-lg border px-4 py-2"
+                >
+                  Select visible
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkSelectedIds([])}
+                  className="rounded-lg border px-4 py-2"
+                >
+                  Clear selection
+                </button>
+              </div>
+
+              <div className="grid max-h-48 gap-2 overflow-y-auto sm:grid-cols-2">
+                {visible.map((incident) => (
+                  <label key={incident.id} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={bulkSelectedIds.includes(incident.id)}
+                      onChange={(event) => setBulkSelectedIds((current) =>
+                        event.target.checked
+                          ? [...current, incident.id]
+                          : current.filter((id) => id !== incident.id)
+                      )}
+                    />
+                    <span>{incident.title || incident.id}</span>
+                  </label>
+                ))}
+              </div>
+
+              <p className="mt-2 text-sm" role="status">
+                {bulkSelectedIds.length} incidents selected. {bulkBusy ? 'Updating...' : bulkMessage}
+              </p>
+            </section>
             <div className={`grid gap-5 ${selected ? 'lg:grid-cols-2' : ''}`}>
               <IncidentList
                 incidents={visible}
@@ -799,4 +1015,10 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
       />
     </div>
   );
+
 }
+
+
+
+}
+

@@ -11,12 +11,16 @@ import {
   defaultStaffing,
   deriveTitle,
   escalationReasons,
+  pauseIncidentSla,
+  resumeIncidentSla,
+  getIncidentSlaPausedDuration,
   filterIncidents,
   findEscalations,
   findPotentialDuplicates,
   getDashboardSnapshot,
   incidentsToCsv,
   summarizeBySeverityAndRegion,
+  summarizeOfficerWorkloads,
 } from './incidentDashboard.js';
 import { createLocalIncidentStore } from './incidentStore.js';
 
@@ -249,6 +253,60 @@ test('applies officer updates: first response, raised severity, resolve and reop
   assert.equal(triaged.first_response_at, NOW, 'leaving "new" counts as the first response');
 });
 
+ feat/778-sla-pause-resume
+test('pauses and resumes incident SLA with mandatory reason and audit history', () => {
+  const opened = incident({
+    status: 'in_progress',
+    opened_at: NOW - 60 * MIN,
+    first_response_at: null,
+  });
+
+  assert.throws(
+    () => pauseIncidentSla(opened, '   ', NOW),
+    /reason is required/
+  );
+
+  const paused = pauseIncidentSla(opened, 'Awaiting external evidence', NOW);
+  assert.equal(paused.sla_pause.started_at, NOW);
+  assert.equal(paused.sla_history.length, 1);
+  assert.equal(getIncidentSlaPausedDuration(paused, NOW + 20 * MIN), 20 * MIN);
+
+  assert.throws(
+    () => pauseIncidentSla(paused, 'Duplicate pause', NOW + MIN),
+    /already paused/
+  );
+
+  const resumed = resumeIncidentSla(paused, NOW + 20 * MIN);
+  assert.equal(resumed.sla_pause, null);
+  assert.equal(resumed.sla_history.length, 2);
+  assert.equal(resumed.sla_history[1].action, 'resumed');
+  assert.equal(getIncidentSlaPausedDuration(resumed, NOW + 30 * MIN), 20 * MIN);
+
+  assert.throws(
+    () => resumeIncidentSla(resumed, NOW + 31 * MIN),
+    /not currently paused/
+  );
+});
+
+test('excludes paused duration from incident response SLA escalation', () => {
+  const opened = incident({
+    status: 'in_progress',
+    severity: 'critical',
+    opened_at: NOW - 40 * MIN,
+    first_response_at: null,
+  });
+
+  const paused = pauseIncidentSla(opened, 'External dependency', NOW - 20 * MIN);
+
+  // 40 minutes elapsed, but 20 were paused: only 20 count toward the 30-minute SLA.
+  assert.deepEqual(escalationReasons(paused, NOW), []);
+
+  const later = NOW + 15 * MIN;
+  assert.match(
+    escalationReasons(paused, later).join(' '),
+    /No response for 35m/
+  );
+
 test('rejects invalid incident status transitions and missing required reasons', () => {
   const opened = incident({ status: 'new' });
 
@@ -289,6 +347,7 @@ test('records valid incident status transitions in history', () => {
 
   assert.equal(resolved.status_history.length, 2);
   assert.equal(resolved.status_history[1].reason, 'Investigation completed.');
+
 });
 
 function memoryStorage() {
@@ -474,6 +533,55 @@ test('combines severity and status filters using AND logic', () => {
   );
 });
 
+ feat/777-officer-workload-dashboard
+test('summarizes officer workloads, status counts, and high-load flags', () => {
+  const officers = [
+    { officer_id: 'OFF-1', name: 'Officer One', region: 'North', department: 'Cyber' },
+    { officer_id: 'OFF-2', name: 'Officer Two', region: 'South', department: 'Traffic' },
+  ];
+
+  const incidents = [
+    incident({ id: 'a', assigned_to: 'OFF-1', severity: 'critical', status: 'new' }),
+    incident({ id: 'b', assigned_to: 'OFF-1', severity: 'critical', status: 'in_progress' }),
+    incident({ id: 'c', assigned_to: 'OFF-1', severity: 'high', status: 'escalated' }),
+    incident({ id: 'd', assigned_to: 'OFF-1', severity: 'low', status: 'resolved' }),
+    incident({ id: 'e', assigned_to: 'OFF-2', severity: 'medium', status: 'triaged', region: 'South' }),
+  ];
+
+  const result = summarizeOfficerWorkloads(incidents, officers);
+  const first = result.find((officer) => officer.officer_id === 'OFF-1');
+
+  assert.equal(first.assigned_count, 4);
+  assert.equal(first.pending_count, 1);
+  assert.equal(first.active_count, 2);
+  assert.equal(first.resolved_count, 1);
+  assert.equal(first.weighted_load, 5);
+  assert.equal(first.capacity, 6);
+  assert.equal(first.workload_status, 'stretched');
+  assert.equal(first.is_high_workload, true);
+});
+
+test('filters officer workloads by region and department', () => {
+  const officers = [
+    { officer_id: 'OFF-1', region: 'North', department: 'Cyber' },
+    { officer_id: 'OFF-2', region: 'South', department: 'Traffic' },
+  ];
+
+  const result = summarizeOfficerWorkloads([], officers, {
+    region: 'North',
+    department: 'Cyber',
+  });
+
+  assert.equal(result.length, 1);
+  assert.equal(result[0].officer_id, 'OFF-1');
+});
+
+test('returns an empty workload list when no officers match', () => {
+  assert.deepEqual(
+    summarizeOfficerWorkloads([], [], {}),
+    []
+  );
+
 test('finds potential duplicate incidents using category, region, and reporting time', () => {
   const candidate = incident({
     id: 'INC-NEW',
@@ -510,4 +618,6 @@ test('returns no duplicate suggestions for invalid or empty input', () => {
   assert.deepEqual(findPotentialDuplicates(null, []), []);
   assert.deepEqual(findPotentialDuplicates(incident({ opened_at: null }), []), []);
   assert.deepEqual(findPotentialDuplicates(incident({ id: 'NEW' }), []), []);
+
 });
+}

@@ -29,6 +29,16 @@ from app.services.regional_threat_mesh_privacy import (
 router = APIRouter(prefix="/api/threat-mesh", tags=["Regional Threat Mesh"])
 
 
+@router.get("/surges")
+def get_regional_surges_endpoint(window_hours: int = 2):
+    """
+    Return active geo-fenced regional surge zones and affected pincodes
+    computed via rolling-window z-score / EWMA anomaly detection.
+    """
+    from app.services import surge_detector
+    return surge_detector.detect_regional_surges(window_hours=window_hours)
+
+
 @router.get("/clusters", response_model=List[RegionalThreatCluster])
 def list_threat_clusters_endpoint():
     """

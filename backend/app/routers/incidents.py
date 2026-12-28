@@ -450,6 +450,15 @@ def edit_incident_collaboration_note(
 ﻿from fastapi import APIRouter, Depends, HTTPException, Query
 
 
+import json
+import os
+import secrets
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+
+
 from app.models import (
     AlertLifecycleRequest,
     Incident,
@@ -473,36 +482,87 @@ from app.security import (
     require_incident_scope,
     require_region_access,
 )
-from app.services import audit, evidence as evidence_service, incident_event_bridge, incidents, regional_threat_mesh
+from app.services import (
+    audit,
+    evidence as evidence_service,
+    incident_event_bridge,
+    incidents,
+    regional_threat_mesh,
+)
 
 router = APIRouter(
     prefix="/api/incidents",
     tags=["Operational Incident Dashboard"],
 )
 
-_incident_reviewer_bearer = _ReviewHTTPBearer(auto_error=False)
+bearer_scheme = HTTPBearer(auto_error=False)
+_incident_reviewer_bearer = HTTPBearer(auto_error=False)
+
+
+def require_escalation_approver(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> str:
+    """Resolve approver identity from server-configured bearer credentials."""
+    if credentials is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Escalation approver authentication is required",
+        )
+
+    configured = os.getenv("INCIDENT_ESCALATION_APPROVER_TOKENS", "")
+    if not configured:
+        raise HTTPException(
+            status_code=503,
+            detail="Escalation approver authentication is not configured",
+        )
+
+    try:
+        token_map = json.loads(configured)
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Invalid approver token configuration",
+        ) from exc
+
+    if not isinstance(token_map, dict):
+        raise HTTPException(status_code=503, detail="Invalid approver token mapping")
+
+    for token, approver_id in token_map.items():
+        if (
+            isinstance(token, str)
+            and len(token) >= 32
+            and isinstance(approver_id, str)
+            and approver_id.strip()
+            and secrets.compare_digest(
+                credentials.credentials.encode(),
+                token.encode(),
+            )
+        ):
+            return approver_id.strip()
+
+    raise HTTPException(status_code=401, detail="Invalid approver credentials")
 
 
 def require_incident_reviewer(
-    credentials: _ReviewCredentials | None = _ReviewDepends(_incident_reviewer_bearer),
+    credentials: HTTPAuthorizationCredentials | None = Depends(_incident_reviewer_bearer),
 ) -> str:
     if credentials is None:
-        raise _ReviewHTTPException(
-            status_code=_ReviewStatus.HTTP_401_UNAUTHORIZED,
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Reviewer authentication required",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    raw_mapping = _review_os.getenv("INCIDENT_REVIEWER_TOKENS", "")
+    raw_mapping = os.getenv("INCIDENT_REVIEWER_TOKENS", "")
 
     try:
-        configured_tokens = _review_json.loads(raw_mapping)
+        configured_tokens = json.loads(raw_mapping)
     except (ValueError, TypeError):
         configured_tokens = None
 
     if not isinstance(configured_tokens, dict):
-        raise _ReviewHTTPException(
-            status_code=_ReviewStatus.HTTP_503_SERVICE_UNAVAILABLE,
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Reviewer authentication is not configured",
         )
 
@@ -515,7 +575,7 @@ def require_incident_reviewer(
             and len(token) >= 32
             and isinstance(reviewer_id, str)
             and reviewer_id.strip()
-            and _review_secrets.compare_digest(
+            and secrets.compare_digest(
                 supplied_token.encode("utf-8"),
                 token.encode("utf-8"),
             )
@@ -523,8 +583,8 @@ def require_incident_reviewer(
             matched_reviewer = reviewer_id.strip()
 
     if matched_reviewer is None:
-        raise _ReviewHTTPException(
-            status_code=_ReviewStatus.HTTP_401_UNAUTHORIZED,
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid reviewer credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
@@ -601,13 +661,59 @@ def _visible_regions(principal: Principal, regions: list[str]) -> list[str]:
     return visible
 
 
+@router.post("/{incident_id}/escalation-approvals", status_code=201)
+def request_escalation_approval(incident_id: str, payload: dict):
+    try:
+        result = incidents.create_escalation_approval(
+            incident_id,
+            str(payload.get("reason", "")),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if result is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+
+    return result
+
+
+@router.post("/escalation-approvals/{request_id}/decision")
+def decide_escalation(
+    request_id: str,
+    payload: dict,
+    approver_id: str = Depends(require_escalation_approver),
+):
+    try:
+        result = incidents.decide_escalation_approval(
+            request_id,
+            approver_id=approver_id,
+            decision=str(payload.get("decision", "")),
+            reason=str(payload.get("reason", "")),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    if result is None:
+        raise HTTPException(status_code=404, detail="Approval request not found")
+
+    return result
+
+
+@router.get("/escalation-approvals/{request_id}")
+def escalation_approval_status(request_id: str):
+    result = incidents.get_escalation_approval(request_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Approval request not found")
+    return result
+
+
 @router.get("", response_model=IncidentFeedResponse)
 def feed(
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100),
     sort_by: str = Query("created_at"),
     sort_order: str = Query("desc", pattern="^(asc|desc)$"),
-    status: str | None = Query(None),
+    status_filter: str | None = Query(None, alias="status"),
     severity: str | None = Query(None),
     category: str | None = Query(None),
     principal: Principal = Depends(get_current_principal),
@@ -632,10 +738,10 @@ def feed(
             detail=f"Unsupported sort_by field. Choose from: {', '.join(sorted(allowed_sort_fields))}",
         )
 
-    if status:
+    if status_filter:
         visible_incidents = [
             item for item in visible_incidents
-            if item.get("status") == status
+            if item.get("status") == status_filter
         ]
     if severity:
         visible_incidents = [
@@ -797,6 +903,7 @@ def unified_search(
                 })
 
     if record_type in ("all", "threats"):
+        # Draft advisories are restricted to administrators and commanders.
         if principal.role in ("admin", "commander"):
             for item in regional_threat_mesh.list_micro_advisories(
                 status="PUBLISHED_ACTIVE"
@@ -829,7 +936,7 @@ def unified_search(
 def submit_incident_resolution_review(
     incident_id: str,
     request: ResolutionReviewRequest,
-    reviewer_id: str = _ReviewDepends(require_incident_reviewer),
+    reviewer_id: str = Depends(require_incident_reviewer),
 ):
     try:
         review = incidents.submit_resolution_review(
@@ -840,14 +947,14 @@ def submit_incident_resolution_review(
             feedback=request.feedback,
         )
     except ValueError as exc:
-        raise _ReviewHTTPException(
-            status_code=_ReviewStatus.HTTP_409_CONFLICT,
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
 
     if review is None:
-        raise _ReviewHTTPException(
-            status_code=_ReviewStatus.HTTP_404_NOT_FOUND,
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
             detail="Incident not found",
         )
 
@@ -869,14 +976,14 @@ def submit_incident_resolution_review(
 
 @router.get("/resolution-reviews/incomplete")
 def list_incomplete_resolution_reviews(
-    reviewer_id: str = _ReviewDepends(require_incident_reviewer),
+    reviewer_id: str = Depends(require_incident_reviewer),
 ):
     return incidents.get_incomplete_resolution_reviews()
 
 
 @router.get("/resolution-reviews/statistics")
 def resolution_review_statistics(
-    reviewer_id: str = _ReviewDepends(require_incident_reviewer),
+    reviewer_id: str = Depends(require_incident_reviewer),
 ):
     return incidents.get_resolution_review_statistics()
 
@@ -885,7 +992,7 @@ def resolution_review_statistics(
 
 @router.post("/shift-handovers", status_code=201)
 def create_analyst_shift_handover(
-    payload: dict = _HandoverBody(...),
+    payload: dict = Body(...),
     analyst_id: str = Depends(require_handover_analyst),
 ):
     outgoing = str(payload.get("outgoing_analyst", "")).strip()

@@ -137,10 +137,10 @@ export const SAMPLE_LOAN_CASES = [
 
 function escapeHtml(val) {
     return String(val ?? "")
-        .replace(/&/g, "&")
-        .replace(/</g, "<")
-        .replace(/>/g, ">")
-        .replace(/"/g, """);
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
 }
 
 function renderEscalationHtml(report) {

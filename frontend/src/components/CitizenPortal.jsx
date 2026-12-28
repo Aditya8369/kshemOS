@@ -286,6 +286,7 @@ function CurrencyScanner() {
     setPreview(URL.createObjectURL(f));
     setResult(null);
     setError(null);
+    e.target.value = "";
   }
 
   async function run() {
@@ -331,7 +332,7 @@ function CurrencyScanner() {
 
           <input
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp"
             aria-label="Upload currency note image to scan"
             className="hidden"
             onChange={onFile}
@@ -375,6 +376,21 @@ function CurrencyScanner() {
                 {(result.verdict || 'unknown').replace(/_/g, ' ')}
               </div>
 
+              {(result.analysis_status === 'insufficient_image_quality' || result.quality_status === 'needs_retake') && (
+                <div role="alert" className="rounded-lg border border-[var(--caution)] p-3 space-y-2">
+                  <p className="font-semibold">Image quality insufficient — please recapture</p>
+                  <p>This image cannot support a reliable assessment. No authenticity determination was made.</p>
+                  <ol className="list-decimal pl-5 space-y-1">
+                    {(result.recapture_guidance?.length ? result.recapture_guidance : [
+                      'Use even lighting, keep the camera steady, and include the entire note.',
+                    ]).map((step) => <li key={step}>{step}</li>)}
+                  </ol>
+                  <label className="inline-flex cursor-pointer rounded-lg bg-[var(--ink)] px-4 py-2 text-white font-semibold focus-within:ring-2 focus-within:ring-[var(--saffron)]">
+                    Take or choose another photo
+                    <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="sr-only" aria-label="Recapture currency note image" onChange={onFile} />
+                  </label>
+                </div>
+              )}
               <div>
                 <p className="font-semibold text-[var(--ink)]">
                   Image quality:{' '}
