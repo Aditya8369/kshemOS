@@ -311,3 +311,52 @@ def inspect_upi_uri(raw_uri: str) -> dict:
         },
         "flags": flags,
     }
+
+
+def parse_upi_intent_uri(raw_uri: str) -> dict:
+    """
+    Validate upi://pay intent parameters (pa, pn, am, cu, tn, mode) against
+    known merchant whitelists and return risk flags and plain-language warnings.
+    """
+    base = inspect_upi_uri(raw_uri)
+    fields = base.get("fields", {})
+    pa = str(fields.get("pa") or "")
+    vpa_user = str(fields.get("vpa_user") or "")
+    vpa_handle = str(fields.get("vpa_handle") or "").lower()
+    am = fields.get("am")
+    cu = str(fields.get("cu") or "INR").upper()
+    mode = str(fields.get("mode") or "")
+
+    is_personal_phone_vpa = bool(re.match(r"^[6-9]\d{9}$", vpa_user))
+    is_amount_locked = am is not None and float(am) > 0
+    is_whitelisted_handle = vpa_handle in TRUSTED_MERCHANT_HANDLES
+    is_qr_collect_mode = mode == "02"
+
+    intent_warnings: list[str] = []
+    if is_amount_locked:
+        intent_warnings.append(
+            f"Pre-filled locked amount (am=₹{am}): Scanning or approving this link will immediately debit ₹{am}."
+        )
+    if is_personal_phone_vpa:
+        intent_warnings.append(
+            f"Personal phone-linked VPA detected ({pa}): Not a verified commercial merchant account."
+        )
+    if is_qr_collect_mode:
+        intent_warnings.append(
+            "QR-Collect mode (mode=02) detected: Often abused in fake refund/OLX buyer traps."
+        )
+    if not is_whitelisted_handle:
+        intent_warnings.append(
+            f"Unrecognized PSP handle '@{vpa_handle}': Not in NPCI trusted merchant whitelist."
+        )
+    if cu != "INR":
+        intent_warnings.append(f"Non-INR currency parameter (cu={cu}) detected.")
+
+    return {
+        **base,
+        "is_amount_locked": is_amount_locked,
+        "is_personal_phone_vpa": is_personal_phone_vpa,
+        "is_whitelisted_handle": is_whitelisted_handle,
+        "is_qr_collect_mode": is_qr_collect_mode,
+        "intent_warnings": intent_warnings,
+    }

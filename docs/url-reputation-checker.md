@@ -6,12 +6,22 @@ The **Scam Website & URL Reputation Checker** enables citizens to evaluate suspi
 
 ## API Endpoints
 
+<!-- api-routes:check -->
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
 | `POST` | `/api/url-check/analyze` | Optional Bearer | Validates and analyzes an `http://` or `https://` URL. Saves to history when authenticated. |
 | `GET` | `/api/url-check/history` | Required Bearer | Lists paginated analysis summaries owned by the authenticated user (`limit`, `offset`). |
 | `GET` | `/api/url-check/history/{id}` | Required Bearer | Returns the full saved analysis report if owned by the authenticated user. |
 | `DELETE` | `/api/url-check/history/{id}` | Required Bearer | Deletes a saved analysis record owned by the authenticated user. |
+
+## OpenAPI-validated example
+
+The following synthetic URL is illustrative input for the real URL reputation endpoint.
+
+```api-contract
+POST /api/url-check/analyze
+{"url":"https://example.invalid"}
+```
 
 ## Environment Variables
 

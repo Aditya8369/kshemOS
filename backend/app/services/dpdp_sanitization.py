@@ -652,7 +652,193 @@ def reset():
         _init_defaults()
 
 
-def _init_defaults():
+# ---------------------------------------------------------------------------
+# Deterministic PII Tokenization & Authorized Detokenization
+# ---------------------------------------------------------------------------
+
+def _make_pii_token(kind: str, raw_value: str) -> str:
+    digest = hashlib.sha256(f"{kind}:{raw_value}".encode("utf-8")).hexdigest()[:4].upper()
+    return f"[{kind}_TOK_{digest}]"
+
+
+def tokenize_pii_with_vault(text: str) -> dict:
+    """
+    Replace raw PII (Aadhaar, PAN, Phone, Bank Account) with deterministic tokens
+    like [AADHAAR_TOK_8F2A] and store encrypted mappings in dpdp_retention.py.
+    """
+    from app.services import dpdp_retention
+
+    patterns = [
+        ("AADHAAR", re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b")),
+        ("PAN", re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")),
+        ("PHONE", re.compile(r"(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}\b")),
+        ("ACCOUNT", re.compile(r"\b\d{10,18}\b")),
+    ]
+
+    tokenized = text or ""
+    tokens_created: list[dict] = []
+
+    for kind, pat in patterns:
+        def _repl(m: re.Match) -> str:
+            raw = m.group(0)
+            tok = _make_pii_token(kind, raw)
+            dpdp_retention.store_pii_token_mapping(tok, raw)
+            tokens_created.append({"token": tok, "pii_type": kind})
+            return tok
+
+        tokenized = pat.sub(_repl, tokenized)
+
+    return {
+        "original_text": text,
+        "tokenized_text": tokenized,
+        "tokens_count": len(tokens_created),
+        "tokens": tokens_created,
+    }
+
+
+def detokenize_pii_text(
+    tokenized_text: str,
+    actor_id: str,
+    actor_role: str,
+    reason: str = "Authorized senior officer investigation",
+    record_id: str = "DPDP-VAULT-DETOKENIZE",
+) -> dict:
+    """
+    Restore raw PII from deterministic tokens using dpdp_retention.py and record
+    a mandatory audit trail entry.
+    """
+    from app.services import dpdp_retention
+
+    token_pat = re.compile(r"\[(?:AADHAAR|PAN|PHONE|ACCOUNT)_TOK_[A-F0-9]{4}\]")
+    restored_count = 0
+
+    def _restore(m: re.Match) -> str:
+        nonlocal restored_count
+        tok = m.group(0)
+        val = dpdp_retention.retrieve_pii_token_mapping(tok)
+        if val is not None:
+            restored_count += 1
+            return val
+        return tok
+
+    detokenized = token_pat.sub(_restore, tokenized_text or "")
+
+    with _lock:
+        _audit_logs.insert(
+            0,
+            {
+                "audit_id": f"DPDP-AUD-{_now_ms()}",
+                "timestamp": _now_iso(),
+                "actor_id": actor_id,
+                "actor_role": actor_role,
+                "action": "AUTHORIZED_DETOKENIZE",
+                "record_id": record_id,
+                "details": f"Detokenized {restored_count} PII token(s). Reason: {reason}",
+            },
+        )
+
+    return {
+        "detokenized_text": detokenized,
+        "restored_tokens_count": restored_count,
+        "audited_by": actor_id,
+        "actor_role": actor_role,
+    }
+
+
+def _init_defaults()
+
+
+# ---------------------------------------------------------------------------
+# Deterministic PII Tokenization & Authorized Detokenization
+# ---------------------------------------------------------------------------
+
+def _make_pii_token(kind: str, raw_value: str) -> str:
+    digest = hashlib.sha256(f"{kind}:{raw_value}".encode("utf-8")).hexdigest()[:4].upper()
+    return f"[{kind}_TOK_{digest}]"
+
+
+def tokenize_pii_with_vault(text: str) -> dict:
+    """
+    Replace raw PII (Aadhaar, PAN, Phone, Bank Account) with deterministic tokens
+    like [AADHAAR_TOK_8F2A] and store encrypted mappings in dpdp_retention.py.
+    """
+    from app.services import dpdp_retention
+
+    patterns = [
+        ("AADHAAR", re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b")),
+        ("PAN", re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")),
+        ("PHONE", re.compile(r"(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}\b")),
+        ("ACCOUNT", re.compile(r"\b\d{10,18}\b")),
+    ]
+
+    tokenized = text or ""
+    tokens_created: list[dict] = []
+
+    for kind, pat in patterns:
+        def _repl(m: re.Match) -> str:
+            raw = m.group(0)
+            tok = _make_pii_token(kind, raw)
+            dpdp_retention.store_pii_token_mapping(tok, raw)
+            tokens_created.append({"token": tok, "pii_type": kind})
+            return tok
+
+        tokenized = pat.sub(_repl, tokenized)
+
+    return {
+        "original_text": text,
+        "tokenized_text": tokenized,
+        "tokens_count": len(tokens_created),
+        "tokens": tokens_created,
+    }
+
+
+def detokenize_pii_text(
+    tokenized_text: str,
+    actor_id: str,
+    actor_role: str,
+    reason: str = "Authorized senior officer investigation",
+    record_id: str = "DPDP-VAULT-DETOKENIZE",
+) -> dict:
+    """
+    Restore raw PII from deterministic tokens using dpdp_retention.py and record
+    a mandatory audit trail entry.
+    """
+    from app.services import dpdp_retention
+
+    token_pat = re.compile(r"\[(?:AADHAAR|PAN|PHONE|ACCOUNT)_TOK_[A-F0-9]{4}\]")
+    restored_count = 0
+
+    def _restore(m: re.Match) -> str:
+        nonlocal restored_count
+        tok = m.group(0)
+        val = dpdp_retention.retrieve_pii_token_mapping(tok)
+        if val is not None:
+            restored_count += 1
+            return val
+        return tok
+
+    detokenized = token_pat.sub(_restore, tokenized_text or "")
+
+    with _lock:
+        _audit_logs.insert(
+            0,
+            {
+                "audit_id": f"DPDP-AUD-{_now_ms()}",
+                "timestamp": _now_iso(),
+                "actor_id": actor_id,
+                "actor_role": actor_role,
+                "action": "AUTHORIZED_DETOKENIZE",
+                "record_id": record_id,
+                "details": f"Detokenized {restored_count} PII token(s). Reason: {reason}",
+            },
+        )
+
+    return {
+        "detokenized_text": detokenized,
+        "restored_tokens_count": restored_count,
+        "audited_by": actor_id,
+        "actor_role": actor_role,
+    }:
     """Pre-seed sample records."""
     submit_unmask_request({
         "record_id": "REP-2026-DELHI-8841",
@@ -668,3 +854,96 @@ def _init_defaults():
 
 # Initialize on module load
 _init_defaults()
+
+
+# ---------------------------------------------------------------------------
+# Deterministic PII Tokenization & Authorized Detokenization
+# ---------------------------------------------------------------------------
+
+def _make_pii_token(kind: str, raw_value: str) -> str:
+    digest = hashlib.sha256(f"{kind}:{raw_value}".encode("utf-8")).hexdigest()[:4].upper()
+    return f"[{kind}_TOK_{digest}]"
+
+
+def tokenize_pii_with_vault(text: str) -> dict:
+    """
+    Replace raw PII (Aadhaar, PAN, Phone, Bank Account) with deterministic tokens
+    like [AADHAAR_TOK_8F2A] and store encrypted mappings in dpdp_retention.py.
+    """
+    from app.services import dpdp_retention
+
+    patterns = [
+        ("AADHAAR", re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b")),
+        ("PAN", re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")),
+        ("PHONE", re.compile(r"(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}\b")),
+        ("ACCOUNT", re.compile(r"\b\d{10,18}\b")),
+    ]
+
+    tokenized = text or ""
+    tokens_created: list[dict] = []
+
+    for kind, pat in patterns:
+        def _repl(m: re.Match) -> str:
+            raw = m.group(0)
+            tok = _make_pii_token(kind, raw)
+            dpdp_retention.store_pii_token_mapping(tok, raw)
+            tokens_created.append({"token": tok, "pii_type": kind})
+            return tok
+
+        tokenized = pat.sub(_repl, tokenized)
+
+    return {
+        "original_text": text,
+        "tokenized_text": tokenized,
+        "tokens_count": len(tokens_created),
+        "tokens": tokens_created,
+    }
+
+
+def detokenize_pii_text(
+    tokenized_text: str,
+    actor_id: str,
+    actor_role: str,
+    reason: str = "Authorized senior officer investigation",
+    record_id: str = "DPDP-VAULT-DETOKENIZE",
+) -> dict:
+    """
+    Restore raw PII from deterministic tokens using dpdp_retention.py and record
+    a mandatory audit trail entry.
+    """
+    from app.services import dpdp_retention
+
+    token_pat = re.compile(r"\[(?:AADHAAR|PAN|PHONE|ACCOUNT)_TOK_[A-F0-9]{4}\]")
+    restored_count = 0
+
+    def _restore(m: re.Match) -> str:
+        nonlocal restored_count
+        tok = m.group(0)
+        val = dpdp_retention.retrieve_pii_token_mapping(tok)
+        if val is not None:
+            restored_count += 1
+            return val
+        return tok
+
+    detokenized = token_pat.sub(_restore, tokenized_text or "")
+
+    with _lock:
+        _audit_logs.insert(
+            0,
+            {
+                "audit_id": f"DPDP-AUD-{_now_ms()}",
+                "timestamp": _now_iso(),
+                "actor_id": actor_id,
+                "actor_role": actor_role,
+                "action": "AUTHORIZED_DETOKENIZE",
+                "record_id": record_id,
+                "details": f"Detokenized {restored_count} PII token(s). Reason: {reason}",
+            },
+        )
+
+    return {
+        "detokenized_text": detokenized,
+        "restored_tokens_count": restored_count,
+        "audited_by": actor_id,
+        "actor_role": actor_role,
+    }

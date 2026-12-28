@@ -12,6 +12,35 @@ export default function ScamDefenseDrillView() {
     const [totalScore, setTotalScore] = useState(0);
     const [lastFeedback, setLastFeedback] = useState(null);
     const [isComplete, setIsComplete] = useState(false);
+    const [weaknessProfile, setWeaknessProfile] = useState({
+        weakest_category: "kyc_smishing",
+        weakest_accuracy_pct: 33.3,
+        recommended_difficulty: "HARD",
+        categories: {
+            digital_arrest: { attempts: 4, correct: 2, accuracy_pct: 50.0 },
+            upi_collect: { attempts: 5, correct: 4, accuracy_pct: 80.0 },
+            kyc_smishing: { attempts: 3, correct: 1, accuracy_pct: 33.3 },
+        },
+    });
+
+    async function handleStartAdaptiveDrill() {
+        let targetScenario = scenarios[0];
+        if (API_BASE) {
+            try {
+                const res = await fetch(`${API_BASE}/api/drills/next-adaptive`);
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.weakness_profile) setWeaknessProfile(data.weakness_profile);
+                    const recId = data.recommended_scenario?.scenario_id;
+                    const found = scenarios.find((s) => s.scenario_id === recId);
+                    if (found) targetScenario = found;
+                }
+            } catch {
+                // Fallback to local
+            }
+        }
+        if (targetScenario) startDrill(targetScenario);
+    }
 
     useEffect(() => {
         let active = true;
@@ -130,7 +159,40 @@ export default function ScamDefenseDrillView() {
             </div>
 
             {!activeScenario ? (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="space-y-4">
+                    {/* Weak-Spot Radar Badge & Recommended Next Drill */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-950/20 p-4">
+                        <div className="space-y-1">
+                            <div className="flex items-center gap-2">
+                                <span className="rounded bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-amber-300">
+                                    Weak-Spot Radar
+                                </span>
+                                <span className="font-mono text-xs text-slate-300">
+                                    Lowest Category:{" "}
+                                    <strong className="text-amber-300">
+                                        {weaknessProfile.weakest_category} ({weaknessProfile.weakest_accuracy_pct}%)
+                                    </strong>
+                                </span>
+                            </div>
+                            <div className="flex flex-wrap gap-2 text-[11px] font-mono text-slate-400">
+                                {Object.entries(weaknessProfile.categories || {}).map(([cat, st]) => (
+                                    <span key={cat} className="rounded bg-slate-900/80 px-2 py-0.5 border border-slate-800">
+                                        {cat}: {st.accuracy_pct}%
+                                    </span>
+                                ))}
+                            </div>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={handleStartAdaptiveDrill}
+                            className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950 transition hover:bg-amber-400"
+                        >
+                            Recommended Next Drill ({weaknessProfile.recommended_difficulty})
+                        </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     {scenarios.map((sc) => (
                         <div
                             key={sc.scenario_id}
@@ -159,6 +221,7 @@ export default function ScamDefenseDrillView() {
                             </button>
                         </div>
                     ))}
+                    </div>
                 </div>
             ) : isComplete ? (
                 <div className="space-y-4 rounded-2xl border border-emerald-500/40 bg-emerald-950/20 p-6 text-center">

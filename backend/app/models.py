@@ -99,6 +99,7 @@ class CurrencyScanResponse(BaseModel):
     quality_checks: dict
     model_version: str
     analysis_status: str
+    recapture_guidance: list[str] = Field(default_factory=list)
 
 # ---------- Fraud Graph Agent ----------
 
@@ -2540,6 +2541,8 @@ class FreezeStatsResponse(BaseModel):
 
  feat/725-analyst-collaboration-notes
  feat/725-analyst-collaboration-notes
+ feat/725-analyst-collaboration-notes
+
 
 # ---------- Incident Resolution Quality Reviews ----------
 
@@ -2549,9 +2552,11 @@ class ResolutionReviewRequest(BaseModel):
     feedback: str = Field(min_length=1, max_length=2000)
 
  feat/725-analyst-collaboration-notes
+ feat/725-analyst-collaboration-notes
      # ============================================================
 
 # ============================================================
+
 
 # OFFLINE-FIRST FIELD SEIZURE & DEVICE TRIAGE COMPANION MODELS
 # ============================================================
@@ -4054,6 +4059,8 @@ class PhishHeuristicEvaluationResponse(BaseModel):
     recommended_action: str
     killswitch_deep_link: str
  feat/725-analyst-collaboration-notes
+ feat/725-analyst-collaboration-notes
+
 
 
 

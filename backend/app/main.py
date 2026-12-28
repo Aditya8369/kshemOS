@@ -6,9 +6,13 @@ import time
 import uuid
 from collections import defaultdict, deque
 
+from fastapi.responses import JSONResponse
+
+from app.routers import region_failover
+from app.routers import threat_intelligence
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+
 
 from app.routers import (
     advisory,
@@ -296,6 +300,8 @@ app.include_router(syndicate_honeypot.router)
 app.include_router(telephony_honeypot.router)
 app.include_router(sms_header_verifier.router)
 app.include_router(sms_header_verifier.sms_fusion_router)
+from app.routers.safety_cards import safety_rat_router
+app.include_router(safety_rat_router)
 app.include_router(extension_guardian.router)
 app.include_router(smishing_guard.router)
 app.include_router(shift_handover.router)

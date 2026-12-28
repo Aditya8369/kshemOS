@@ -38,6 +38,7 @@ from app.models import (
     Section102CrPCScheduleResponse,
 )
 from app.services.fraud_graph import analyze_money_laundering_network
+from app.services.velocity_smurf_detector import detect_micro_deposit_smurfing
 from app.services.mule_freeze import (
     HIGH_RISK_BORDER_AND_FRAUD_IFSC_CIRCLES,
     detect_mule_behavioral_archetypes,
@@ -383,6 +384,13 @@ def _reconstruct_with_clusters(
             betweenness_centrality=between_val,
         )
         detected_archetype_keys = [a["archetype_type"] for a in detected_archetype_objs]
+        smurf_burst = detect_micro_deposit_smurfing(
+            account_id=acc,
+            inflows=[t.dict() for t in inflow_txns[acc]],
+            outflows=[t.dict() for t in outflow_txns[acc]],
+        )
+        if smurf_burst["smurfing_burst_detected"] and "SMURFING_BURST" not in detected_archetype_keys:
+            detected_archetype_keys.append("SMURFING_BURST")
 
         # Node type classification
         if hop == 0:

@@ -504,3 +504,26 @@ class DPDPRetentionEnforcer:
 
 
 dpdp_retention_enforcer = DPDPRetentionEnforcer()
+
+# ---------------------------------------------------------------------------
+# Reversible PII Token Vault (Encrypted DEK Storage)
+# ---------------------------------------------------------------------------
+_TOKEN_VAULT_DEK: bytes = hashlib.sha256(b"kshemOS-dpdp-2023-token-vault-dek").digest()
+_TOKEN_VAULT_STORE: dict[str, str] = {}
+_TOKEN_VAULT_LOCK = threading.RLock()
+
+
+def store_pii_token_mapping(token: str, raw_value: str) -> None:
+    """Encrypt and store a deterministic PII token -> raw value mapping."""
+    encrypted = _encrypt_with_dek(_TOKEN_VAULT_DEK, raw_value)
+    with _TOKEN_VAULT_LOCK:
+        _TOKEN_VAULT_STORE[token] = encrypted
+
+
+def retrieve_pii_token_mapping(token: str) -> str | None:
+    """Decrypt and return the raw PII value for a token, if present."""
+    with _TOKEN_VAULT_LOCK:
+        encrypted = _TOKEN_VAULT_STORE.get(token)
+    if not encrypted:
+        return None
+    return _decrypt_with_dek(_TOKEN_VAULT_DEK, encrypted)
