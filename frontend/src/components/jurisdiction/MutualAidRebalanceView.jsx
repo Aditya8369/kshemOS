@@ -36,6 +36,15 @@ export default function MutualAidRebalanceView({ serviceAreas = [], incidents = 
   const [loading, setLoading] = useState(true);
   const [activeSection, setActiveSection] = useState('overview'); // overview, declarations, delegations, taskforces, audit
   const [sunsetLogs, setSunsetLogs] = useState([]);
+  const overdueDeclarations = useMemo(() => {
+    const now = Date.now();
+    return (data.declarations || []).filter(
+      (d) =>
+        d.status === 'active' &&
+        d.slaDeadlineMs &&
+        now > Number(d.slaDeadlineMs)
+    );
+  }, [data.declarations]);
 
   // Modals
   const [showDeclareModal, setShowDeclareModal] = useState(false);
@@ -303,6 +312,19 @@ export default function MutualAidRebalanceView({ serviceAreas = [], incidents = 
           <div className="text-[11px] text-[var(--mist)] mt-1">Multi-zone strike desks</div>
         </div>
       </div>
+
+      {/* SLA Breach Escalation Banner */}
+      {overdueDeclarations.length > 0 && (
+        <div
+          className="p-3 rounded-xl border border-rose-500/40 bg-rose-950/30 text-xs font-mono text-rose-200 flex items-center gap-2"
+          role="alert"
+        >
+          <AlertTriangle size={14} className="text-rose-400 shrink-0" />
+          <span>
+            {overdueDeclarations.length} mutual-aid declaration(s) past SLA deadline — fallback nodal station routing ready.
+          </span>
+        </div>
+      )}
 
       {/* Navigation Sub-Tabs */}
       <div className="flex border-b border-[var(--navy-line)] gap-2 overflow-x-auto text-xs">
