@@ -502,7 +502,7 @@ test('pending notes appear once and dependent edits retain the confirmed version
   assert.deepEqual(projected.notes, ['Field']);
   assert.equal(projected.version, 1);
   assert.deepEqual(base.notes, []);
-  await updateIncident(base.id, { status: 'resolved' }, 'backend', projected);
+  await updateIncident(base.id, { status: 'resolved', resolution_notes: 'Field investigation completed.' }, 'backend', projected);
   const [first, second] = getSyncQueue();
   assert.equal(second.baseVersion, 1);
   markQueueItemConflict(first.queueId, { serverIncident: { ...base, version: 2 } });

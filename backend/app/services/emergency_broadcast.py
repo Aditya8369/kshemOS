@@ -671,3 +671,105 @@ class EmergencyBroadcastEngine:
 
 # Global singleton instance
 default_broadcast_engine = EmergencyBroadcastEngine()
+
+
+# ---------------------------------------------------------------------------
+# Multi-Language Vernacular Scam Alert Card Generator (10 Indian Languages)
+# ---------------------------------------------------------------------------
+
+VERNACULAR_ALERT_TEMPLATES: Dict[str, Dict[str, str]] = {
+    "en": {
+        "language_name": "English",
+        "digital_arrest": "ALERT: Police/CBI NEVER conduct 'Digital Arrest' on video calls. Hang up immediately & dial 1930.",
+        "upi_collect": "ALERT: Never enter your UPI PIN to RECEIVE money or refunds. Dial 1930 if debited.",
+        "kyc_smishing": "ALERT: Banks never send bit.ly/tinyurl links for KYC. Report fraud immediately at 1930.",
+    },
+    "hi": {
+        "language_name": "हिन्दी (Hindi)",
+        "digital_arrest": "सावधान: पुलिस या CBI वीडियो कॉल पर कभी 'डिजिटल अरेस्ट' नहीं करती। तुरंत कॉल काटें और 1930 पर कॉल करें।",
+        "upi_collect": "सावधान: पैसे या रिफंड पाने के लिए कभी भी UPI पिन न डालें। धोखाधड़ी होने पर 1930 पर कॉल करें।",
+        "kyc_smishing": "सावधान: बैंक KYC के लिए कभी भी संदिग्ध लिंक नहीं भेजते। तुरंत 1930 पर शिकायत दर्ज करें।",
+    },
+    "mr": {
+        "language_name": "मराठी (Marathi)",
+        "digital_arrest": "सावधान: पोलीस किंवा CBI व्हिडिओ कॉलवर कधीही 'डिजिटल अरेस्ट' करत नाहीत. ताबडतोब कॉल बंद करा आणि 1930 वर संपर्क साधा.",
+        "upi_collect": "सावधान: पैसे किंवा रिफंड मिळवण्यासाठी कधीही UPI पिन टाकू नका. फसवणूक झाल्यास 1930 वर कॉल करा.",
+        "kyc_smishing": "सावधान: बँका KYC साठी संशयास्पद लिंक पाठवत नाहीत. त्वरित 1930 वर तक्रार नोंदवा.",
+    },
+    "ta": {
+        "language_name": "தமிழ் (Tamil)",
+        "digital_arrest": "எச்சரிக்கை: காவல்துறை/CBI வீடியோ காலில் 'டிஜிட்டல் கைது' செய்யாது. உடனே 1930-க்கு அழைக்கவும்.",
+        "upi_collect": "எச்சரிக்கை: பணம் பெற UPI பின் எண்ணை உள்ளிட வேண்டாம். புகாரளிக்க 1930-ஐ அழைக்கவும்.",
+        "kyc_smishing": "எச்சரிக்கை: KYC-க்கு வங்கிகள் குறுகிய இணைப்புகளை அனுப்பாது. 1930-ல் புகார் செய்யவும்.",
+    },
+    "te": {
+        "language_name": "తెలుగు (Telugu)",
+        "digital_arrest": "హెచ్చరిక: పోలీసులు/CBI వీడియో కాల్‌లో 'డిజిటల్ అరెస్ట్' చేయరు. వెంటనే 1930కు కాల్ చేయండి.",
+        "upi_collect": "హెచ్చరిక: డబ్బు పొందడానికి ఎప్పుడూ UPI పిన్ నమోదు చేయకండి. మోసం జరిగితే 1930కు కాల్ చేయండి.",
+        "kyc_smishing": "హెచ్చరిక: KYC కోసం బ్యాంకులు అనుమానాస్పద లింక్‌లు పంపవు. వెంటనే 1930లో ఫిర్యాదు చేయండి.",
+    },
+    "bn": {
+        "language_name": "বাংলা (Bengali)",
+        "digital_arrest": "সতর্কতা: পুলিশ বা সিবিআই ভিডিও কলে 'ডিজিটাল অ্যারেস্ট' করে না। অবিলম্বে ১৯৩০-এ কল করুন।",
+        "upi_collect": "সতর্কতা: টাকা বা রিফান্ড পেতে কখনোই UPI পিন দেবেন না। প্রতারণার শিকার হলে ১৯৩০-এ জানান।",
+        "kyc_smishing": "সতর্কতা: ব্যাংক KYC-র জন্য সন্দেহজনক লিংক পাঠায় না। দ্রুত ১৯৩০-এ অভিযোগ করুন।",
+    },
+    "gu": {
+        "language_name": "ગુજરાતી (Gujarati)",
+        "digital_arrest": "સાવધાન: પોલીસ/CBI વીડિયો કોલ પર 'ડિજિટલ અરેસ્ટ' કરતી નથી. તરત 1930 પર કોલ કરો.",
+        "upi_collect": "સાવધાન: પૈસા મેળવવા માટે ક્યારેય UPI પિન નાખશો નહીં. છેતરપિંડી થાય તો 1930 પર જાણ કરો.",
+        "kyc_smishing": "સાવધાન: બેંકો KYC માટે શંકાસ્પદ લિંક મોકલતી નથી. તાત્કાલિક 1930 પર ફરિયાદ કરો.",
+    },
+    "kn": {
+        "language_name": "ಕನ್ನಡ (Kannada)",
+        "digital_arrest": "ಎಚ್ಚರಿಕೆ: ಪೊಲೀಸ್/CBI ವೀಡಿಯೋ ಕರೆಯಲ್ಲಿ 'ಡಿಜಿಟಲ್ ಅರೆಸ್ಟ್' ಮಾಡುವುದಿಲ್ಲ. ತಕ್ಷಣ 1930ಕ್ಕೆ ಕರೆ ಮಾಡಿ.",
+        "upi_collect": "ಎಚ್ಚರಿಕೆ: ಹಣ ಪಡೆಯಲು ಎಂದಿಗೂ UPI ಪಿನ್ ನಮೂದಿಸಬೇಡಿ. ವಂಚನೆ ಆದಲ್ಲಿ 1930ಕ್ಕೆ ಕರೆ ಮಾಡಿ.",
+        "kyc_smishing": "ಎಚ್ಚರಿಕೆ: ಬ್ಯಾಂಕ್‌ಗಳು KYC ಗಾಗಿ ಅನುಮಾನಾಸ್ಪದ ಲಿಂಕ್ ಕಳುಹಿಸುವುದಿಲ್ಲ. 1930ಕ್ಕೆ ದೂರು ನೀಡಿ.",
+    },
+    "ml": {
+        "language_name": "മലയാളം (Malayalam)",
+        "digital_arrest": "ജാഗ്രത: പോലീസ്/CBI വീഡിയോ കോളിൽ 'ഡിജിറ്റൽ അറസ്റ്റ്' നടത്താറില്ല. ഉടൻ 1930-ൽ വിളിക്കുക.",
+        "upi_collect": "ജാഗ്രത: പണം ലഭിക്കാൻ ഒരിക്കലും UPI പിൻ നൽകരുത്. തട്ടിപ്പ് നടന്നാൽ 1930-ൽ അറിയിക്കുക.",
+        "kyc_smishing": "ജാഗ്രത: KYC-യ്ക്കായി ബാങ്കുകൾ സംശയാസ്പദമായ ലിങ്കുകൾ അയക്കില്ല. 1930-ൽ പരാതിപ്പെടുക.",
+    },
+    "pa": {
+        "language_name": "ਪੰਜਾਬੀ (Punjabi)",
+        "digital_arrest": "ਸਾਵਧਾਨ: ਪੁਲਿਸ/CBI ਵੀਡੀਓ ਕਾਲ 'ਤੇ 'ਡਿਜੀਟਲ ਅਰੈਸਟ' ਨਹੀਂ ਕਰਦੀ। ਤੁਰੰਤ 1930 'ਤੇ ਕਾਲ ਕਰੋ।",
+        "upi_collect": "ਸਾਵਧਾਨ: ਪੈਸੇ ਪ੍ਰਾਪਤ ਕਰਨ ਲਈ ਕਦੇ ਵੀ UPI ਪਿੰਨ ਨਾ ਪਾਓ। ਧੋਖਾਧੜੀ ਹੋਣ 'ਤੇ 1930 'ਤੇ ਸ਼ਿਕਾਇਤ ਕਰੋ।",
+        "kyc_smishing": "ਸਾਵਧਾਨ: ਬੈਂਕ KYC ਲਈ ਸ਼ੱਕੀ ਲਿੰਕ ਨਹੀਂ ਭੇਜਦੇ। ਤੁਰੰਤ 1930 'ਤੇ ਕਾਲ ਕਰੋ।",
+    },
+}
+
+
+def generate_vernacular_alert_card(
+    scam_category: str = "digital_arrest",
+    language_code: str = "hi",
+) -> Dict[str, Any]:
+    """
+    Generate a localized citizen scam alert card with helpline 1930 and
+    a printable SVG card.
+    """
+    lang = (language_code or "en").strip().lower()
+    cat = (scam_category or "digital_arrest").strip().lower()
+    lang_pack = VERNACULAR_ALERT_TEMPLATES.get(lang, VERNACULAR_ALERT_TEMPLATES["en"])
+    localized_text = lang_pack.get(cat, lang_pack["digital_arrest"])
+
+    svg_card = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" viewBox="0 0 640 320">'
+        '<rect width="640" height="320" rx="20" fill="#0f172a"/>'
+        '<rect x="16" y="16" width="608" height="288" rx="14" fill="#1e293b" stroke="#f59e0b" stroke-width="2"/>'
+        '<text x="36" y="56" fill="#fbbf24" font-family="sans-serif" font-size="16" font-weight="bold">KSHEMOS CITIZEN CYBER SAFETY ALERT // HELPLINE 1930</text>'
+        f'<text x="36" y="96" fill="#94a3b8" font-family="monospace" font-size="13">Category: {cat.upper()} | Language: {lang_pack["language_name"]}</text>'
+        f'<foreignObject x="36" y="116" width="568" height="120"><div xmlns="http://www.w3.org/1999/xhtml" style="color:#f8fafc;font-family:sans-serif;font-size:18px;line-height:1.5;font-weight:600;">{localized_text}</div></foreignObject>'
+        '<text x="36" y="276" fill="#34d399" font-family="monospace" font-size="14" font-weight="bold">Dial 1930 or report at cybercrime.gov.in (I4C)</text>'
+        '</svg>'
+    )
+
+    return {
+        "scam_category": cat,
+        "language_code": lang,
+        "language_name": lang_pack["language_name"],
+        "localized_text": localized_text,
+        "helpline": "1930",
+        "svg_card": svg_card,
+    }

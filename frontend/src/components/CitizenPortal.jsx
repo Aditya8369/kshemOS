@@ -3,6 +3,15 @@ import { Loader2, CheckCircle2 } from 'lucide-react';
 
 import RiskGauge from './RiskGauge';
 import { validateCitizenReport } from '../citizenReportValidation.js';
+import {
+  formatReportReceiptText,
+  getReportReceiptFilename,
+} from '../reportReceiptFormatter.js';
+import {
+  clearScamCheckHistory,
+  loadScamCheckHistory,
+  recordScamCheckSummary,
+} from '../scamCheckHistory.js';
 
 import { REGIONS } from '../incidentDashboard';
 import { loadJson, saveJson, deleteJson } from '../secureDraftStore.js';
@@ -79,6 +88,7 @@ function ScamCheck() {
   const [transcript, setTranscript] = useState(SAMPLE_TRANSCRIPT);
   const [claim, setClaim] = useState('CBI officer');
   const [result, setResult] = useState(null);
+  const [checkHistory, setCheckHistory] = useState(() => loadScamCheckHistory());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -107,6 +117,7 @@ function ScamCheck() {
       });
 
       setResult(res);
+      setCheckHistory((prev) => recordScamCheckSummary(prev, res, claim));
       await deleteJson(INCIDENT_DRAFT_KEY);
     } catch (e) {
       setError(e.message || 'Unable to analyze this call.');
@@ -122,7 +133,7 @@ function ScamCheck() {
     >
       <p className="text-sm text-[var(--ink-text)]/70 mb-3">
         Paste the call transcript (or what you remember of it). We'll score
-        it in real time â€” this never asks you for an OTP, password, or bank
+        it in real time — this never asks you for an OTP, password, or bank
         details.
       </p>
 
@@ -176,7 +187,7 @@ function ScamCheck() {
         {loading ? (
           <>
             <Loader2 className="w-4 h-4 animate-spin text-white" aria-hidden="true" />
-            <span>Analyzingâ€¦</span>
+            <span>Analyzing…</span>
           </>
         ) : (
           <span>Check this call</span>
@@ -219,7 +230,7 @@ function ScamCheck() {
                   <ul className="space-y-1 text-[var(--ink-text)]/80">
                     {(result.matched_patterns || []).map((p) => (
                       <li key={p} className="text-sm">
-                        â€¢ {p}
+                        • {p}
                       </li>
                     ))}
                   </ul>
@@ -253,6 +264,45 @@ function ScamCheck() {
             </div>
           </div>
         </div>
+      )}
+
+      {checkHistory.length > 0 && (
+        <details className="mt-4 rounded-xl border border-[var(--paper-line)] bg-[var(--paper)] p-3 text-xs">
+          <summary className="cursor-pointer font-semibold text-[var(--ink)]">
+            Recent checks ({checkHistory.length})
+          </summary>
+          <div className="mt-2 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--ink-text)]/70">
+              <span>Stored locally in this browser (scores only — never transcripts or personal details).</span>
+              <button
+                type="button"
+                onClick={() => setCheckHistory(clearScamCheckHistory())}
+                className="rounded-lg border border-[var(--paper-line)] bg-white px-2.5 py-1 font-semibold text-[var(--alert)] hover:bg-red-50"
+              >
+                Clear history
+              </button>
+            </div>
+            <ul className="space-y-1.5">
+              {checkHistory.map((entry) => (
+                <li
+                  key={entry.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--paper-line)] bg-white px-3 py-2"
+                >
+                  <span className="font-semibold text-[var(--ink)]">{entry.claimLabel}</span>
+                  <span className="font-mono uppercase text-[var(--saffron)]">
+                    {entry.riskScore}/100 ({entry.riskBand})
+                  </span>
+                  <span className="text-[var(--ink-text)]/60">
+                    {entry.matchedCount} signals
+                  </span>
+                  <span className="text-[var(--ink-text)]/50">
+                    {new Date(entry.checkedAt).toLocaleString()}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
       )}
     </SectionCard>
   );
@@ -351,7 +401,7 @@ function CurrencyScanner() {
             {loading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin text-white" aria-hidden="true" />
-                <span>Scanningâ€¦</span>
+                <span>Scanning…</span>
               </>
             ) : (
               <span>Scan note</span>
@@ -511,7 +561,7 @@ function Assistant() {
           {loading ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin text-white" aria-hidden="true" />
-              <span>Askingâ€¦</span>
+              <span>Asking…</span>
             </>
           ) : (
             <span>Ask</span>
@@ -711,6 +761,29 @@ function ReportForm({ addReport }) {
     URL.revokeObjectURL(url);
   }
 
+  async function copyReportSummary() {
+    const summary = formatReportReceiptText(result, { region, category });
+    if (!summary) return;
+    try {
+      await navigator.clipboard.writeText(summary);
+      setReferenceStatus('Copied!');
+    } catch {
+      setReferenceStatus('Unable to copy summary. Please select and copy it manually.');
+    }
+  }
+
+  function downloadReportSummary() {
+    const summary = formatReportReceiptText(result, { region, category });
+    if (!summary) return;
+    const file = new Blob([summary], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = getReportReceiptFilename(result?.report_id);
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <SectionCard eyebrow="Zero-Click Reporting" title="File a report">
       <div className="grid sm:grid-cols-2 gap-3 mb-2">
@@ -753,7 +826,7 @@ function ReportForm({ addReport }) {
         Discard saved draft
       </button>
      <button type="button" onClick={submit} disabled={loading} aria-busy={loading} aria-label={loading ? 'Submitting citizen report...' : 'Submit citizen report'} className="mt-2 bg-[var(--saffron)] hover:opacity-90 text-white rounded-full px-5 py-2.5 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer min-h-[44px] inline-flex items-center justify-center gap-2 focus-visible:ring-2 focus-visible:ring-[var(--ink)] transition-all">
-        {loading ? <><Loader2 className="w-4 h-4 animate-spin text-white" aria-hidden="true" /><span>Submittingâ€¦</span></> : <span>Submit report</span>}
+        {loading ? <><Loader2 className="w-4 h-4 animate-spin text-white" aria-hidden="true" /><span>Submitting…</span></> : <span>Submit report</span>}
       </button>
 
       {error && (
@@ -776,13 +849,15 @@ function ReportForm({ addReport }) {
           {result.report_id && <div className="flex flex-wrap gap-2">
             <button type="button" onClick={copyReportReference} className="rounded-lg border border-green-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-green-100">Copy reference</button>
             <button type="button" onClick={downloadReportReference} className="rounded-lg border border-green-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-green-100">Download reference</button>
+            <button type="button" onClick={copyReportSummary} className="rounded-lg border border-green-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-green-100">Copy summary</button>
+            <button type="button" onClick={downloadReportSummary} className="rounded-lg border border-green-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-green-100">Download .txt</button>
           </div>}
           {referenceStatus && <p className="text-xs text-[var(--safe)] font-semibold">{referenceStatus}</p>}
           <p className="text-sm">{result.acknowledgement}</p>
           <div className="bg-white/80 rounded-lg p-3 border border-green-200 text-xs text-green-900 space-y-1">
             <p className="font-semibold uppercase tracking-wider text-green-800">Next Steps &amp; Evidence Preservation:</p>
-            <p>â€¢ Please securely preserve all digital evidence (screenshots, call recordings, transaction references). Do not delete files.</p>
-            <p>â€¢ Keep your Case Reference ID confidential and present it during cyber cell follow-ups or helpline (1930) inquiries.</p>
+            <p>• Please securely preserve all digital evidence (screenshots, call recordings, transaction references). Do not delete files.</p>
+            <p>• Keep your Case Reference ID confidential and present it during cyber cell follow-ups or helpline (1930) inquiries.</p>
           </div>
           {result.incident_id && <p className="text-xs text-[var(--ink-text)]/70">Logged as incident <span className="font-mono">{result.incident_id}</span> for the {region} cyber desk.</p>}
           {result.incident_error && <p className="text-xs text-[var(--alert)]">Your report was saved, but it could not be sent to the cyber desk queue: {result.incident_error}</p>}
@@ -853,7 +928,7 @@ function ReportHistory({ reports }) {
                 <p className="break-all">Reference {report.report_id}</p>
                 <ol className="space-y-1 pt-2">
                   {report.timeline?.map(({ status, at }) => (
-                    <li key={status}>{REPORT_STATUS[status]} Â· {new Date(at).toLocaleString()}</li>
+                    <li key={status}>{REPORT_STATUS[status]} · {new Date(at).toLocaleString()}</li>
                   ))}
                 </ol>
               </details>
@@ -940,7 +1015,7 @@ export default function CitizenPortal({ setActiveView }) {
         </h1>
 
         <p className="text-sm sm:text-base text-[var(--ink-text)]/75 mt-1 max-w-2xl leading-relaxed">
-          Check a call, a note, or a payment request â€” before you act on it,
+          Check a call, a note, or a payment request — before you act on it,
           not after.
         </p>
       </div>
@@ -955,7 +1030,7 @@ export default function CitizenPortal({ setActiveView }) {
         <div className="bg-gradient-to-r from-red-500/10 via-amber-500/10 to-transparent border border-red-200 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
-              ðŸ›¡ï¸
+              🛡️
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -984,7 +1059,7 @@ export default function CitizenPortal({ setActiveView }) {
         <div className="bg-gradient-to-r from-amber-500/10 via-orange-500/10 to-transparent border border-amber-200 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
-              ðŸ“¢
+              📢
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -1013,7 +1088,7 @@ export default function CitizenPortal({ setActiveView }) {
         <div className="bg-gradient-to-r from-red-600/10 via-amber-500/10 to-transparent border border-red-300 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
-              âš¡
+              ⚡
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -1042,7 +1117,7 @@ export default function CitizenPortal({ setActiveView }) {
         <div className="bg-gradient-to-r from-emerald-500/10 via-teal-500/10 to-transparent border border-emerald-200 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
-              ðŸŒ
+              🌐
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -1071,7 +1146,7 @@ export default function CitizenPortal({ setActiveView }) {
         <div className="bg-gradient-to-r from-indigo-500/10 via-purple-500/10 to-transparent border border-indigo-200 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
-              ðŸŽ™ï¸
+              🎙️
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">
@@ -1100,7 +1175,7 @@ export default function CitizenPortal({ setActiveView }) {
         <div className="bg-gradient-to-r from-blue-500/10 via-indigo-500/10 to-transparent border border-blue-200 rounded-2xl p-5 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
             <div className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm font-bold text-lg">
-              ðŸŒ
+              🌐
             </div>
             <div>
               <div className="flex items-center gap-2 flex-wrap">

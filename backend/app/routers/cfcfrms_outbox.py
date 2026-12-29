@@ -23,12 +23,15 @@ def submit_to_cfcfrms_outbox(
     principal: Principal = Depends(get_current_principal),
 ) -> dict:
     """Idempotently enqueue and dispatch a 1930 CFCFRMS submission."""
-    return _outbox.submit_or_deduplicate(
-        incident_id=req.incident_id,
-        utr_number=req.utr_number,
-        beneficiary_ifsc=req.beneficiary_ifsc,
-        payload=req.payload,
-    )
+    try:
+        return _outbox.submit_or_deduplicate(
+            incident_id=req.incident_id,
+            utr_number=req.utr_number,
+            beneficiary_ifsc=req.beneficiary_ifsc,
+            payload=req.payload,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/dlq")
@@ -51,6 +54,8 @@ def replay_cfcfrms_dlq(
         return _outbox.replay_dlq_item(outbox_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/circuit-status")

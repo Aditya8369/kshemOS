@@ -65,7 +65,7 @@ export const DEFAULT_SAMPLE_UPLOAD_LINKS = [
     status: 'active',
     requires_passcode: true,
     passcode: '7492',
-    passcode_hint: 'Passcode required (last 2 digits: â€¢â€¢92)',
+    passcode_hint: 'Passcode required (last 2 digits: ••92)',
     created_by_badge: 'DSP-VERMA-1011',
     officer_name: 'DSP Ananya Verma',
     recipient_email: 'complainant.delhi@example.org',
@@ -113,35 +113,35 @@ export const DEFAULT_RETENTION_POLICIES = [
   {
     category: 'digital_arrest',
     retention_days: 1825, // 5 years
-    statutory_reference: 'BNS Â§ 318 / IT Act Â§ 66D Organized Cyber Syndicate Investigation',
+    statutory_reference: 'BNS § 318 / IT Act § 66D Organized Cyber Syndicate Investigation',
     auto_purge_allowed: false,
     description: '5-year statutory hold for digital-arrest syndicate evidence and audio intercepts.',
   },
   {
     category: 'financial_fraud',
     retention_days: 1095, // 3 years
-    statutory_reference: 'Prevention of Money Laundering Act Â§ 12 / RBI Cyber Framework',
+    statutory_reference: 'Prevention of Money Laundering Act § 12 / RBI Cyber Framework',
     auto_purge_allowed: true,
     description: '3-year mandatory preservation for UPI mule transactions and bank slips.',
   },
   {
     category: 'counterfeit_currency',
     retention_days: 2555, // 7 years
-    statutory_reference: 'BNS Â§ 178-182 Counterfeit Currency / RBI Note Forgery Directives',
+    statutory_reference: 'BNS § 178-182 Counterfeit Currency / RBI Note Forgery Directives',
     auto_purge_allowed: false,
     description: '7-year preservation for physical & digital currency scans and optical analyses.',
   },
   {
     category: 'identity_theft',
     retention_days: 1095, // 3 years
-    statutory_reference: 'IT Act Â§ 66C Impersonation & Aadhaar/PAN Identity Compromise',
+    statutory_reference: 'IT Act § 66C Impersonation & Aadhaar/PAN Identity Compromise',
     auto_purge_allowed: true,
     description: '3-year preservation for forged KYC credentials and identity leaks.',
   },
   {
     category: 'cyber_extortion',
     retention_days: 1825, // 5 years
-    statutory_reference: 'BNS Â§ 308 Extortion via Electronic Channels',
+    statutory_reference: 'BNS § 308 Extortion via Electronic Channels',
     auto_purge_allowed: false,
     description: '5-year statutory retention for ransomware messages and threat logs.',
   },
@@ -757,7 +757,7 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
         `CERTIFICATE OF EVIDENCE INTEGRITY: I hereby certify that the ${items.length} ` +
         `digital evidence item(s) in this archive were ingested, hashed via SHA-256, and timestamped ` +
         `under RFC 3161 by the KshemOS Vault Authority. The chain of custody is unbroken and ` +
-        `satisfies the requirements of Section 65B of the Indian Evidence Act / BSA Â§ 63.`,
+        `satisfies the requirements of Section 65B of the Indian Evidence Act / BSA § 63.`,
       export_format: 'court_package_v1',
     };
   }
@@ -817,7 +817,7 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
       status: 'active',
       requires_passcode: requiresPasscode,
       passcode,
-      passcode_hint: passcode ? `Passcode required (last 2 digits: â€¢â€¢${passcode.slice(-2)})` : null,
+      passcode_hint: passcode ? `Passcode required (last 2 digits: ••${passcode.slice(-2)})` : null,
       created_by_badge: data.created_by_badge || 'OFF-DESK-01',
       officer_name: data.officer_name || 'Investigating Officer',
       recipient_email: data.recipient_email || null,
@@ -1072,7 +1072,7 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
     upgraded.queued_for_tsa_uplink = false;
     upgraded.verification_status = 'VERIFIED_VALID';
     item.rfc3161_token = upgraded;
-    // Persist like toggleLegalHold â€” getEvidenceItem returns a fresh parse,
+    // Persist like toggleLegalHold — getEvidenceItem returns a fresh parse,
     // so mutating it alone loses the binding on the next read.
     write(EVIDENCE_STORE_KEY, items);
 

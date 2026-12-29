@@ -1557,118 +1557,26 @@ def update_incident_idempotent_authorized(
     """Authorize an incident update before applying its idempotent mutation."""
     from fastapi import HTTPException
     from app.security import has_permission, require_incident_scope
- feat/733-resolution-quality-review
-        _incident_id_counter = itertools.count(1)
 
+    if not has_permission(principal, "incidents", "update"):
+        raise HTTPException(status_code=403, detail="Access forbidden")
 
-# ---------- Incident Resolution Quality Reviews ----------
-
-def submit_resolution_review(
-    incident_id: str,
-    *,
-    reviewer_id: str,
-    decision: str,
-    documentation_rating: int,
-    feedback: str,
-) -> dict[str, Any] | None:
-    import copy
-    import uuid
-    from datetime import datetime, timezone
-
-    reviewer_id = reviewer_id.strip()
-    feedback = feedback.strip()
-
-    if not reviewer_id:
-        raise ValueError("Reviewer identity is required")
-    if decision not in {"approved", "rejected"}:
-        raise ValueError("Decision must be approved or rejected")
-    if not isinstance(documentation_rating, int) or isinstance(documentation_rating, bool) or not 1 <= documentation_rating <= 5:
-        raise ValueError("Documentation rating must be between 1 and 5")
-    if not feedback or len(feedback) > 2000:
-        raise ValueError("Feedback must contain 1 to 2000 characters")
-
-    with _lock:
-        incident = _incidents.get(incident_id)
-        if incident is None:
-            return None
-
-        if incident.get("status") != "resolved" or incident.get("resolved_at") is None:
-            raise ValueError("Only resolved incidents can be reviewed")
-
-        review = {
-            "review_id": str(uuid.uuid4()),
-            "incident_id": incident_id,
-            "reviewer_id": reviewer_id,
-            "decision": decision,
-            "documentation_rating": documentation_rating,
-            "feedback": feedback,
-            "reviewed_at": datetime.now(timezone.utc).isoformat(),
-        }
-
-        incident.setdefault("resolution_reviews", []).append(review)
-        incident["resolution_review_status"] = decision
-        incident["updated_at"] = int(datetime.now(timezone.utc).timestamp())
-        incident["version"] = incident.get("version", 0) + 1
-
-        return copy.deepcopy(review)
-
-
-def get_incomplete_resolution_reviews() -> list[dict[str, Any]]:
-    import copy
-
-    with _lock:
-        return [
-            copy.deepcopy(incident)
-            for incident in _incidents.values()
-            if incident.get("status") == "resolved"
-            and (
-                not incident.get("resolution_reviews")
-                or incident.get("resolution_review_status") == "rejected"
-                or any(
-                    review.get("documentation_rating", 5) < 3
-                    for review in incident.get("resolution_reviews", [])
-                )
-            )
-        ]
-
-
-def get_resolution_review_statistics() -> dict[str, Any]:
-    with _lock:
-        resolved = [
-            incident for incident in _incidents.values()
-            if incident.get("status") == "resolved"
-        ]
-
-        reviews = [
-            review
-            for incident in resolved
-            for review in incident.get("resolution_reviews", [])
-        ]
-
-        ratings = [
-            review["documentation_rating"]
-            for review in reviews
-            if isinstance(review.get("documentation_rating"), int)
-        ]
-
-        approved = sum(review.get("decision") == "approved" for review in reviews)
-        rejected = sum(review.get("decision") == "rejected" for review in reviews)
-
+    current = get_incident(incident_id)
+    if current is None:
         return {
-            "resolved_incidents": len(resolved),
-            "total_reviews": len(reviews),
-            "approved_reviews": approved,
-            "rejected_reviews": rejected,
-            "unreviewed_incidents": sum(
-                not incident.get("resolution_reviews")
-                for incident in resolved
-            ),
-            "average_documentation_rating": (
-                round(sum(ratings) / len(ratings), 2) if ratings else None
-            ),
+            "status": "failed",
+            "incident": None,
+            "server_incident": None,
+            "conflicting_fields": None,
+            "error": f"Incident {incident_id} not found on server",
+            "replayed": False,
         }
 
+    require_incident_scope(principal, current)
+    if force and principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Forced version overrides are not permitted")
 
+ feat/725-analyst-collaboration-notes
  feat/725-analyst-collaboration-notes
  feat/725-analyst-collaboration-notes
 
@@ -1676,6 +1584,17 @@ feat/732-analyst-shift-handover
 
         _incident_id_counter = itertools.count(1)
 
+    return update_incident_idempotent(
+        incident_id,
+        changes,
+        subject=subject or principal.subject,
+        operation_id=operation_id,
+        expected_version=expected_version,
+        force=force,
+        now=now,
+    )
+
+
 
 # ---------- Incident Resolution Quality Reviews ----------
 
@@ -1723,7 +1642,7 @@ def submit_resolution_review(
 
         incident.setdefault("resolution_reviews", []).append(review)
         incident["resolution_review_status"] = decision
-        incident["updated_at"] = int(datetime.now(timezone.utc).timestamp())
+        incident["updated_at"] = _now_ms()
         incident["version"] = incident.get("version", 0) + 1
 
         return copy.deepcopy(review)
@@ -1890,6 +1809,7 @@ def get_shift_handovers(analyst_id: str) -> list[dict[str, Any]]:
                 or item["incoming_analyst"] == analyst_id
             )
         ])
+ feat/725-analyst-collaboration-notes
 
  feat/725-analyst-collaboration-notes
 # ---------- Analyst Collaboration Notes (Issue #725) ----------
@@ -2017,4 +1937,5 @@ def update_collaboration_note(
         force=force,
         now=now,
     )
+
 

@@ -47,3 +47,22 @@ test("handles missing incident fields", () => {
     "Incident ID,Category,Severity,Status,Region,Assigned Officer\r\n,,,,,\r\n"
   );
 });
+
+test("neutralizes formula-like string values", () => {
+  const csv = incidentsToCsv([{
+    id: "=2+2",
+    category: "+Fire",
+    severity: "-High",
+    status: "@new",
+    region: "\tCentral Zone",
+    assigned_to: "Officer A",
+  }]);
+
+  assert.match(csv, /'=2\+2,'\+Fire,'-High,'@new,'\tCentral Zone,Officer A/);
+});
+
+test("does not prefix numeric values", () => {
+  const csv = incidentsToCsv([{ id: -42 }]);
+
+  assert.match(csv, /\r\n-42,,,,,\r\n$/);
+});

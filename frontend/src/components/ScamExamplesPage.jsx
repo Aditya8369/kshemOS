@@ -17,8 +17,16 @@ import {
   LayoutGrid,
   PhoneCall,
   ExternalLink,
-  Info
+  Info,
+  Bookmark
 } from 'lucide-react';
+import {
+  SCAM_EXAMPLES_BOOKMARKS_KEY,
+  loadBookmarks,
+  saveBookmarks,
+  toggleBookmark,
+  filterBookmarkedItems
+} from '../safetyBookmarks';
 import {
   SCAM_EXAMPLES,
   COMPARISON_PAIRS,
@@ -35,17 +43,28 @@ export default function ScamExamplesPage({ setActiveView }) {
   const [copiedId, setCopiedId] = useState(null);
   const [focusedPairId, setFocusedPairId] = useState(null);
   const [customExamples, setCustomExamples] = useState(() => loadCustomDataset());
+  const [savedIds, setSavedIds] = useState(() => loadBookmarks(SCAM_EXAMPLES_BOOKMARKS_KEY));
+  const [showSavedOnly, setShowSavedOnly] = useState(false);
   const allExamples = useMemo(() => [...SCAM_EXAMPLES, ...customExamples], [customExamples]);
+
+  function handleToggleBookmark(id) {
+    setSavedIds((prev) => {
+      const next = toggleBookmark(prev, id);
+      saveBookmarks(SCAM_EXAMPLES_BOOKMARKS_KEY, next);
+      return next;
+    });
+  }
 
   const categories = useMemo(() => getUniqueCategories(allExamples), [allExamples]);
 
   const filteredExamples = useMemo(() => {
-    return filterExamples(allExamples, {
+    const matched = filterExamples(allExamples, {
       type: typeFilter,
       category: selectedCategory,
       searchTerm: searchQuery
     });
-  }, [allExamples, typeFilter, selectedCategory, searchQuery]);
+    return showSavedOnly ? filterBookmarkedItems(matched, savedIds) : matched;
+  }, [allExamples, typeFilter, selectedCategory, searchQuery, showSavedOnly, savedIds]);
 
   const resolvedPairs = useMemo(() => {
     const pairs = getResolvedComparisonPairs(COMPARISON_PAIRS, allExamples);
@@ -210,6 +229,19 @@ export default function ScamExamplesPage({ setActiveView }) {
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                 <span>Benign Communications ({counts.benign})</span>
               </button>
+              <button
+                type="button"
+                aria-pressed={showSavedOnly}
+                onClick={() => setShowSavedOnly((prev) => !prev)}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
+                  showSavedOnly
+                    ? 'bg-[var(--saffron)] text-white border-[var(--saffron)] shadow-xs'
+                    : 'bg-white/60 text-[var(--ink-text)]/70 border-transparent hover:bg-white'
+                }`}
+              >
+                <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Saved ({savedIds.length})</span>
+              </button>
             </div>
           )}
         </div>
@@ -270,6 +302,7 @@ export default function ScamExamplesPage({ setActiveView }) {
                   setSearchQuery('');
                   setSelectedCategory('all');
                   setTypeFilter('all');
+                  setShowSavedOnly(false);
                 }}
                 className="mt-4 rounded-full bg-[var(--paper)] border border-[var(--paper-line)] px-4 py-2 text-xs font-semibold hover:border-[var(--saffron)]"
               >
@@ -286,6 +319,8 @@ export default function ScamExamplesPage({ setActiveView }) {
                   onCopy={handleCopyScript}
                   onTryInDemo={handleTryInDemo}
                   onJumpToPair={handleJumpToPair}
+                  isBookmarked={savedIds.includes(String(example.id))}
+                  onToggleBookmark={handleToggleBookmark}
                 />
               ))}
             </div>
@@ -360,7 +395,7 @@ export default function ScamExamplesPage({ setActiveView }) {
  * Standard Example Card Component
  * Formats Title, Scenario, Warning Signs / Verification Indicators, and Safe Response consistently.
  */
-function ExampleCard({ example, copiedId, onCopy, onTryInDemo, onJumpToPair }) {
+function ExampleCard({ example, copiedId, onCopy, onTryInDemo, onJumpToPair, isBookmarked = false, onToggleBookmark = () => {} }) {
   const isSuspicious = example.type === 'suspicious';
 
   return (
@@ -395,8 +430,23 @@ function ExampleCard({ example, copiedId, onCopy, onTryInDemo, onJumpToPair }) {
             )}
           </div>
 
-          <div className="text-[11px] font-mono uppercase text-[var(--ink-text)]/50 tracking-wide truncate">
-            {example.category}
+          <div className="flex items-center gap-2">
+            <div className="text-[11px] font-mono uppercase text-[var(--ink-text)]/50 tracking-wide truncate">
+              {example.category}
+            </div>
+            <button
+              type="button"
+              aria-pressed={isBookmarked}
+              onClick={() => onToggleBookmark(example.id)}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors ${
+                isBookmarked
+                  ? 'border-[var(--saffron)] bg-orange-50 text-[var(--saffron)]'
+                  : 'border-[var(--paper-line)] bg-white text-[var(--ink-text)]/70 hover:border-[var(--saffron)]'
+              }`}
+            >
+              <Bookmark className="w-3 h-3" aria-hidden="true" />
+              <span>{isBookmarked ? 'Saved' : 'Save'}</span>
+            </button>
           </div>
         </div>
 

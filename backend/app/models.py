@@ -289,8 +289,10 @@ class Incident(BaseModel):
     resolved_at: Optional[int]
  feat/725-analyst-collaboration-notes
  feat/725-analyst-collaboration-notes
+ feat/725-analyst-collaboration-notes
     resolution_review_status: str = "not_reviewed"
     resolution_reviews: list[dict] = []
+
 
 
     resolution_review_status: str = "not_reviewed"
@@ -2544,6 +2546,8 @@ class FreezeStatsResponse(BaseModel):
  feat/725-analyst-collaboration-notes
 
 
+
+
 # ---------- Incident Resolution Quality Reviews ----------
 
 class ResolutionReviewRequest(BaseModel):
@@ -2553,6 +2557,8 @@ class ResolutionReviewRequest(BaseModel):
 
  feat/725-analyst-collaboration-notes
  feat/725-analyst-collaboration-notes
+ feat/725-analyst-collaboration-notes
+
      # ============================================================
 
 # ============================================================
@@ -4060,8 +4066,5 @@ class PhishHeuristicEvaluationResponse(BaseModel):
     killswitch_deep_link: str
  feat/725-analyst-collaboration-notes
  feat/725-analyst-collaboration-notes
-
-
-
 
 
