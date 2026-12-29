@@ -69,7 +69,7 @@ def append_audit_event(
 
 @router.get("/verify")
 def verify_audit_ledger(
-    from_sequence_id: int = 1,
+    from_sequence_id: int = Query(default=1, ge=1),
     principal: Principal = Depends(
         require_principal_roles("supervisor", "commander", "command_officer", "admin", "officer", "responder")
     ),
@@ -114,8 +114,8 @@ def export_audit_integrity_report(
 
 @router.get("/checkpoints/verify")
 def verify_audit_checkpoint_range(
-    from_sequence_id: int = Query(default=1),
-    to_sequence_id: int | None = Query(default=None),
+    from_sequence_id: int = Query(default=1, ge=1),
+    to_sequence_id: int | None = Query(default=None, ge=1),
     principal: Principal = Depends(
         require_principal_roles("supervisor", "commander", "command_officer", "admin", "officer", "responder")
     ),
@@ -149,8 +149,8 @@ def verify_audit_checkpoint_range(
 @router.get("/events/{event_id}/merkle-proof")
 def export_event_merkle_proof(
     event_id: str,
-    from_sequence_id: int = Query(default=1),
-    to_sequence_id: int | None = Query(default=None),
+    from_sequence_id: int = Query(default=1, ge=1),
+    to_sequence_id: int | None = Query(default=None, ge=1),
     principal: Principal = Depends(
         require_principal_roles("supervisor", "commander", "command_officer", "admin", "officer", "responder")
     ),
