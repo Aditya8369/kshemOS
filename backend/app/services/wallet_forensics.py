@@ -63,11 +63,68 @@ CROSS_CHAIN_HOP_CUES = [
     "eth to btc",
     "erc20 to trc20",
     "trc20 to erc20",
-    "changeNow",
+    "changenow",
     "fixedfloat",
     "sideshift",
     "cross-chain",
 ]
+
+_BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+_BECH32_CONST = 1
+_BECH32M_CONST = 0x2BC830A3
+
+
+def _bech32_polymod(values: list[int]) -> int:
+    generator = [0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3]
+    chk = 1
+    for value in values:
+        top = chk >> 25
+        chk = (chk & 0x1FFFFFF) << 5 ^ value
+        for i in range(5):
+            chk ^= generator[i] if ((top >> i) & 1) else 0
+    return chk
+
+
+def _bech32_hrp_expand(hrp: str) -> list[int]:
+    return [ord(x) >> 5 for x in hrp] + [0] + [ord(x) & 31 for x in hrp]
+
+
+def _verify_bech32_checksum(address: str) -> str:
+    if not isinstance(address, str):
+        return "invalid_bech32_checksum"
+    if address != address.lower() and address != address.upper():
+        return "invalid_bech32_mixed_case"
+    lowered = address.lower()
+    pos = lowered.rfind("1")
+    if pos < 1 or pos + 7 > len(lowered):
+        return "invalid_bech32_checksum"
+    hrp = lowered[:pos]
+    data_part = lowered[pos + 1 :]
+    try:
+        data = [_BECH32_CHARSET.index(c) for c in data_part]
+    except ValueError:
+        return "invalid_bech32_checksum"
+    const = _bech32_polymod(_bech32_hrp_expand(hrp) + data)
+    if const == _BECH32_CONST:
+        return "valid_bech32"
+    if const == _BECH32M_CONST:
+        return "valid_bech32m"
+    return "invalid_bech32_checksum"
+
+
+def lookup_watchlist(address: str) -> dict | None:
+    """Case-insensitive watchlist lookup for EVM/Bech32 addresses; case-sensitive for Base58."""
+    clean = (address or "").strip()
+    if not clean:
+        return None
+    if clean in LOCAL_WATCHLIST:
+        return LOCAL_WATCHLIST[clean]
+    if EVM_PATTERN.match(clean) or BTC_BECH32_PATTERN.match(clean):
+        lowered = clean.lower()
+        for key, entry in LOCAL_WATCHLIST.items():
+            if key.lower() == lowered:
+                return entry
+    return None
 
 
 def _verify_base58check(address: str) -> bool:
@@ -77,8 +134,13 @@ def _verify_base58check(address: str) -> bool:
         if idx == -1:
             return False
         num = num * 58 + idx
+        if num.bit_length() > 200:
+            return False
 
-    raw = num.to_bytes(25, byteorder="big")
+    try:
+        raw = num.to_bytes(25, byteorder="big")
+    except OverflowError:
+        return False
     if len(raw) != 25:
         return False
     leading_zeros = len(address) - len(address.lstrip("1"))
