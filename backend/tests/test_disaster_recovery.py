@@ -41,3 +41,31 @@ def test_cross_store_backup_consistency_and_isolated_restore():
         approved_by="cmd-1",
     )
     assert good["status"] == "verified"
+
+def test_corrupted_backup_is_rejected_before_restore():
+    svc = DisasterRecoveryService()
+
+    backup = svc.create_backup_manifest(
+        store_id="relational",
+        schema_version="2026.1",
+        dependencies=[],
+        record_count=100,
+        payload_digest_input={"rows": 100},
+        actor_id="op-1",
+        actor_role="operator",
+    )
+
+    backup_id = backup["backup_id"]
+
+    # Simulate corruption of the stored backup manifest.
+    svc._manifests[backup_id].checksum = "corrupted-checksum"
+
+    import pytest
+
+    with pytest.raises(ValueError, match="Backup integrity validation failed"):
+        svc.execute_isolated_restore(
+            backup_ids=[backup_id],
+            operator_id="op-1",
+            operator_role="operator",
+            approved_by="cmd-1",
+        )
