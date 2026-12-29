@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import threading
 import uuid
@@ -228,7 +228,10 @@ class NotificationDeliveryService:
                             NotificationDeliveryRow.status == "queued",
                             and_(
                                 NotificationDeliveryRow.status == "processing",
-                                NotificationDeliveryRow.lease_expires_at <= current,
+                                or_(
+                                    NotificationDeliveryRow.lease_expires_at.is_(None),
+                                    NotificationDeliveryRow.lease_expires_at <= current,
+                                ),
                             ),
                         ),
                     )

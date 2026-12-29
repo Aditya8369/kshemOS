@@ -236,3 +236,55 @@ def _update_attempts(alert_id: str, citizen_id: str, deliveries: list[dict], *, 
             if status and current in {"queued", "sent"} and not (current == "sent" and status == "queued"):
                 delivery["delivery_status"] = status
         return deepcopy(alert)
+
+
+_MASKED_GUARDIAN_PROFILES: dict[str, dict] = {
+    "CITIZEN-SENIOR-01": {
+        "guardian_name": "Aarav Sharma (Son)",
+        "masked_phone": "+91-XXXXXX2233",
+        "channel": "SMS + WhatsApp",
+    }
+}
+
+
+def _mask_phone(phone: str) -> str:
+    digits = "".join(c for c in (phone or "") if c.isdigit())
+    if len(digits) >= 4:
+        return f"+91-XXXXXX{digits[-4:]}"
+    return "+91-XXXXXX0000"
+
+
+def dispatch_guardian_emergency_alert(
+    citizen_id: str = "CITIZEN-SENIOR-01",
+    guardian_name: str | None = None,
+    guardian_phone: str | None = None,
+    trigger_reason: str = "HIGH_RISK_DIGITAL_ARREST",
+    risk_level: str = "HIGH_RISK",
+) -> dict:
+    """
+    Store masked guardian contact per citizen profile and dispatch structured
+    emergency alert on HIGH_RISK digital arrest or kill-switch activation.
+    """
+    if guardian_name and guardian_phone:
+        _MASKED_GUARDIAN_PROFILES[citizen_id] = {
+            "guardian_name": guardian_name,
+            "masked_phone": _mask_phone(guardian_phone),
+            "channel": "SMS + WhatsApp",
+        }
+
+    profile = _MASKED_GUARDIAN_PROFILES.get(
+        citizen_id,
+        {"guardian_name": "Trusted Family Guardian", "masked_phone": "+91-XXXXXX2233", "channel": "SMS + WhatsApp"},
+    )
+    alert_id = f"GRD-ALR-{uuid4().hex[:8].upper()}"
+    return {
+        "alert_id": alert_id,
+        "citizen_id": citizen_id,
+        "guardian_name": profile["guardian_name"],
+        "masked_phone": profile["masked_phone"],
+        "channel": profile["channel"],
+        "trigger_reason": trigger_reason,
+        "risk_level": risk_level,
+        "delivery_status": "dispatched",
+        "dispatched_at": datetime.now(timezone.utc).isoformat(),
+    }

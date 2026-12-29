@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.security import Principal, get_current_principal
 from app.services import mule_freeze
 from app.services.mule_freeze import (
     parse_financial_entities,
@@ -197,77 +198,83 @@ def test_full_freeze_lifecycle_and_audit_trail():
 
 def test_mule_freeze_api_endpoints():
     """Verify end-to-end FastAPI endpoints for the freeze dispatch pipeline."""
-    client = TestClient(app)
-
-    # 1. Parse endpoint
-    parse_resp = client.post(
-        "/api/mule-freeze/parse",
-        json={"text": "Please freeze beneficiary 9876543210@paytm and UTR 998877665544 IFSC SBIN0001234"},
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        role="commander", subject="OFF-DELHI-101", officer_id="OFF-DELHI-101"
     )
-    assert parse_resp.status_code == 200
-    p_data = parse_resp.json()
-    assert "9876543210@paytm" in p_data["vpas"]
-    assert "998877665544" in p_data["utrs"]
-    assert "SBIN0001234" in p_data["ifsc_codes"]
+    try:
+        client = TestClient(app)
 
-    # 2. Evaluate endpoint
-    eval_resp = client.post(
-        "/api/mule-freeze/evaluate",
-        json={
-            "vpa": "suspect.mule@ybl",
-            "transaction_amount": 55000.0,
-            "utr_number": "998877665544",
-            "is_digital_arrest": True,
-        },
-    )
-    assert eval_resp.status_code == 200
-    e_data = eval_resp.json()
-    assert e_data["priority_tier"] == "TIER_1_IMMEDIATE_STOP"
+        # 1. Parse endpoint
+        parse_resp = client.post(
+            "/api/mule-freeze/parse",
+            json={"text": "Please freeze beneficiary 9876543210@paytm and UTR 998877665544 IFSC SBIN0001234"},
+        )
+        assert parse_resp.status_code == 200
+        p_data = parse_resp.json()
+        assert "9876543210@paytm" in p_data["vpas"]
+        assert "998877665544" in p_data["utrs"]
+        assert "SBIN0001234" in p_data["ifsc_codes"]
 
-    # 3. Dispatch endpoint
-    dispatch_resp = client.post(
-        "/api/mule-freeze/dispatch",
-        json={
-            "incident_id": "INC-TEST-001",
-            "suspect_vpa": "suspect.mule@ybl",
-            "utr_number": "998877665544",
-            "transaction_amount": 55000.0,
-            "officer_badge_id": "OFF-DELHI-101",
-            "officer_name": "Inspector R. K. Sharma",
-        },
-    )
-    assert dispatch_resp.status_code == 200
-    d_data = dispatch_resp.json()
-    freeze_id = d_data["freeze_id"]
-    assert d_data["status"] == "DISPATCHED"
+        # 2. Evaluate endpoint
+        eval_resp = client.post(
+            "/api/mule-freeze/evaluate",
+            json={
+                "vpa": "suspect.mule@ybl",
+                "transaction_amount": 55000.0,
+                "utr_number": "998877665544",
+                "is_digital_arrest": True,
+            },
+        )
+        assert eval_resp.status_code == 200
+        e_data = eval_resp.json()
+        assert e_data["priority_tier"] == "TIER_1_IMMEDIATE_STOP"
 
-    # 4. List requests
-    list_resp = client.get("/api/mule-freeze/requests")
-    assert list_resp.status_code == 200
-    assert len(list_resp.json()) == 1
+        # 3. Dispatch endpoint
+        dispatch_resp = client.post(
+            "/api/mule-freeze/dispatch",
+            json={
+                "incident_id": "INC-TEST-001",
+                "suspect_vpa": "suspect.mule@ybl",
+                "utr_number": "998877665544",
+                "transaction_amount": 55000.0,
+                "officer_badge_id": "OFF-DELHI-101",
+                "officer_name": "Inspector R. K. Sharma",
+            },
+        )
+        assert dispatch_resp.status_code == 200
+        d_data = dispatch_resp.json()
+        freeze_id = d_data["freeze_id"]
+        assert d_data["status"] == "DISPATCHED"
 
-    # 5. Get detail request
-    get_resp = client.get(f"/api/mule-freeze/requests/{freeze_id}")
-    assert get_resp.status_code == 200
-    assert get_resp.json()["freeze_id"] == freeze_id
-    assert "SECTION 102" in get_resp.json()["statutory_notice"]["legal_text"]
+        # 4. List requests
+        list_resp = client.get("/api/mule-freeze/requests")
+        assert list_resp.status_code == 200
+        assert len(list_resp.json()) == 1
 
-    # 6. Acknowledge request
-    ack_resp = client.post(
-        f"/api/mule-freeze/requests/{freeze_id}/acknowledge",
-        json={
-            "bank_nodal_ref": "BANK-ACK-1002",
-            "freeze_outcome": "FROZEN",
-            "notes": "Debit freeze active.",
-        },
-    )
-    assert ack_resp.status_code == 200
-    assert ack_resp.json()["status"] == "FROZEN"
+        # 5. Get detail request
+        get_resp = client.get(f"/api/mule-freeze/requests/{freeze_id}")
+        assert get_resp.status_code == 200
+        assert get_resp.json()["freeze_id"] == freeze_id
+        assert "SECTION 102" in get_resp.json()["statutory_notice"]["legal_text"]
 
-    # 7. Stats endpoint
-    stats_resp = client.get("/api/mule-freeze/stats")
-    assert stats_resp.status_code == 200
-    s_data = stats_resp.json()
-    assert s_data["total_requests"] == 1
-    assert s_data["frozen"] == 1
-    assert s_data["total_amount_protected_inr"] == 55000.0
+        # 6. Acknowledge request
+        ack_resp = client.post(
+            f"/api/mule-freeze/requests/{freeze_id}/acknowledge",
+            json={
+                "bank_nodal_ref": "BANK-ACK-1002",
+                "freeze_outcome": "FROZEN",
+                "notes": "Debit freeze active.",
+            },
+        )
+        assert ack_resp.status_code == 200
+        assert ack_resp.json()["status"] == "FROZEN"
+
+        # 7. Stats endpoint
+        stats_resp = client.get("/api/mule-freeze/stats")
+        assert stats_resp.status_code == 200
+        s_data = stats_resp.json()
+        assert s_data["total_requests"] == 1
+        assert s_data["frozen"] == 1
+        assert s_data["total_amount_protected_inr"] == 55000.0
+    finally:
+        app.dependency_overrides.clear()

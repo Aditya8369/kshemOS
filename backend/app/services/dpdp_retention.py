@@ -132,9 +132,35 @@ class DPDPRetentionEnforcer:
             return self._session_factory()
         return get_session()
 
-    def get_retention_policy(self) -> dict[str, int]:
-        """Return a copy of the currently configured retention periods."""
-        return dict(self.retention_ttl_days)
+    def get_retention_policy(self, tenant_id: str = "default") -> dict[str, int]:
+        """Return the retention policy configured for a tenant."""
+        if not tenant_id or not tenant_id.strip():
+            raise ValueError("tenant_id must not be empty")
+        return dict(
+            getattr(self, "_tenant_retention_policies", {}).get(
+                tenant_id, self.retention_ttl_days
+            )
+        )
+
+    def set_retention_policy(
+        self, tenant_id: str, policies: dict[str, int]
+    ) -> dict[str, int]:
+        """Configure validated category retention periods for a tenant."""
+        if not tenant_id or not tenant_id.strip():
+            raise ValueError("tenant_id must not be empty")
+        if not policies:
+            raise ValueError("At least one retention category is required")
+        if any(
+            not isinstance(days, int) or isinstance(days, bool) or days < 1
+            for days in policies.values()
+        ):
+            raise ValueError("Retention periods must be positive integers")
+
+        with self._lock:
+            if not hasattr(self, "_tenant_retention_policies"):
+                self._tenant_retention_policies = {}
+            self._tenant_retention_policies[tenant_id] = dict(policies)
+        return dict(policies)
 
     def register_record(
         self,

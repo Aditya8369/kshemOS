@@ -108,9 +108,24 @@ def extract_canonical_entities(case: dict) -> dict[str, list[str]]:
     }
 
 
-def correlate_incident_cases(cases: list[dict]) -> dict:
+DEFAULT_CASE_LINK_WEIGHTS: dict[str, float] = {
+    "phones": 0.45,
+    "vpas": 0.50,
+    "accounts": 0.60,
+    "domains": 0.35,
+}
+
+
+def correlate_incident_cases(
+    cases: list[dict],
+    min_confidence: float = 0.0,
+    weights: dict[str, float] | None = None,
+) -> dict:
     if not cases:
         raise ValueError("Provide at least one incident case to correlate.")
+
+    threshold = max(0.0, min(1.0, float(min_confidence)))
+    active_weights = {**DEFAULT_CASE_LINK_WEIGHTS, **(weights or {})}
 
     normalized_cases = []
     entity_to_cases: dict[str, list[str]] = {}
@@ -147,21 +162,53 @@ def correlate_incident_cases(cases: list[dict]) -> dict:
             parent[rb] = ra
 
     shared_entities = []
+    pair_signals: dict[tuple[str, str], list[dict]] = {}
     for entity_key, linked_ids in entity_to_cases.items():
         unique_ids = sorted(set(linked_ids))
         if len(unique_ids) > 1:
             kind, value = entity_key.split(":", 1)
+            weight = round(max(0.0, min(1.0, float(active_weights.get(kind, 0.2)))), 4)
             shared_entities.append(
                 {
                     "type": kind,
                     "canonical_value": value,
                     "case_ids": unique_ids,
                     "overlap_count": len(unique_ids),
+                    "weight": weight,
                 }
             )
-            first = unique_ids[0]
-            for other in unique_ids[1:]:
-                union(first, other)
+            for p_i in range(len(unique_ids)):
+                for p_j in range(p_i + 1, len(unique_ids)):
+                    pair = (unique_ids[p_i], unique_ids[p_j])
+                    pair_signals.setdefault(pair, []).append(
+                        {"type": kind, "canonical_value": value, "weight": weight}
+                    )
+
+    case_links = []
+    for (src, dst), signals in sorted(pair_signals.items()):
+        miss_prob = 1.0
+        for sig in signals:
+            miss_prob *= 1.0 - sig["weight"]
+        confidence = round(max(0.0, min(1.0, 1.0 - miss_prob)), 4)
+        if confidence >= 0.80:
+            match_tier = "confirmed_identity"
+        elif confidence >= 0.55:
+            match_tier = "high_confidence"
+        elif confidence >= 0.35:
+            match_tier = "possible_match"
+        else:
+            match_tier = "low_confidence"
+        if confidence >= threshold:
+            union(src, dst)
+            case_links.append(
+                {
+                    "source_case_id": src,
+                    "target_case_id": dst,
+                    "confidence": confidence,
+                    "match_tier": match_tier,
+                    "signals": signals,
+                }
+            )
 
     clusters_map: dict[str, list[dict]] = {}
     for case in normalized_cases:
@@ -190,11 +237,14 @@ def correlate_incident_cases(cases: list[dict]) -> dict:
         )
 
     shared_entities.sort(key=lambda e: e["overlap_count"], reverse=True)
+    case_links.sort(key=lambda l: l["confidence"], reverse=True)
     return {
         "total_cases": len(normalized_cases),
         "linked_thread_count": sum(1 for t in threads if t["is_linked_ring"]),
         "total_thread_count": len(threads),
         "shared_entity_count": len(shared_entities),
         "shared_entities": shared_entities,
+        "case_links": case_links,
+        "min_confidence": threshold,
         "threads": threads,
     }

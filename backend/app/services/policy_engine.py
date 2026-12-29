@@ -128,6 +128,23 @@ class PolicyEngine:
         with self.lock:
             return self.active["version"]
 
+    @staticmethod
+    def _explain_reason(reason: str) -> str:
+        explanations = {
+            "allowed": "The subject satisfies all applicable policy conditions.",
+            "role_not_allowed": "The subject's role is not permitted for this operation.",
+            "tenant_mismatch": "The resource does not belong to the subject's tenant.",
+            "not_resource_owner": "The subject is not the owner of this resource.",
+            "jurisdiction_mismatch": "The resource is outside the subject's jurisdiction.",
+            "case_scope_mismatch": "The subject does not have access to this case.",
+            "independent_reviewer_required": "A different reviewer is required.",
+            "no_matching_policy": "No applicable policy rule was found.",
+        }
+        return explanations.get(
+            reason,
+            "The request was denied by the policy engine.",
+        )
+
     def evaluate(
         self,
         subject: PolicySubject,
@@ -229,6 +246,7 @@ class PolicyEngine:
             "resource_type": resource_type,
             "decision": "allow" if allowed else "deny",
             "reason_code": reason,
+            "explanation": self._explain_reason(reason),
             "rules_evaluated": rule_traces,
         }
 

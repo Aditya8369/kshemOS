@@ -262,44 +262,6 @@ export default function CaseAuditDrawer({
         );
     }
 
-    const filteredEntries = [...bundle.entries]
-        .filter((entry) => {
-            const actorId = String(
-                entry.actor_id ?? entry.actorId ?? entry.actor ?? ""
-            ).toLowerCase();
-
-            const actionType = String(entry.action || "").toLowerCase();
-            const metadata = entry.metadata || {};
-
-            const resourceType = String(
-                entry.resource_type ??
-                entry.resourceType ??
-                metadata.resource_type ??
-                metadata.resourceType ??
-                metadata.resource ??
-                metadata.entity_type ??
-                ""
-            ).toLowerCase();
-
-            const timestamp = new Date(entry.timestamp);
-            const start = startDate ? new Date(`${startDate}T00:00:00`) : null;
-            const end = endDate ? new Date(`${endDate}T23:59:59.999`) : null;
-
-            return (
-                actorId.includes(actorFilter.trim().toLowerCase()) &&
-                actionType.includes(actionFilter.trim().toLowerCase()) &&
-                resourceType.includes(resourceFilter.trim().toLowerCase()) &&
-                (!start || timestamp >= start) &&
-                (!end || timestamp <= end)
-            );
-        })
-        .sort((a, b) => {
-            const difference =
-                new Date(a.timestamp).getTime() -
-                new Date(b.timestamp).getTime();
-            return sortOrder === "newest" ? -difference : difference;
-        });
-
     const isValid = bundle.verification?.is_valid;
 
     const actionTypes = [...new Set(bundle.entries.map((entry) => entry.action).filter(Boolean))];

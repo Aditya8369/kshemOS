@@ -88,3 +88,68 @@ def analyze_transcript(segments: list[str]) -> dict:
         "matched_categories": sorted(matched_categories),
         "segments": analyzed_segments,
     }
+
+
+TACTIC_PATTERNS: dict[str, tuple[int, str, tuple[str, ...]]] = {
+    "ISOLATION": (
+        35,
+        "critical",
+        ("do not disconnect", "stay on video", "lock the door", "nobody should know", "don't tell anyone", "keep camera on"),
+    ),
+    "AUTHORITY_THREAT": (
+        35,
+        "critical",
+        ("cbi", "enforcement directorate", "digital arrest", "non-bailable", "warrant", "police station", "supreme court"),
+    ),
+    "FINANCIAL_URGENCY": (
+        30,
+        "high",
+        ("transfer immediately", "security deposit", "rbi safe account", "freeze your account", "within 30 minutes", "upi"),
+    ),
+}
+
+
+def analyze_coercion_tactics(segments: list[str]) -> dict:
+    """
+    Score each utterance for ISOLATION, AUTHORITY_THREAT, and FINANCIAL_URGENCY
+    coercion tactics, returning span offsets, per-line tactic tags, and overall
+    coercion index (0-100).
+    """
+    lines: list[dict] = []
+    total_index = 0
+
+    for idx, text in enumerate(segments):
+        lower = text.lower()
+        tactics: list[str] = []
+        spans: list[dict] = []
+        line_score = 0
+        max_severity = "low"
+
+        for tactic, (weight, sev, keywords) in TACTIC_PATTERNS.items():
+            for kw in keywords:
+                pos = lower.find(kw)
+                if pos != -1:
+                    if tactic not in tactics:
+                        tactics.append(tactic)
+                        line_score += weight
+                    if sev == "critical":
+                        max_severity = "critical"
+                    elif sev == "high" and max_severity != "critical":
+                        max_severity = "high"
+                    spans.append({"tactic": tactic, "keyword": kw, "start": pos, "end": pos + len(kw)})
+
+        total_index = min(100, total_index + line_score)
+        lines.append({
+            "index": idx,
+            "text": text,
+            "tactics": tactics,
+            "severity": max_severity if tactics else "none",
+            "line_score": min(100, line_score),
+            "spans": spans,
+        })
+
+    return {
+        "coercion_index": total_index,
+        "verdict": "CRITICAL_COERCION" if total_index >= 60 else "ELEVATED_PRESSURE" if total_index >= 25 else "LOW_RISK",
+        "lines": lines,
+    }

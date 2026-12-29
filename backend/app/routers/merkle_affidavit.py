@@ -1,11 +1,14 @@
 """API router for Section 63 BSA Merkle-tree evidence manifest & detached signature verification."""
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.security import Principal, get_current_principal
 from app.services.merkle_affidavit import (
+    AffidavitValidationError,
     compile_signed_manifest,
+    validate_and_compile_manifest,
     verify_merkle_proof,
     verify_signed_manifest,
 )
@@ -17,6 +20,13 @@ class CompileManifestRequest(BaseModel):
     case_id: str = Field(..., min_length=1)
     officer_badge_id: str = Field(..., min_length=1)
     artifact_digests: list[str] = Field(..., min_length=1)
+
+
+class ValidatedCompileRequest(BaseModel):
+    case_id: str = Field(..., min_length=1)
+    officer_badge_id: str = Field(default="")
+    artifacts: list[dict] = Field(default_factory=list)
+    expected_ledger_hashes: dict[str, str] | None = None
 
 
 class VerifyManifestRequest(BaseModel):
@@ -65,3 +75,29 @@ def verify_bsa_manifest(
         "proof_valid": proof_ok,
         "valid": sig_ok and (proof_ok is not False),
     }
+
+
+@router.post("/compile-validated")
+def compile_validated_bsa_manifest(
+    payload: ValidatedCompileRequest,
+    principal: Principal = Depends(get_current_principal),
+) -> JSONResponse:
+    """Validate BSA Section 63 metadata completeness & custody ledger hashes before compiling."""
+    badge = principal.officer_id or principal.subject or payload.officer_badge_id
+    try:
+        result = validate_and_compile_manifest(
+            case_id=payload.case_id,
+            officer_badge_id=badge,
+            artifacts=payload.artifacts,
+            ledger_hashes=payload.expected_ledger_hashes,
+        )
+        return JSONResponse(status_code=200, content=result)
+    except AffidavitValidationError as exc:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "code": "affidavit_validation_failed",
+                "detail": str(exc),
+                "errors": exc.errors,
+            },
+        )

@@ -1,4 +1,5 @@
 import time
+from app.data.labeled_scam_benchmark import get_binary_labeled_cases
 from app.services.scam_detection import analyze_transcript as analyze_scam_transcript
 
 BENCHMARK_TEST_SUITE = [

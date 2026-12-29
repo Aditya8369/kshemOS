@@ -342,6 +342,75 @@ class ApiKeyInventoryService:
             session.commit()
             return revoked_views
 
+    def sweep_expired_and_unused_keys(
+        self,
+        *,
+        tenant_id: str | None = None,
+        unused_ttl_days: int = 30,
+        now: datetime | None = None,
+        actor_id: str = "system-sweeper",
+    ) -> dict[str, Any]:
+        """Revoke grace-expired, hard-expired, and stale unused API keys with audit records."""
+        if unused_ttl_days < 1:
+            raise ValueError("unused_ttl_days must be >= 1")
+        current = _ensure_utc(now or datetime.now(timezone.utc))
+        unused_cutoff = current - timedelta(days=unused_ttl_days)
+
+        grace_revoked: list[str] = []
+        expired_revoked: list[str] = []
+        unused_revoked: list[str] = []
+
+        with self._lock, self._open_session() as session:
+            stmt = select(ApiKeyRow).where(ApiKeyRow.revoked.is_(False))
+            if tenant_id is not None:
+                stmt = stmt.where(ApiKeyRow.tenant_id == tenant_id)
+            rows = session.execute(stmt).scalars().all()
+
+            for row in rows:
+                grace_exp = _ensure_utc(row.grace_expires_at) if row.grace_expires_at else None
+                hard_exp = _ensure_utc(row.expires_at)
+                last_activity = _ensure_utc(row.last_used_at) if row.last_used_at else _ensure_utc(row.created_at)
+
+                reason_action: str | None = None
+                detail = ""
+                if grace_exp is not None and current >= grace_exp:
+                    reason_action = "sweep_grace_expired"
+                    detail = f"grace_expires_at={grace_exp.isoformat()}"
+                    grace_revoked.append(row.key_id)
+                elif current >= hard_exp:
+                    reason_action = "sweep_expired"
+                    detail = f"expires_at={hard_exp.isoformat()}"
+                    expired_revoked.append(row.key_id)
+                elif last_activity <= unused_cutoff:
+                    reason_action = "sweep_unused"
+                    detail = f"unused_ttl_days={unused_ttl_days}"
+                    unused_revoked.append(row.key_id)
+
+                if reason_action is not None:
+                    row.revoked = True
+                    row.revoked_at = current
+                    row.version += 1
+                    self._record_audit(
+                        session,
+                        action=reason_action,
+                        key_id=row.key_id,
+                        tenant_id=row.tenant_id,
+                        actor_id=actor_id,
+                        detail=detail,
+                        timestamp=current,
+                    )
+
+            session.commit()
+
+        return {
+            "swept_at": current.isoformat(),
+            "unused_ttl_days": unused_ttl_days,
+            "revoked_grace_expired": sorted(grace_revoked),
+            "revoked_expired": sorted(expired_revoked),
+            "revoked_unused": sorted(unused_revoked),
+            "total_revoked": len(grace_revoked) + len(expired_revoked) + len(unused_revoked),
+        }
+
     def list_keys(self, *, tenant_id: str) -> list[dict[str, Any]]:
         with self._lock, self._open_session() as session:
             rows = session.execute(select(ApiKeyRow).where(ApiKeyRow.tenant_id == tenant_id)).scalars().all()

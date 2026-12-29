@@ -1,6 +1,6 @@
 """API router for transactional persistent audit ledger & checkpoint verification."""
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -8,6 +8,12 @@ from app.security import Principal, get_current_principal, require_principal_rol
 from app.services import audit_ledger_db
 
 router = APIRouter(prefix="/api/audit-ledger", tags=["audit-ledger"])
+
+
+class MerkleProofVerifyRequest(BaseModel):
+    leaf_hash: str = Field(..., min_length=1)
+    proof: list[dict[str, str]] = Field(default_factory=list)
+    merkle_root: str = Field(..., min_length=1)
 
 
 class AuditAppendRequest(BaseModel):
@@ -79,3 +85,96 @@ def export_audit_integrity_report(
             "Content-Disposition": 'attachment; filename="audit-integrity-report.json"'
         },
     )
+
+
+@router.get("/checkpoints/verify")
+def verify_audit_checkpoint_range(
+    from_sequence_id: int = Query(default=1),
+    to_sequence_id: int | None = Query(default=None),
+    principal: Principal = Depends(
+        require_principal_roles("supervisor", "commander", "command_officer", "admin", "officer", "responder")
+    ),
+) -> JSONResponse:
+    """Deterministically verify a sequence range and return its Merkle root or diagnostics."""
+    try:
+        result = audit_ledger_db.persistent_audit_ledger.verify_checkpoint_range(
+            from_sequence_id=from_sequence_id,
+            to_sequence_id=to_sequence_id,
+        )
+    except ValueError as exc:
+        return JSONResponse(
+            status_code=422,
+            content={"code": "invalid_range", "detail": str(exc)},
+        )
+
+    if not result["valid"]:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "code": "chain_corruption_detected",
+                "detail": f"Audit chain integrity failure at sequence {result['broken_at_sequence']}",
+                "broken_at_sequence": result["broken_at_sequence"],
+                "reason": result["reason"],
+                "verification": result,
+            },
+        )
+    return JSONResponse(status_code=200, content=result)
+
+
+@router.get("/events/{event_id}/merkle-proof")
+def export_event_merkle_proof(
+    event_id: str,
+    from_sequence_id: int = Query(default=1),
+    to_sequence_id: int | None = Query(default=None),
+    principal: Principal = Depends(
+        require_principal_roles("supervisor", "commander", "command_officer", "admin", "officer", "responder")
+    ),
+) -> JSONResponse:
+    """Export a compact Merkle inclusion proof for a specific audit ledger entry ID."""
+    try:
+        proof_bundle = audit_ledger_db.persistent_audit_ledger.export_merkle_proof(
+            event_id=event_id,
+            from_sequence_id=from_sequence_id,
+            to_sequence_id=to_sequence_id,
+        )
+    except LookupError as exc:
+        return JSONResponse(
+            status_code=404,
+            content={"code": "entry_not_found", "detail": str(exc)},
+        )
+    except ValueError as exc:
+        return JSONResponse(
+            status_code=422,
+            content={"code": "invalid_range", "detail": str(exc)},
+        )
+    except audit_ledger_db.AuditChainCorruptionError as exc:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "code": "chain_corruption_detected",
+                "detail": str(exc),
+                "broken_at_sequence": exc.broken_at_sequence,
+                "reason": exc.reason,
+                "verification": exc.diagnostics,
+            },
+        )
+    return JSONResponse(status_code=200, content=proof_bundle)
+
+
+@router.post("/merkle-proof/verify")
+def verify_exported_merkle_proof(
+    payload: MerkleProofVerifyRequest,
+    principal: Principal = Depends(get_current_principal),
+) -> dict:
+    """Independently verify a Merkle inclusion proof against an expected root hash."""
+    valid = audit_ledger_db.verify_merkle_proof(
+        leaf_hash=payload.leaf_hash,
+        proof=payload.proof,
+        expected_root=payload.merkle_root,
+    )
+    return {
+        "valid": valid,
+        "leaf_hash": payload.leaf_hash,
+        "merkle_root": payload.merkle_root,
+        "proof_length": len(payload.proof),
+    }

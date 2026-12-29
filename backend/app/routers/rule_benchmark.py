@@ -1,10 +1,12 @@
 from fastapi import APIRouter, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.services.benchmark_runner import (
     BENCHMARK_TEST_SUITE,
     run_regression_benchmark,
     run_scam_rule_benchmark,
+    run_threshold_sweep,
 )
 
 router = APIRouter(prefix="/api/benchmark", tags=["Rule Regression Benchmarker"])
@@ -19,6 +21,17 @@ class CustomBenchmarkCase(BaseModel):
 
 class BenchmarkRunRequest(BaseModel):
     threshold: int = Field(default=50, ge=1, le=99)
+    custom_cases: list[CustomBenchmarkCase] = Field(default_factory=list, max_length=50)
+
+
+class ThresholdSweepRequest(BaseModel):
+    min_threshold: int = Field(default=30, ge=1, le=99)
+    max_threshold: int = Field(default=90, ge=1, le=99)
+    step: int = Field(default=5, ge=1, le=50)
+    baseline_f1: float | None = Field(default=None, ge=0.0, le=1.0)
+    dataset: str = Field(default="labeled")
+    include_inconclusive: bool = Field(default=False)
+    fail_on_regression: bool = Field(default=False)
     custom_cases: list[CustomBenchmarkCase] = Field(default_factory=list, max_length=50)
 
 

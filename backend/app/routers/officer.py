@@ -199,19 +199,6 @@ def get_officer_availability(officer_id: str):
     return result
 
 
-@router.get("/shift-handover/brief")
-def get_shift_handover_brief_endpoint(
-    region: Optional[str] = None,
-    shift_window: str = "Evening -> Night Watch (20:00 IST)",
-):
-    """
-    Auto-compile an end-of-shift briefing aggregating open incidents,
-    pending 1930 outbox jobs, and overdue takedowns.
-    """
-    from app.services.officer_copilot import generate_shift_handover_brief
-    return generate_shift_handover_brief(region=region, shift_window=shift_window)
-
-
 @router.put(
     "/availability/{officer_id}",
     dependencies=[

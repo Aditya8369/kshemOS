@@ -813,20 +813,6 @@ def init_defaults():
             for item in DEFAULT_SAMPLE_EVIDENCE:
                 _ingest_internal(dict(item))
 
-def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
-    now = _now_ms()
-    e_id = data.get("id") or f"EVID-{time.strftime('%Y%m%d', time.gmtime(now / 1000))}-{next(_evidence_counter)}"
-
-    raw_content = data.get("raw_content") or f"EVIDENCE-RAW-STREAM-{e_id}"
-    _raw_payloads[e_id] = raw_content
-
-    # 1. Cryptographic Fingerprinting
-    sha256 = data.get("sha256_hash") or compute_sha256(raw_content)
-    _original_hashes[e_id] = sha256
-    _verification_history.setdefault(e_id, [])
-    rfc3161 = data.get("rfc3161_token") or generate_rfc3161_token(sha256, now)
-
-
 
 def _normalize_explicit_content(value: Any) -> str | bytes:
     if not isinstance(value, (str, bytes, bytearray, memoryview)):
@@ -2109,6 +2095,7 @@ def reset(seed_defaults: bool | None = None):
     """Reset store state for clean test runs."""
     with _lock:
         _evidence_store.clear()
+        _verification_history.clear()
         _custodial_ledgers.clear()
         _raw_payloads.clear()
         _original_hashes.clear()
@@ -2216,6 +2203,61 @@ def build_case_court_bundle_zip(case_id: str) -> bytes:
         )
     )
 
+ feat/726-evidence-integrity-dashboard
+# Initialize on import
+init_defaults()
+
+# ---------- Evidence Integrity Verification Dashboard (Issue #726) ----------
+
+_verification_history: list[dict[str, Any]] = []
+
+_original_verify_evidence_integrity = verify_evidence_integrity
+
+
+def verify_evidence_integrity(evidence_id: str) -> dict[str, Any]:
+    """Verify evidence and record a timestamped, read-only verification result."""
+    result = _original_verify_evidence_integrity(evidence_id)
+
+    verified_at = datetime.now(timezone.utc).isoformat()
+
+    if result.get("error"):
+        status = "MISSING"
+    elif result.get("verified"):
+        status = "VERIFIED"
+    else:
+        status = "MODIFIED"
+
+    result["status"] = status
+    result["verified_at"] = verified_at
+
+    with _lock:
+        _verification_history.append({
+            "evidence_id": evidence_id,
+            "status": status,
+            "verified": result.get("verified", False),
+            "verified_at": verified_at,
+            "stored_sha256": result.get("stored_sha256"),
+            "calculated_sha256": result.get("calculated_sha256"),
+        })
+
+    return result
+
+
+def get_integrity_dashboard() -> list[dict[str, Any]]:
+    """Verify all stored evidence and return dashboard results."""
+    with _lock:
+        evidence_ids = list(_evidence_store.keys())
+
+    return [
+        verify_evidence_integrity(evidence_id)
+        for evidence_id in evidence_ids
+    ]
+
+
+def get_verification_history() -> list[dict[str, Any]]:
+    with _lock:
+        return copy.deepcopy(_verification_history)
+
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.writestr("manifest.json", json.dumps(manifest, indent=2, default=str))
@@ -2227,3 +2269,4 @@ def build_case_court_bundle_zip(case_id: str) -> bytes:
             zf.writestr(f"exhibits/{idx:02d}_{fname}", str(content))
 
     return buf.getvalue()
+
