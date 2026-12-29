@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -31,16 +32,40 @@ class WebhookQuarantineError(Exception):
 _DEFAULT_WEBHOOK_SECRET = "kshemos-dev-webhook-secret"
 
 
-def _measure_json_depth(obj: Any, current: int = 1) -> int:
-    if isinstance(obj, dict):
-        if not obj:
-            return current
-        return max(_measure_json_depth(v, current + 1) for v in obj.values())
-    if isinstance(obj, list):
-        if not obj:
-            return current
-        return max(_measure_json_depth(v, current + 1) for v in obj)
-    return current
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_BEARER_SECRET_RE = re.compile(r"(?i)(bearer\s+)[a-z0-9._\-]{8,}")
+_LONG_DIGIT_RUN_RE = re.compile(r"\b\d{12,18}\b")
+
+
+def _redact_quarantine_preview(raw: str, max_chars: int = 512) -> str:
+    """Strip control characters and mask common secret/PII patterns before quarantine storage."""
+    sanitized = _CONTROL_CHARS_RE.sub("", raw or "")
+    sanitized = _BEARER_SECRET_RE.sub(r"\1[REDACTED]", sanitized)
+    sanitized = _LONG_DIGIT_RUN_RE.sub("[REDACTED_DIGITS]", sanitized)
+    return sanitized[:max_chars]
+
+
+def _measure_json_depth(obj: Any, current: int = 1, max_depth: int | None = None) -> int:
+    """Iterative stack-based JSON depth measurement that avoids RecursionError on deep payloads."""
+    if not isinstance(obj, (dict, list)):
+        return current
+    stack: list[tuple[Any, int]] = [(obj, current)]
+    deepest = current
+    while stack:
+        node, depth = stack.pop()
+        if depth > deepest:
+            deepest = depth
+        if max_depth is not None and deepest > max_depth:
+            return deepest
+        if isinstance(node, dict):
+            for value in node.values():
+                if isinstance(value, (dict, list)):
+                    stack.append((value, depth + 1))
+        elif isinstance(node, list):
+            for value in node:
+                if isinstance(value, (dict, list)):
+                    stack.append((value, depth + 1))
+    return deepest
 
 
 class WebhookSecurityGateway:
@@ -63,6 +88,12 @@ class WebhookSecurityGateway:
         if secret is None and strict and not allow_dev and resolved_secret == _DEFAULT_WEBHOOK_SECRET:
             raise WebhookAuthError("KSHEMOS_WEBHOOK_SECRET must be configured in strict/production mode")
 
+        if replay_window_seconds < 1:
+            raise ValueError("replay_window_seconds must be >= 1")
+        if max_bytes < 1:
+            raise ValueError("max_bytes must be >= 1")
+        if max_depth < 1:
+            raise ValueError("max_depth must be >= 1")
         self._secret = resolved_secret.encode("utf-8")
         self.replay_window_seconds = replay_window_seconds
         self.max_bytes = max_bytes
@@ -103,6 +134,9 @@ class WebhookSecurityGateway:
                 """
             )
             conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_expires_at ON webhook_deliveries(expires_at);"
+            )
+            conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS webhook_quarantine (
                     quarantine_id TEXT PRIMARY KEY,
@@ -120,6 +154,20 @@ class WebhookSecurityGateway:
             )
         finally:
             self._close(conn)
+
+    def prune_expired_deliveries(self, now: float | None = None) -> int:
+        """Delete expired replay-deduplication rows and return the number removed."""
+        cutoff = time.time() if now is None else now
+        with self._lock:
+            conn = self._connect()
+            try:
+                cursor = conn.execute(
+                    "DELETE FROM webhook_deliveries WHERE expires_at <= ?;",
+                    (cutoff,),
+                )
+                return cursor.rowcount if cursor.rowcount and cursor.rowcount > 0 else 0
+            finally:
+                self._close(conn)
 
     def reset(self) -> None:
         with self._lock:
