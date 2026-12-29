@@ -1533,8 +1533,14 @@ def save_triage_record(incident_id: str, triage: dict[str, Any]) -> bool:
         incident["triage"] = dict(triage)
         return True
 
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+        _incidents.clear()
+        _collaboration_notes.clear()
+
         _incidents.clear()
         _escalation_approvals.clear()
+
 
 
 
@@ -1551,6 +1557,14 @@ def update_incident_idempotent_authorized(
     """Authorize an incident update before applying its idempotent mutation."""
     from fastapi import HTTPException
     from app.security import has_permission, require_incident_scope
+
+ feat/726-evidence-integrity-dashboard
+feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+
+feat/732-analyst-shift-handover
+
+        _incident_id_counter = itertools.count(1)
 
     if not has_permission(principal, "incidents", "update"):
         raise HTTPException(status_code=403, detail="Access forbidden")
@@ -1579,6 +1593,7 @@ def update_incident_idempotent_authorized(
         force=force,
         now=now,
     )
+
 
 
 # ---------- Incident Resolution Quality Reviews ----------
@@ -1794,3 +1809,133 @@ def get_shift_handovers(analyst_id: str) -> list[dict[str, Any]]:
                 or item["incoming_analyst"] == analyst_id
             )
         ])
+ feat/726-evidence-integrity-dashboard
+
+ feat/726-evidence-integrity-dashboard
+# ---------- Analyst Collaboration Notes (Issue #725) ----------
+
+_collaboration_notes: dict[str, dict[str, Any]] = {}
+
+
+def create_collaboration_note(
+    incident_id: str,
+    author_id: str,
+    content: str,
+) -> dict[str, Any] | None:
+    import copy
+    import re
+    import uuid
+    from datetime import datetime, timezone
+
+    content = content.strip()
+    if not content or len(content) > 2000:
+        raise ValueError("Note must contain 1 to 2000 characters")
+
+    now = datetime.now(timezone.utc).isoformat()
+    mentions = sorted(set(re.findall(r"@([A-Za-z0-9_.-]+)", content)))
+
+    with _lock:
+        if incident_id not in _incidents:
+            return None
+
+        note = {
+            "note_id": str(uuid.uuid4()),
+            "incident_id": incident_id,
+            "author_id": author_id,
+            "content": content,
+            "mentions": mentions,
+            "version": 1,
+            "versions": [],
+            "created_at": now,
+            "updated_at": now,
+        }
+        _collaboration_notes[note["note_id"]] = note
+        return copy.deepcopy(note)
+
+
+def get_collaboration_notes(
+    incident_id: str,
+) -> list[dict[str, Any]] | None:
+    import copy
+
+    with _lock:
+        if incident_id not in _incidents:
+            return None
+
+        notes = [
+            note for note in _collaboration_notes.values()
+            if note["incident_id"] == incident_id
+        ]
+        return copy.deepcopy(notes)
+
+
+def update_collaboration_note(
+    note_id: str,
+    analyst_id: str,
+    content: str,
+) -> dict[str, Any] | None:
+    import copy
+    import re
+    from datetime import datetime, timezone
+
+    content = content.strip()
+    if not content or len(content) > 2000:
+        raise ValueError("Note must contain 1 to 2000 characters")
+
+    with _lock:
+        note = _collaboration_notes.get(note_id)
+        if note is None:
+            return None
+
+        if note["author_id"] != analyst_id:
+            raise PermissionError("Only the note author can edit this note")
+
+        now = datetime.now(timezone.utc).isoformat()
+
+        note["versions"].append({
+            "version": note["version"],
+            "content": note["content"],
+            "mentions": list(note["mentions"]),
+            "edited_by": analyst_id,
+            "saved_at": now,
+        })
+
+        note["content"] = content
+        note["mentions"] = sorted(
+            set(re.findall(r"@([A-Za-z0-9_.-]+)", content))
+        )
+        note["version"] += 1
+        note["updated_at"] = now
+
+        return copy.deepcopy(note)
+
+
+    if not has_permission(principal, "incidents", "update"):
+        raise HTTPException(status_code=403, detail="Access forbidden")
+
+    current = get_incident(incident_id)
+    if current is None:
+        return {
+            "status": "failed",
+            "incident": None,
+            "server_incident": None,
+            "conflicting_fields": None,
+            "error": f"Incident {incident_id} not found on server",
+            "replayed": False,
+        }
+
+    require_incident_scope(principal, current)
+    if force and principal.role != "admin":
+        raise HTTPException(status_code=403, detail="Forced version overrides are not permitted")
+
+    return update_incident_idempotent(
+        incident_id,
+        changes,
+        subject=subject or principal.subject,
+        operation_id=operation_id,
+        expected_version=expected_version,
+        force=force,
+        now=now,
+    )
+
+

@@ -6,8 +6,19 @@ import hashlib
 import hmac
 import json
 import os
+import re
 from datetime import datetime, timezone
 from typing import Any
+
+_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+
+
+class AffidavitValidationError(ValueError):
+    """Raised when Section 63 BSA affidavit metadata or custody hash checks fail."""
+
+    def __init__(self, errors: list[dict[str, str]]) -> None:
+        super().__init__(f"Affidavit validation failed with {len(errors)} error(s)")
+        self.errors = errors
 
 
 _DEV_FALLBACK_KEY = "kshemos-dev-affidavit-key"
@@ -124,3 +135,152 @@ def verify_signed_manifest(
     canonical = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
     expected_sig = hmac.new(key, canonical, hashlib.sha256).hexdigest()
     return hmac.compare_digest(detached_signature.strip(), expected_sig)
+
+
+def validate_affidavit_metadata(
+    artifacts: list[dict[str, Any]],
+    *,
+    custodian_principal: str | None = None,
+    ledger_hashes: dict[str, str] | None = None,
+) -> list[dict[str, str]]:
+    """Validate required Section 63 BSA metadata fields and optional custody ledger hashes."""
+    errors: list[dict[str, str]] = []
+
+    if custodian_principal is not None and not str(custodian_principal).strip():
+        errors.append(
+            {
+                "artifact_id": "",
+                "field": "custodian_principal",
+                "code": "missing_required_field",
+                "message": "custodian_principal is required for Section 63 BSA compilation",
+            }
+        )
+
+    if not artifacts:
+        errors.append(
+            {
+                "artifact_id": "",
+                "field": "artifacts",
+                "code": "empty_artifacts",
+                "message": "At least one evidence artifact is required",
+            }
+        )
+        return errors
+
+    for idx, item in enumerate(artifacts):
+        art_id = str(item.get("artifact_id") or "").strip()
+        label = art_id or f"artifacts[{idx}]"
+        if not art_id:
+            errors.append(
+                {
+                    "artifact_id": label,
+                    "field": "artifact_id",
+                    "code": "missing_required_field",
+                    "message": "artifact_id is required",
+                }
+            )
+
+        device_id = str(item.get("device_id") or "").strip()
+        if not device_id:
+            errors.append(
+                {
+                    "artifact_id": label,
+                    "field": "device_id",
+                    "code": "missing_required_field",
+                    "message": "device_id is required",
+                }
+            )
+
+        acquired_at = str(item.get("acquired_at") or "").strip()
+        if not acquired_at:
+            errors.append(
+                {
+                    "artifact_id": label,
+                    "field": "acquired_at",
+                    "code": "missing_required_field",
+                    "message": "acquired_at ISO-8601 timestamp is required",
+                }
+            )
+        else:
+            try:
+                datetime.fromisoformat(acquired_at.replace("Z", "+00:00"))
+            except ValueError:
+                errors.append(
+                    {
+                        "artifact_id": label,
+                        "field": "acquired_at",
+                        "code": "invalid_timestamp",
+                        "message": "acquired_at must be a valid ISO-8601 timestamp",
+                    }
+                )
+
+        sha256_val = str(item.get("sha256") or "").strip().lower()
+        if not _SHA256_RE.fullmatch(sha256_val):
+            errors.append(
+                {
+                    "artifact_id": label,
+                    "field": "sha256",
+                    "code": "invalid_sha256",
+                    "message": "sha256 must be a valid 64-character hex digest",
+                }
+            )
+        elif ledger_hashes is not None and art_id:
+            expected_ledger_hash = ledger_hashes.get(art_id)
+            if not expected_ledger_hash:
+                errors.append(
+                    {
+                        "artifact_id": label,
+                        "field": "sha256",
+                        "code": "missing_custody_record",
+                        "message": f"No custody ledger hash found for artifact '{art_id}'",
+                    }
+                )
+            elif not hmac.compare_digest(sha256_val, expected_ledger_hash.strip().lower()):
+                errors.append(
+                    {
+                        "artifact_id": label,
+                        "field": "sha256",
+                        "code": "custody_hash_mismatch",
+                        "message": f"Artifact '{art_id}' SHA-256 does not match custody ledger",
+                    }
+                )
+
+    return errors
+
+
+def validate_and_compile_manifest(
+    *,
+    case_id: str,
+    officer_badge_id: str,
+    artifacts: list[dict[str, Any]],
+    ledger_hashes: dict[str, str] | None = None,
+    secret: str | None = None,
+) -> dict[str, Any]:
+    """Validate artifact metadata and custody ledger consistency before compiling manifest."""
+    errors = validate_affidavit_metadata(
+        artifacts,
+        custodian_principal=officer_badge_id,
+        ledger_hashes=ledger_hashes,
+    )
+    if errors:
+        raise AffidavitValidationError(errors)
+
+    digests = [str(a["sha256"]).strip().lower() for a in artifacts]
+    compiled = compile_signed_manifest(
+        case_id=case_id,
+        officer_badge_id=officer_badge_id,
+        artifact_digests=digests,
+        secret=secret,
+    )
+    compiled["metadata_validated"] = True
+    compiled["custody_chain_checked"] = ledger_hashes is not None
+    compiled["artifact_references"] = [
+        {
+            "artifact_id": str(a["artifact_id"]).strip(),
+            "device_id": str(a["device_id"]).strip(),
+            "acquired_at": str(a["acquired_at"]).strip(),
+            "sha256": str(a["sha256"]).strip().lower(),
+        }
+        for a in artifacts
+    ]
+    return compiled

@@ -534,6 +534,83 @@ def fulfill_evidence_upload(payload: UploadEvidenceViaLinkRequest):
             token=payload.token,
             upload_data=payload.model_dump(),
         )
+ feat/726-evidence-integrity-dashboard
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+# ---------- Evidence Integrity Dashboard API (Issue #726) ----------
+
+import csv as _csv
+import io as _io
+from fastapi.responses import StreamingResponse as _StreamingResponse
+from app.services import audit as _evidence_audit
+
+
+@router.get("/integrity-dashboard")
+def integrity_dashboard():
+    results = evidence_service.get_integrity_dashboard()
+
+    _evidence_audit.record_event(
+        actor_id="SYSTEM",
+        actor_role="system",
+        action="EVIDENCE_INTEGRITY_DASHBOARD_VERIFIED",
+        resource_type="evidence",
+        metadata={"items_checked": len(results)},
+    )
+
+    return {
+        "total": len(results),
+        "verified": sum(r["status"] == "VERIFIED" for r in results),
+        "modified": sum(r["status"] == "MODIFIED" for r in results),
+        "missing": sum(r["status"] == "MISSING" for r in results),
+        "results": results,
+    }
+
+
+@router.get("/integrity-dashboard/history")
+def integrity_verification_history():
+    return {"history": evidence_service.get_verification_history()}
+
+
+@router.get("/integrity-dashboard/export")
+def export_integrity_dashboard():
+    results = evidence_service.get_integrity_dashboard()
+
+    output = _io.StringIO()
+    writer = _csv.DictWriter(
+        output,
+        fieldnames=[
+            "evidence_id",
+            "status",
+            "verified",
+            "verified_at",
+            "stored_sha256",
+            "calculated_sha256",
+        ],
+    )
+    writer.writeheader()
+    writer.writerows(results)
+
+    _evidence_audit.record_event(
+        actor_id="SYSTEM",
+        actor_role="system",
+        action="EVIDENCE_INTEGRITY_REPORT_EXPORTED",
+        resource_type="evidence",
+        metadata={"items_exported": len(results)},
+    )
+
+    output.seek(0)
+    return _StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": "attachment; filename=evidence-integrity.csv"
+        },
+    )
+
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except evidence_service.EvidenceStorageError as exc:
@@ -605,4 +682,5 @@ def download_case_court_bundle_endpoint(
             "Content-Disposition": f'attachment; filename="Court_Bundle_{case_id}.zip"',
         },
     )
+
 

@@ -44,3 +44,18 @@ def traces(
             limit=limit,
         )
     }
+
+
+@router.get("/spans")
+def export_spans(
+    limit: int = Query(100, ge=1, le=200),
+    principal: Principal = Depends(get_current_principal),
+):
+    """Export bounded structured JSON span records scoped to the caller's tenant."""
+    _authorize(principal)
+    spans = tracing.export_spans(
+        tenant_id=principal.tenant_id,
+        is_admin=principal.role == "admin",
+        limit=limit,
+    )
+    return {"spans": spans, "count": len(spans)}

@@ -16,6 +16,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.routers import (
     advisory,
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
 
     jurisdiction,
     response_teams,
@@ -34,6 +36,8 @@ from app.routers import (
     cli_spoof,
     syndicate_triage,
     mule_freeze,
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
 
     webhooks,
 
@@ -146,6 +150,8 @@ from app.routers import (
     voice_fingerprint,
     voice_safety_hotline,
     wallet_inspector,
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
 
     job_verify,
     cyberbullying,
@@ -159,7 +165,10 @@ from app.routers import (
     webhook_security,
     ws_pubsub,
 
+ feat/726-evidence-integrity-dashboard
+
     multimedia_verification,
+
 )
 from app.routers.audit import router as audit_router
 from app.security import try_resolve_optional_principal
@@ -317,11 +326,15 @@ app.include_router(shift_handover.router)
 app.include_router(reputation.router)
 app.include_router(cooloff_guard.router)
 app.include_router(cooloff_guard.policy_cooloff_router)
+from app.routers.coercion_scorer import transcript_coercion_router
+app.include_router(transcript_coercion_router)
 app.include_router(doc_verifier.router)
 app.include_router(voice_safety_hotline.router)
 app.include_router(spatial_intelligence.router)
 app.include_router(analytics_heatmap.router)
 app.include_router(guardian_alert.router)
+from app.routers.complaint_packet import packets_router
+app.include_router(packets_router)
 app.include_router(stage_uniform_inspector.router)
 app.include_router(evidence_vault.router)
 app.include_router(remote_guard.router)
@@ -332,6 +345,8 @@ app.include_router(cfcfrms_outbox.router)
 app.include_router(audit_ledger.router)
 app.include_router(ncrp_drafter.router)
 app.include_router(crdt_sync.router)
+from app.routers.field_seizure import sync_crdt_router
+app.include_router(sync_crdt_router)
 app.include_router(auth_security.router)
 app.include_router(domain_intel.router)
 app.include_router(chunked_evidence.router)
@@ -524,7 +539,11 @@ async def audit_api_requests(request: Request, call_next):
 # Register centralized audit API.
 app.include_router(audit_router)
 
+ feat/726-evidence-integrity-dashboard
+feat/726-evidence-integrity-dashboard
+
 feat/731-webhook-delivery-monitoring
+
 app.include_router(webhooks.router)
 
 # Case audit-chain routes (/{incident_id}). Included AFTER audit_router so its
@@ -590,8 +609,11 @@ async def distributed_trace_middleware(request: Request, call_next):
         finally:
             _tracing.reset_current_trace(token)
 
+feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
 
 feat/731-webhook-delivery-monitoring
+
 
 app.include_router(maintenance.router)
 

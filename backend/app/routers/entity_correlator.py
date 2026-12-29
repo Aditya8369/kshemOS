@@ -20,11 +20,17 @@ class IncidentCaseInput(BaseModel):
 
 class CorrelateRequest(BaseModel):
     cases: list[IncidentCaseInput] = Field(..., min_length=1, max_length=100)
+    min_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    signal_weights: dict[str, float] | None = None
 
 
 @router.post("/correlate")
 def correlate_cases_endpoint(body: CorrelateRequest):
     try:
-        return correlate_incident_cases([c.model_dump() for c in body.cases])
+        return correlate_incident_cases(
+            [c.model_dump() for c in body.cases],
+            min_confidence=body.min_confidence,
+            weights=body.signal_weights,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

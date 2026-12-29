@@ -659,6 +659,21 @@ def get_dpdp_audit_trail() -> list[dict[str, Any]]:
         return copy.deepcopy(_dpdp_audit_log)
 
 
+def _init_defaults() -> None:
+    """Seed one representative unmask request for local demos and tests."""
+    if not _unmask_requests:
+        submit_unmask_request({
+            "record_id": "REP-2026-DELHI-8841",
+            "field_name": "aadhaar",
+            "case_fir_number": "FIR No. 142/2026 PS Cyber Crime",
+            "legal_basis": "SECTION_91_CRPC",
+            "justification": "Court-mandated notice to verify victim KYC against mule account beneficiary records.",
+            "requester_badge_id": "OFF-IO-4412",
+            "requester_name": "Inspector Rajesh Kumar",
+            "requester_role": "INVESTIGATOR",
+        })
+
+
 def reset():
     """Reset store state for clean test execution."""
     global _req_counter, _audit_counter
@@ -970,4 +985,5 @@ def detokenize_pii_text(
         "restored_tokens_count": restored_count,
         "audited_by": actor_id,
         "actor_role": actor_role,
+        "audit_transaction_id": audit_transaction_id,
     }
