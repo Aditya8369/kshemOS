@@ -330,3 +330,25 @@ def test_trace_is_available_from_engine(tmp_path):
     )
 
     assert engine.get_trace(result.evaluation_id) == result.trace
+
+@pytest.mark.parametrize("action", ["read", "update", "delete"])
+def test_cross_tenant_access_denied_for_all_actions(tmp_path, action):
+    rules = [{
+        "resource": "incidents",
+        "action": action,
+        "roles": ["commander"],
+        "same_tenant": True,
+    }]
+    engine, _ = create_engine(tmp_path, rules)
+
+    subject = PolicySubject("u1", "commander", "tenant-a")
+
+    result = engine.evaluate(
+        subject,
+        action,
+        "incidents",
+        {"tenant_id": "tenant-b"},
+    )
+
+    assert not result.allowed
+    assert result.reason_code == "tenant_mismatch"

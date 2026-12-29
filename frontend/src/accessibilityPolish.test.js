@@ -263,7 +263,22 @@ test('Shell.jsx provides an accessible compact mobile navigation menu at small w
     /e\.key === 'Escape'[\s\S]*?closeMobileMenu\(\)/,
     'Mobile menu must close upon pressing the Escape key'
   );
-});
+
+  assert.match(
+    shell,
+    /e\.key === 'Enter' \|\| e\.key === ' '/,
+    'Mobile menu must support Enter and Space keyboard activation'
+  );
+  assert.match(
+    shell,
+    /mobileMenuRef\.current\?\.focus\(\)/,
+    'Opening the menu must move focus into the menu'
+  );
+  assert.match(
+    shell,
+    /menuButtonRef\.current\?\.focus\(\)/,
+    'Closing the menu must restore focus to its button'
+  );});
 
 test('ContributorsPage.jsx supports accessible categories, mobile readability, empty state, and no unverified metrics', () => {
   const contributors = readComponent('components/ContributorsPage.jsx');

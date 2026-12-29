@@ -170,3 +170,28 @@ def test_configurable_retention_policy_and_dry_run(tmp_path):
     assert preview["erased_count"] == 0
     assert enforcer.reveal_pii("REC-CUSTOM") == "SensitiveData"
 
+
+def test_tenant_retention_policies_are_isolated(tmp_path):
+    enforcer = DPDPRetentionEnforcer(
+        database_url=f"sqlite:///{tmp_path / 'tenant_policy.db'}"
+    )
+
+    enforcer.set_retention_policy("tenant-a", {"closed_triage": 5})
+    enforcer.set_retention_policy("tenant-b", {"closed_triage": 90})
+
+    assert enforcer.get_retention_policy("tenant-a")["closed_triage"] == 5
+    assert enforcer.get_retention_policy("tenant-b")["closed_triage"] == 90
+    assert enforcer.get_retention_policy()["closed_triage"] == 30
+
+
+def test_tenant_retention_policy_rejects_invalid_ttl(tmp_path):
+    enforcer = DPDPRetentionEnforcer(
+        database_url=f"sqlite:///{tmp_path / 'tenant_invalid.db'}"
+    )
+
+    with pytest.raises(ValueError):
+        enforcer.set_retention_policy("tenant-a", {"closed_triage": 0})
+
+    with pytest.raises(ValueError):
+        enforcer.set_retention_policy("tenant-a", {"closed_triage": -10})
+

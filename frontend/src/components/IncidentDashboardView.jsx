@@ -266,6 +266,10 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
   const [mutualAidModalOpen, setMutualAidModalOpen] = useState(false);
   const [notificationConsoleOpen, setNotificationConsoleOpen] = useState(false);
   const [jointTaskforceMode, setJointTaskforceMode] = useState(false);
+  const [bulkTag, setBulkTag] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState([]);
+  const [bulkMessage, setBulkMessage] = useState('');
 
   const [widgetLayout, setWidgetLayout] = useState(() => {
     try {
@@ -347,6 +351,33 @@ export default function IncidentDashboardView({ analystToken = '', externalFeed 
       }
     } finally {
       await refresh();
+    }
+  }
+
+  async function handleBulkTag(operation) {
+    const tag = bulkTag.trim().slice(0, 32);
+    if (!tag || bulkSelectedIds.length === 0) {
+      setBulkMessage('Enter a tag and select at least one incident.');
+      return;
+    }
+    setBulkBusy(true);
+    setBulkMessage('');
+    try {
+      for (const id of bulkSelectedIds) {
+        const incident = incidents.find((item) => item.id === id);
+        if (!incident) continue;
+        const currentTags = Array.isArray(incident.tags) ? incident.tags : [];
+        const nextTags = operation === 'add'
+          ? [...new Set([...currentTags, tag])]
+          : currentTags.filter((item) => item !== tag);
+        await handleUpdate(id, { tags: nextTags }, incident);
+      }
+      setBulkMessage(operation === 'add' ? 'Tag added to selected incidents.' : 'Tag removed from selected incidents.');
+      setBulkSelectedIds([]);
+    } catch (error) {
+      setBulkMessage(error?.message || 'Bulk tagging failed.');
+    } finally {
+      setBulkBusy(false);
     }
   }
 

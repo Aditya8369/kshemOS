@@ -323,3 +323,64 @@ def verify_case_evidence_integrity(case_id: str, exhibits: list[dict] | None = N
         "all_valid": chain_result["is_valid"] and len(tampered_ids) == 0,
         "exhibit_results": exhibit_results,
     }
+
+
+def _merkle_hash_pair(left: str, right: str) -> str:
+    return hashlib.sha256(f"{left}:{right}".encode("utf-8")).hexdigest()
+
+
+def compute_merkle_root(leaves: list[str]) -> str:
+    """Compute a deterministic SHA-256 Merkle root for incident audit entry hashes."""
+    if not leaves:
+        return GENESIS_HASH
+    level = list(leaves)
+    while len(level) > 1:
+        if len(level) % 2 == 1:
+            level.append(level[-1])
+        level = [_merkle_hash_pair(level[i], level[i + 1]) for i in range(0, len(level), 2)]
+    return level[0]
+
+
+def generate_merkle_proof(incident_id: str, sequence: int) -> dict:
+    """Generate a Merkle inclusion proof for a sequence entry in an incident audit chain."""
+    if sequence < 1:
+        raise ValueError("sequence must be >= 1")
+    chain_bundle = get_incident_audit_chain(incident_id)
+    entries = chain_bundle["entries"]
+    if not entries:
+        raise LookupError(f"No audit entries found for incident '{chain_bundle['incident_id']}'")
+
+    verification = chain_bundle["verification"]
+    if not verification["is_valid"]:
+        raise RuntimeError(
+            f"Audit chain corruption at sequence {verification['broken_at_sequence']}: {verification['reason']}"
+        )
+
+    target_index = next((i for i, e in enumerate(entries) if e.get("sequence") == sequence), None)
+    if target_index is None:
+        raise LookupError(f"Audit sequence {sequence} not found for incident '{chain_bundle['incident_id']}'")
+
+    leaves = [e["entry_hash"] for e in entries]
+    proof: list[dict[str, str]] = []
+    idx = target_index
+    level = list(leaves)
+    while len(level) > 1:
+        if len(level) % 2 == 1:
+            level.append(level[-1])
+        if idx % 2 == 0:
+            proof.append({"position": "right", "hash": level[idx + 1]})
+        else:
+            proof.append({"position": "left", "hash": level[idx - 1]})
+        level = [_merkle_hash_pair(level[i], level[i + 1]) for i in range(0, len(level), 2)]
+        idx //= 2
+
+    return {
+        "incident_id": chain_bundle["incident_id"],
+        "sequence": sequence,
+        "leaf_index": target_index,
+        "leaf_hash": leaves[target_index],
+        "proof": proof,
+        "merkle_root": level[0],
+        "entry_count": len(leaves),
+        "head_hash": verification["head_hash"],
+    }

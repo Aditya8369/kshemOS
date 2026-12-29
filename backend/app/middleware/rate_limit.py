@@ -154,6 +154,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         key, principal_type = resolve_rate_limit_key(request)
+        key = f"{key}:endpoint:{request.url.path}"
         decision = self.limiter.check(key)
 
         if not decision.allowed:

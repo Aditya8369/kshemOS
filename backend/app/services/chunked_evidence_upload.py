@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import shutil
@@ -28,6 +29,10 @@ class ChecksumMismatchError(ChunkedUploadError):
 
 class MagicByteValidationError(ChunkedUploadError):
     """Raised when magic bytes indicate a spoofed extension or executable payload."""
+
+
+class QuotaExceededError(ChunkedUploadError):
+    """Raised when a per-file or per-case upload byte quota is exceeded."""
 
 
 MAGIC_SIGNATURES: dict[str, tuple[bytes, ...]] = {
@@ -76,6 +81,7 @@ class UploadSession:
     officer_name: str = "Evidence Officer"
     mime_type: str = "application/octet-stream"
     chunk_sizes: dict[int, int] = field(default_factory=dict)
+    chunk_hashes: dict[int, str] = field(default_factory=dict)
     total_received_bytes: int = 0
     finalized: bool = False
     evidence_id: str | None = None
@@ -90,8 +96,10 @@ class ChunkedEvidenceUploader:
         default_max_bytes: int = 10_485_760,
         staging_dir: str | Path | None = None,
         default_ttl_seconds: int = 86_400,
+        default_case_max_bytes: int = 52_428_800,
     ) -> None:
         self.default_max_bytes = default_max_bytes
+        self.default_case_max_bytes = max(default_max_bytes, default_case_max_bytes)
         self.default_ttl_seconds = max(1, default_ttl_seconds)
         base_dir = staging_dir or os.getenv(
             "KSHEMOS_UPLOAD_STAGING_DIR",
@@ -129,6 +137,7 @@ class ChunkedEvidenceUploader:
                     officer_name TEXT NOT NULL,
                     mime_type TEXT NOT NULL,
                     chunk_sizes_json TEXT NOT NULL,
+                    chunk_hashes_json TEXT NOT NULL DEFAULT '{}',
                     total_received_bytes INTEGER NOT NULL DEFAULT 0,
                     finalized INTEGER NOT NULL DEFAULT 0,
                     evidence_id TEXT,
@@ -137,11 +146,20 @@ class ChunkedEvidenceUploader:
                 );
                 """
             )
+            cols = {
+                row[1]
+                for row in conn.execute("PRAGMA table_info(upload_sessions);").fetchall()
+            }
+            if "chunk_hashes_json" not in cols:
+                conn.execute(
+                    "ALTER TABLE upload_sessions ADD COLUMN chunk_hashes_json TEXT NOT NULL DEFAULT '{}';"
+                )
         finally:
             conn.close()
 
     def _row_to_session(self, row: tuple[Any, ...]) -> UploadSession:
         raw_sizes = json.loads(row[12] or "{}")
+        raw_hashes = json.loads(row[17] or "{}") if len(row) > 17 else {}
         return UploadSession(
             upload_id=row[0],
             filename=row[1],
@@ -156,6 +174,7 @@ class ChunkedEvidenceUploader:
             officer_name=row[10],
             mime_type=row[11],
             chunk_sizes={int(k): int(v) for k, v in raw_sizes.items()},
+            chunk_hashes={int(k): str(v) for k, v in raw_hashes.items()},
             total_received_bytes=int(row[13]),
             finalized=bool(row[14]),
             evidence_id=row[15],
@@ -168,7 +187,7 @@ class ChunkedEvidenceUploader:
             SELECT upload_id, filename, total_chunks, expected_sha256, max_bytes,
                    case_id, incident_id, category, title, ingested_by, officer_name,
                    mime_type, chunk_sizes_json, total_received_bytes, finalized,
-                   evidence_id, expires_at
+                   evidence_id, expires_at, chunk_hashes_json
             FROM upload_sessions WHERE upload_id = ?;
             """,
             (upload_id,),
@@ -202,21 +221,38 @@ class ChunkedEvidenceUploader:
         t = time.time() if now is None else float(now)
         ttl = self.default_ttl_seconds if ttl_seconds is None else max(1, int(ttl_seconds))
         upload_id = str(uuid.uuid4())
-        resolved_max = max_bytes or self.default_max_bytes
+        resolved_max = max_bytes if max_bytes is not None else self.default_max_bytes
+        if resolved_max < 1:
+            raise ChunkedUploadError("max_bytes must be >= 1")
+        if resolved_max > self.default_max_bytes:
+            raise QuotaExceededError(
+                f"Requested max_bytes ({resolved_max}) exceeds server limit ({self.default_max_bytes})"
+            )
         norm_sha = expected_sha256.lower().strip()
 
         (self.staging_dir / upload_id).mkdir(parents=True, exist_ok=True)
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE;")
+            case_used_row = conn.execute(
+                "SELECT COALESCE(SUM(total_received_bytes), 0) FROM upload_sessions WHERE case_id = ?;",
+                (case_id,),
+            ).fetchone()
+            case_used = int(case_used_row[0]) if case_used_row else 0
+            if case_used >= self.default_case_max_bytes:
+                conn.execute("ROLLBACK;")
+                shutil.rmtree(self.staging_dir / upload_id, ignore_errors=True)
+                raise QuotaExceededError(
+                    f"Case '{case_id}' has reached upload quota ({self.default_case_max_bytes} bytes)"
+                )
             conn.execute(
                 """
                 INSERT INTO upload_sessions (
                     upload_id, filename, total_chunks, expected_sha256, max_bytes,
                     case_id, incident_id, category, title, ingested_by, officer_name,
-                    mime_type, chunk_sizes_json, total_received_bytes, finalized,
+                    mime_type, chunk_sizes_json, chunk_hashes_json, total_received_bytes, finalized,
                     evidence_id, expires_at, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', 0, 0, NULL, ?, ?);
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '{}', '{}', 0, 0, NULL, ?, ?);
                 """,
                 (
                     upload_id,
@@ -257,19 +293,25 @@ class ChunkedEvidenceUploader:
         chunk_sha256: str,
         now: float | None = None,
     ) -> dict:
+        declared_hash = (chunk_sha256 or "").lower().strip()
         actual_hash = hashlib.sha256(data).hexdigest()
-        if actual_hash != chunk_sha256.lower().strip():
+        if not hmac.compare_digest(actual_hash, declared_hash):
             raise ChecksumMismatchError(
-                f"Chunk {index} SHA-256 mismatch: expected {chunk_sha256}, got {actual_hash}"
+                f"Chunk {index} SHA-256 mismatch: expected {declared_hash}, got {actual_hash}"
             )
 
         t = time.time() if now is None else float(now)
 
-        # Pre-check session bounds and stage chunk bytes to disk outside metadata commit lock
+        # Enforce bounds, immutability on resume, and byte quotas BEFORE writing chunk bytes to disk
         with self._lock:
             conn = self._connect()
             try:
                 session = self._load_session(conn, upload_id)
+                case_used_row = conn.execute(
+                    "SELECT COALESCE(SUM(total_received_bytes), 0) FROM upload_sessions WHERE case_id = ?;",
+                    (session.case_id,),
+                ).fetchone()
+                case_used = int(case_used_row[0]) if case_used_row else 0
             finally:
                 conn.close()
 
@@ -279,6 +321,31 @@ class ChunkedEvidenceUploader:
                 raise ChunkedUploadError(f"Upload session {upload_id} is already finalized")
             if index < 0 or index >= session.total_chunks:
                 raise ChunkedUploadError(f"Chunk index {index} out of range")
+
+            existing_hash = session.chunk_hashes.get(index)
+            if existing_hash is not None:
+                if hmac.compare_digest(existing_hash, actual_hash):
+                    missing = [i for i in range(session.total_chunks) if i not in session.chunk_sizes]
+                    return {
+                        "upload_id": upload_id,
+                        "chunk_index": index,
+                        "chunk_sha256": actual_hash,
+                        "missing_chunks": missing,
+                        "idempotent_replay": True,
+                    }
+                raise ChecksumMismatchError(
+                    f"Committed chunk {index} cannot be overwritten with different content"
+                )
+
+            prev_len = session.chunk_sizes.get(index, 0)
+            projected = session.total_received_bytes - prev_len + len(data)
+            if projected > session.max_bytes:
+                raise QuotaExceededError("Upload exceeds max_bytes quota")
+            projected_case = case_used - prev_len + len(data)
+            if projected_case > self.default_case_max_bytes:
+                raise QuotaExceededError(
+                    f"Case '{session.case_id}' exceeds upload quota ({self.default_case_max_bytes} bytes)"
+                )
 
             session_dir = self.staging_dir / upload_id
             session_dir.mkdir(parents=True, exist_ok=True)
@@ -291,22 +358,35 @@ class ChunkedEvidenceUploader:
             try:
                 conn.execute("BEGIN IMMEDIATE;")
                 session = self._load_session(conn, upload_id)
+                case_used_row = conn.execute(
+                    "SELECT COALESCE(SUM(total_received_bytes), 0) FROM upload_sessions WHERE case_id = ?;",
+                    (session.case_id,),
+                ).fetchone()
+                case_used = int(case_used_row[0]) if case_used_row else 0
                 prev_len = session.chunk_sizes.get(index, 0)
                 projected = session.total_received_bytes - prev_len + len(data)
                 if projected > session.max_bytes:
                     conn.execute("ROLLBACK;")
                     part_path.unlink(missing_ok=True)
-                    raise ChunkedUploadError("Upload exceeds max_bytes quota")
+                    raise QuotaExceededError("Upload exceeds max_bytes quota")
+                if case_used - prev_len + len(data) > self.default_case_max_bytes:
+                    conn.execute("ROLLBACK;")
+                    part_path.unlink(missing_ok=True)
+                    raise QuotaExceededError(
+                        f"Case '{session.case_id}' exceeds upload quota ({self.default_case_max_bytes} bytes)"
+                    )
 
                 session.chunk_sizes[index] = len(data)
+                session.chunk_hashes[index] = actual_hash
                 conn.execute(
                     """
                     UPDATE upload_sessions
-                    SET chunk_sizes_json = ?, total_received_bytes = ?
+                    SET chunk_sizes_json = ?, chunk_hashes_json = ?, total_received_bytes = ?
                     WHERE upload_id = ?;
                     """,
                     (
                         json.dumps({str(k): v for k, v in session.chunk_sizes.items()}),
+                        json.dumps({str(k): v for k, v in session.chunk_hashes.items()}),
                         projected,
                         upload_id,
                     ),
@@ -321,6 +401,7 @@ class ChunkedEvidenceUploader:
                 "chunk_index": index,
                 "chunk_sha256": actual_hash,
                 "missing_chunks": missing,
+                "idempotent_replay": False,
             }
 
     def missing_chunks(self, upload_id: str) -> list[int]:
@@ -331,6 +412,27 @@ class ChunkedEvidenceUploader:
             finally:
                 conn.close()
             return [i for i in range(session.total_chunks) if i not in session.chunk_sizes]
+
+    def get_resume_status(self, upload_id: str) -> dict[str, Any]:
+        """Return committed chunk indices, offsets, missing chunks, and quota status for resume."""
+        with self._lock:
+            conn = self._connect()
+            try:
+                session = self._load_session(conn, upload_id)
+            finally:
+                conn.close()
+            uploaded = sorted(session.chunk_sizes.keys())
+            missing = [i for i in range(session.total_chunks) if i not in session.chunk_sizes]
+            return {
+                "upload_id": upload_id,
+                "total_chunks": session.total_chunks,
+                "uploaded_chunks": uploaded,
+                "missing_chunks": missing,
+                "next_chunk_index": missing[0] if missing else None,
+                "total_received_bytes": session.total_received_bytes,
+                "max_bytes": session.max_bytes,
+                "finalized": session.finalized,
+            }
 
     def finalize(
         self,

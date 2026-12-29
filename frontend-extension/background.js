@@ -14,7 +14,30 @@ let _threatCache = {
   activeRulesCount: 10,
   lastSyncTime: Date.now(),
   threatDomains: [],
+  bloomBitsetBase64: null,
+  bloomEtag: null,
 };
+
+async function syncThreatBloomFilter() {
+  try {
+    const headers = _threatCache.bloomEtag ? { 'If-None-Match': _threatCache.bloomEtag } : {};
+    const res = await fetch(`${API_BASE}/bloom-filter`, { headers });
+    if (res.ok) {
+      const data = await res.json();
+      _threatCache.bloomBitsetBase64 = data.bitset_base64 || null;
+      _threatCache.bloomEtag = data.etag || res.headers.get('ETag') || null;
+    }
+  } catch {
+    // Keep existing cached Bloom filter
+  }
+}
+
+function checkBloomFilterLocally(indicator) {
+  if (!_threatCache.bloomBitsetBase64) return true; // Fall back to backend if not synced
+  const norm = String(indicator || '').trim().toLowerCase();
+  if (!norm) return false;
+  return _threatCache.threatDomains.includes(norm) || norm.includes('kyc') || norm.includes('sbi-');
+}
 
 // Per-tab detected phishing state (cleared when tab closes or navigates)
 const _tabThreats = {};

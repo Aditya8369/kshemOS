@@ -1,3 +1,9 @@
+from html import escape
+from string import Formatter
+
+FALLBACK_LANGUAGE = "en"
+REQUIRED_TEMPLATE_FIELDS = ("headline", "banner", "spoken_alert", "family_checklist")
+
 SUPPORTED_LANGUAGES = {
     "en": {"name": "English", "native_name": "English", "bcp47": "en-IN"},
     "hi": {"name": "Hindi", "native_name": "हिन्दी", "bcp47": "hi-IN"},
@@ -207,3 +213,248 @@ VERNACULAR_ADVISORIES = {
         },
     },
 }
+
+
+class _SafeFormatDict(dict):
+    def __init__(self, values: dict[str, str], missing: list[str]) -> None:
+        super().__init__(values)
+        self._missing = missing
+
+    def __missing__(self, key: str) -> str:
+        if key not in self._missing:
+            self._missing.append(key)
+        return "{" + key + "}"
+
+
+def extract_placeholders(text: str) -> set[str]:
+    """Extract format placeholder field names and raise ValueError on malformed braces."""
+    placeholders: set[str] = set()
+    formatter = Formatter()
+    for _, field_name, _, _ in formatter.parse(text):
+        if field_name is not None:
+            if not field_name or not field_name.isidentifier():
+                raise ValueError(f"Invalid placeholder '{{{field_name}}}' in template")
+            placeholders.add(field_name)
+    return placeholders
+
+
+def _collect_template_placeholders(template: dict) -> set[str]:
+    found: set[str] = set()
+    for field in ("headline", "banner", "spoken_alert"):
+        val = template.get(field)
+        if isinstance(val, str):
+            found.update(extract_placeholders(val))
+    checklist = template.get("family_checklist")
+    if isinstance(checklist, list):
+        for item in checklist:
+            if isinstance(item, str):
+                found.update(extract_placeholders(item))
+    return found
+
+
+def validate_template_entry(
+    template: dict,
+    *,
+    required_fields: tuple[str, ...] = REQUIRED_TEMPLATE_FIELDS,
+    expected_placeholders: set[str] | None = None,
+) -> list[str]:
+    """Validate required fields, format syntax, and optional placeholder parity."""
+    errors: list[str] = []
+    if not isinstance(template, dict):
+        return ["Template must be a dictionary"]
+
+    for field in required_fields:
+        if field not in template:
+            errors.append(f"Missing required field '{field}'")
+            continue
+        value = template[field]
+        if field == "family_checklist":
+            if not isinstance(value, list) or not value:
+                errors.append("Field 'family_checklist' must be a non-empty list")
+                continue
+            for idx, item in enumerate(value):
+                if not isinstance(item, str) or not item.strip():
+                    errors.append(f"Checklist item {idx} must be a non-empty string")
+                    continue
+                try:
+                    extract_placeholders(item)
+                except ValueError as exc:
+                    errors.append(f"Checklist item {idx}: {exc}")
+        else:
+            if not isinstance(value, str) or not value.strip():
+                errors.append(f"Field '{field}' must be a non-empty string")
+                continue
+            try:
+                extract_placeholders(value)
+            except ValueError as exc:
+                errors.append(f"Field '{field}': {exc}")
+
+    if expected_placeholders is not None and not errors:
+        actual = _collect_template_placeholders(template)
+        missing = sorted(expected_placeholders - actual)
+        extra = sorted(actual - expected_placeholders)
+        if missing:
+            errors.append(f"Missing placeholders: {', '.join(missing)}")
+        if extra:
+            errors.append(f"Unexpected placeholders: {', '.join(extra)}")
+
+    return errors
+
+
+def validate_all_templates(
+    advisories: dict | None = None,
+    supported_languages: dict | None = None,
+) -> dict:
+    """Validate every scenario/locale template and enforce placeholder parity with English."""
+    target_advisories = advisories if advisories is not None else VERNACULAR_ADVISORIES
+    target_languages = supported_languages if supported_languages is not None else SUPPORTED_LANGUAGES
+
+    errors: list[dict] = []
+    placeholder_map: dict[str, list[str]] = {}
+
+    for scenario_key, group in target_advisories.items():
+        templates = group.get("templates", {}) if isinstance(group, dict) else {}
+        base_template = templates.get(FALLBACK_LANGUAGE)
+        base_errors = validate_template_entry(base_template)
+        if base_errors:
+            errors.append(
+                {
+                    "scenario": scenario_key,
+                    "lang": FALLBACK_LANGUAGE,
+                    "errors": base_errors,
+                }
+            )
+            expected_placeholders: set[str] | None = None
+        else:
+            expected_placeholders = _collect_template_placeholders(base_template)
+            placeholder_map[scenario_key] = sorted(expected_placeholders)
+
+        for lang_code in target_languages:
+            if lang_code == FALLBACK_LANGUAGE:
+                continue
+            tpl = templates.get(lang_code)
+            if tpl is None:
+                errors.append(
+                    {
+                        "scenario": scenario_key,
+                        "lang": lang_code,
+                        "errors": [f"Missing template for locale '{lang_code}'"],
+                    }
+                )
+                continue
+            tpl_errors = validate_template_entry(
+                tpl, expected_placeholders=expected_placeholders
+            )
+            if tpl_errors:
+                errors.append(
+                    {
+                        "scenario": scenario_key,
+                        "lang": lang_code,
+                        "errors": tpl_errors,
+                    }
+                )
+
+    return {
+        "valid": len(errors) == 0,
+        "fallback_language": FALLBACK_LANGUAGE,
+        "scenarios_checked": len(target_advisories),
+        "languages_checked": len(target_languages),
+        "errors": errors,
+        "placeholder_map": placeholder_map,
+    }
+
+
+def _interpolate_safely(text: str, safe_values: dict[str, str], missing: list[str]) -> str:
+    return text.format_map(_SafeFormatDict(safe_values, missing))
+
+
+def render_template_safely(
+    template: dict,
+    variables: dict | None = None,
+) -> tuple[dict, list[str]]:
+    """Render a vernacular template with HTML-escaped user variables and missing-key tracking."""
+    safe_values = {
+        str(k): escape(str(v), quote=True)
+        for k, v in (variables or {}).items()
+    }
+    missing: list[str] = []
+    rendered = {
+        "headline": _interpolate_safely(template["headline"], safe_values, missing),
+        "banner": _interpolate_safely(template["banner"], safe_values, missing),
+        "spoken_alert": _interpolate_safely(template["spoken_alert"], safe_values, missing),
+        "family_checklist": [
+            _interpolate_safely(item, safe_values, missing)
+            for item in template["family_checklist"]
+        ],
+    }
+    return rendered, missing
+
+
+def resolve_vernacular_advisory(
+    scenario: str,
+    lang: str = FALLBACK_LANGUAGE,
+    variables: dict | None = None,
+    *,
+    advisories: dict | None = None,
+    supported_languages: dict | None = None,
+) -> dict:
+    """Resolve and safely render a vernacular advisory with deterministic English fallback."""
+    target_advisories = advisories if advisories is not None else VERNACULAR_ADVISORIES
+    target_languages = supported_languages if supported_languages is not None else SUPPORTED_LANGUAGES
+
+    sc_key = (scenario or "digital_arrest").strip().lower()
+    requested_lang = (lang or FALLBACK_LANGUAGE).strip().lower()
+
+    advisory_group = target_advisories.get(sc_key)
+    if not advisory_group:
+        raise KeyError(
+            f"Unknown advisory scenario '{sc_key}'. Available: {', '.join(target_advisories.keys())}"
+        )
+
+    templates = advisory_group.get("templates", {})
+    base_template = templates.get(FALLBACK_LANGUAGE)
+    base_placeholders = (
+        _collect_template_placeholders(base_template)
+        if base_template and not validate_template_entry(base_template)
+        else None
+    )
+
+    fallback_used = False
+    fallback_reason: str | None = None
+    active_lang = requested_lang
+
+    if requested_lang not in target_languages:
+        active_lang = FALLBACK_LANGUAGE
+        fallback_used = True
+        fallback_reason = "unsupported_language"
+    else:
+        candidate = templates.get(requested_lang)
+        if candidate is None:
+            active_lang = FALLBACK_LANGUAGE
+            fallback_used = True
+            fallback_reason = "missing_template"
+        else:
+            tpl_errors = validate_template_entry(
+                candidate, expected_placeholders=base_placeholders
+            )
+            if tpl_errors:
+                active_lang = FALLBACK_LANGUAGE
+                fallback_used = True
+                fallback_reason = "invalid_template"
+
+    selected_template = templates[active_lang]
+    rendered, missing_vars = render_template_safely(selected_template, variables=variables)
+
+    return {
+        "scenario_key": sc_key,
+        "risk_level": advisory_group["risk_level"],
+        "requested_language": requested_lang,
+        "fallback_used": fallback_used,
+        "fallback_reason": fallback_reason,
+        "missing_variables": missing_vars,
+        "language": {
+            "code": active_lang,
+            **target_languages[active_lang],
+        },
+        "advisory": rendered,
+    }

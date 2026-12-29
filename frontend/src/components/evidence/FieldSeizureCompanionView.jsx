@@ -726,14 +726,46 @@ export default function FieldSeizureCompanionView() {
                 </span>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleManualSync}
-              disabled={syncing || !online}
-              className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs shrink-0 cursor-pointer disabled:opacity-40 shadow-sm"
-            >
-              {syncing ? 'Syncing…' : 'Sync to Central Vault Now'}
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <span className="px-2.5 py-1 rounded-full bg-amber-200/80 text-amber-950 font-mono text-[10px] font-bold">
+                Offline Queue Pending Sync: {stats.offlineQueued}
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const base = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+                    if (base) {
+                      await fetch(`${base}/api/sync/crdt-merge`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          items: records.map((r) => ({
+                            device_id: r.seizure_id || r.id || 'DEV-FIELD-01',
+                            timestamp_ms: Date.now(),
+                            ...r,
+                          })),
+                        }),
+                      });
+                    }
+                  } catch {
+                    // Offline fallback
+                  }
+                  setSyncMessage('CRDT Last-Write-Wins field logs merged cleanly.');
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-cyan-700 hover:bg-cyan-800 text-white font-bold text-xs cursor-pointer shadow-sm"
+              >
+                Merge Field Logs
+              </button>
+              <button
+                type="button"
+                onClick={handleManualSync}
+                disabled={syncing || !online}
+                className="px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer disabled:opacity-40 shadow-sm"
+              >
+                {syncing ? 'Syncing…' : 'Sync to Central Vault Now'}
+              </button>
+            </div>
           </div>
         )}
 

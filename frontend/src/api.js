@@ -1003,7 +1003,7 @@ export async function dispatchMuleFreezeApi(data) {
   try {
     const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/dispatch`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getOfficerAuthHeaders() },
       body: JSON.stringify(data),
     });
     if (res.ok) return await res.json();
@@ -1038,7 +1038,7 @@ export async function acknowledgeMuleFreezeApi(freezeId, bankNodalRef, freezeOut
   try {
     const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/requests/${freezeId}/acknowledge`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getOfficerAuthHeaders() },
       body: JSON.stringify({ bank_nodal_ref: bankNodalRef, freeze_outcome: freezeOutcome, notes }),
     });
     if (res.ok) return await res.json();
@@ -1052,7 +1052,7 @@ export async function revokeMuleFreezeApi(freezeId, revokingOfficerBadgeId, revo
   try {
     const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/requests/${freezeId}/revoke`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getOfficerAuthHeaders() },
       body: JSON.stringify({
         revoking_officer_badge_id: revokingOfficerBadgeId,
         revocation_reason: revocationReason,
