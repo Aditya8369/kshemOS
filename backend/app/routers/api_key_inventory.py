@@ -21,6 +21,10 @@ class RotateApiKeyRequest(BaseModel):
     ttl_days: int = Field(default=30, ge=1, le=90)
 
 
+class SweepKeysRequest(BaseModel):
+    unused_ttl_days: int = Field(default=30, ge=1, le=365)
+
+
 @router.post("")
 def create_api_key(body: CreateApiKeyRequest, x_tenant_id: str = Header(...)):
     try:
@@ -32,6 +36,23 @@ def create_api_key(body: CreateApiKeyRequest, x_tenant_id: str = Header(...)):
 @router.get("")
 def list_api_keys(x_tenant_id: str = Header(...)):
     return {"keys": api_key_inventory_service.list_keys(tenant_id=x_tenant_id)}
+
+
+@router.post("/sweep")
+def sweep_stale_api_keys(
+    body: SweepKeysRequest,
+    x_tenant_id: str = Header(...),
+    x_actor_id: str = Header(...),
+):
+    """Revoke grace-expired, expired, and stale unused API keys for the tenant."""
+    try:
+        return api_key_inventory_service.sweep_expired_and_unused_keys(
+            tenant_id=x_tenant_id,
+            unused_ttl_days=body.unused_ttl_days,
+            actor_id=x_actor_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @router.get("/audit")

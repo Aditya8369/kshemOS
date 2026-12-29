@@ -1,9 +1,15 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.data.simulator_scenarios import SIMULATOR_SCENARIOS
+from app.services.simulator_replay import replay_scenario_turns
 
 router = APIRouter(prefix="/api/simulator", tags=["Digital Arrest Call Simulator"])
+
+
+class ReplayScenarioRequest(BaseModel):
+    intervention_threshold: int = Field(default=60, ge=1, le=100)
+    custom_turns: list[str] | None = None
 
 
 class StepEvaluationRequest(BaseModel):
@@ -71,3 +77,35 @@ def evaluate_simulator_step(body: StepEvaluationRequest):
         "recommended_response": choice["recommended_response"],
         "next_node": next_node,
     }
+
+
+@router.get("/scenarios/{scenario_id}/replay")
+def get_scenario_replay(
+    scenario_id: str,
+    intervention_threshold: int = Query(default=60, ge=1, le=100),
+):
+    """Deterministically replay a simulator scenario with turn-by-turn risk attribution."""
+    try:
+        return replay_scenario_turns(
+            scenario_id,
+            intervention_threshold=intervention_threshold,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/scenarios/{scenario_id}/replay")
+def post_scenario_replay(scenario_id: str, body: ReplayScenarioRequest):
+    """Replay a built-in scenario or custom dialogue turns with risk attribution timeline."""
+    try:
+        return replay_scenario_turns(
+            scenario_id,
+            intervention_threshold=body.intervention_threshold,
+            custom_turns=body.custom_turns,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

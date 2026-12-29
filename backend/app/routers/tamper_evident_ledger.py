@@ -4,9 +4,22 @@ from __future__ import annotations
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from app.services.custody_ledger_diagnostics import (
+    diagnose_sequence_integrity,
+    diff_ledger_snapshots,
+)
 from app.services.tamper_evident_ledger import tamper_evident_ledger
 
 router = APIRouter(prefix="/api/ledger", tags=["Tamper-Evident Security Ledger"])
+
+
+class SequenceDiagnosticsRequest(BaseModel):
+    entries: list[dict] = Field(default_factory=list)
+
+
+class SnapshotDiffRequest(BaseModel):
+    before_entries: list[dict] = Field(default_factory=list)
+    after_entries: list[dict] = Field(default_factory=list)
 
 
 class AppendLedgerEventRequest(BaseModel):
@@ -68,3 +81,21 @@ def verify_ledger_partition(
         start_seq=start_seq,
         end_seq=end_seq,
     )
+
+
+@router.post("/diagnostics/sequence-gaps")
+def diagnose_ledger_sequence_gaps(body: SequenceDiagnosticsRequest):
+    """Scan custody entries for sequence gaps, duplicates, ordering issues, and timestamp regressions."""
+    try:
+        return diagnose_sequence_integrity(body.entries)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/snapshots/diff")
+def diff_custody_ledger_snapshots(body: SnapshotDiffRequest):
+    """Deterministically compare two custody ledger snapshots for additions, deletions, or tampering."""
+    try:
+        return diff_ledger_snapshots(body.before_entries, body.after_entries)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

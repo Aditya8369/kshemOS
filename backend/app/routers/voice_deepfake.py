@@ -18,8 +18,16 @@ from app.models import (
     VoiceDeepfakeStatsResponse,
 )
 from app.services import voice_deepfake, voice_deepfake_detector
+from app.services.voice_spectral_buffer import BoundedAudioFrameBuffer, score_spectral_artifacts
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/voice-deepfake", tags=["Voice Deepfake Detector"])
+
+
+class SpectralScoreRequest(BaseModel):
+    audio_b64: str = Field(..., min_length=1)
+    max_chunk_bytes: int = Field(default=64_000, ge=2, le=512_000)
+    frame_size: int = Field(default=256, ge=32, le=2048)
 
 
 @router.websocket("/stream")
@@ -159,4 +167,19 @@ def analyze_voice_chunks_endpoint(request: VoiceDeepfakeInspectionRequest):
         window_seconds=2.5,
         case_id=request.case_id,
     )
+
+
+@router.post("/spectral-score")
+def score_spectral_artifacts_endpoint(payload: SpectralScoreRequest):
+    """Buffer a base64 PCM16 chunk with bounded limits and return heuristic spectral-artifact scoring."""
+    try:
+        raw_bytes = base64.b64decode(payload.audio_b64, validate=True)
+        buf = BoundedAudioFrameBuffer(
+            max_bytes=payload.max_chunk_bytes,
+            max_chunk_bytes=payload.max_chunk_bytes,
+        )
+        buf.append_chunk(raw_bytes)
+        return score_spectral_artifacts(buf.get_samples(), frame_size=payload.frame_size)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 

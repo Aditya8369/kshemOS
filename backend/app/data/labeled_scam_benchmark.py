@@ -239,3 +239,31 @@ BENCHMARK_CASES = [
         "context": {},
     },
 ]
+
+
+def get_binary_labeled_cases(include_inconclusive: bool = False) -> list[dict]:
+    """Return normalized binary-labeled cases from BENCHMARK_CASES for threshold evaluation."""
+    normalized: list[dict] = []
+    for case in BENCHMARK_CASES:
+        band = str(case.get("ground_truth_band", "")).strip().lower()
+        if band in {"critical", "high", "medium"}:
+            expected_is_scam = True
+        elif band == "low":
+            expected_is_scam = False
+        elif band == "inconclusive":
+            if not include_inconclusive:
+                continue
+            expected_is_scam = False
+        else:
+            continue
+
+        normalized.append(
+            {
+                "case_id": case["id"],
+                "category": case.get("category", "labeled"),
+                "ground_truth_band": band,
+                "expected_is_scam": expected_is_scam,
+                "transcript": case["transcript"],
+            }
+        )
+    return normalized

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import delete, inspect, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
@@ -889,3 +890,33 @@ def test_ensure_blob_row_generic_dialect_conflict_safe(durable_env, monkeypatch)
         monkeypatch.setattr(session, "get", real_get)
         assert locked.sha256 == sha
         session.commit()
+
+
+
+def test_alembic_migration_graph_has_valid_dependencies():
+    """Every migration must reference an existing parent revision."""
+    backend_dir = Path(__file__).resolve().parents[1]
+    config = Config(str(backend_dir / "alembic.ini"))
+    script = ScriptDirectory.from_config(config)
+
+    revisions = list(script.walk_revisions())
+    revision_ids = {revision.revision for revision in revisions}
+
+    assert len(revisions) == len(revision_ids), (
+        "Duplicate Alembic migration revision IDs detected"
+    )
+
+    for revision in revisions:
+        dependencies = revision.down_revision
+        if dependencies is None:
+            continue
+
+        if isinstance(dependencies, str):
+            dependencies = (dependencies,)
+
+        missing = set(dependencies) - revision_ids
+
+        assert not missing, (
+            f"Migration {revision.revision} references "
+            f"missing dependencies: {sorted(missing)}"
+        )

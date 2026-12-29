@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getOfficerAuthHeaders } from "../api";
 import {
     INITIAL_SHIFT_INCIDENTS,
     compileShiftHandoverLocally,
@@ -70,7 +71,7 @@ export default function ShiftHandoverBoard() {
                 try {
                     const res = await fetch(`${API_BASE}/api/handover/briefing`, {
                         method: "POST",
-                        headers: { "Content-Type": "application/json" },
+                        headers: { "Content-Type": "application/json", ...getOfficerAuthHeaders() },
                         body: JSON.stringify({
                             shift_label: shiftLabel,
                             outgoing_officer: outgoingOfficer,
@@ -114,14 +115,14 @@ export default function ShiftHandoverBoard() {
                     )}/acknowledge`,
                     {
                         method: "POST",
-                        headers: { "Content-Type": "application/json" },
+                        headers: { "Content-Type": "application/json", ...getOfficerAuthHeaders() },
                         body: JSON.stringify({ officer_name: incomingOfficer }),
                     }
                 );
                 if (res.ok) {
                     const refreshed = await fetch(`${API_BASE}/api/handover/briefing`, {
                         method: "POST",
-                        headers: { "Content-Type": "application/json" },
+                        headers: { "Content-Type": "application/json", ...getOfficerAuthHeaders() },
                         body: JSON.stringify({
                             shift_label: shiftLabel,
                             outgoing_officer: outgoingOfficer,

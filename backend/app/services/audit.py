@@ -164,36 +164,56 @@ def _classify_event(
     outcome: Outcome,
     metadata: dict[str, Any],
 ) -> dict[str, Any]:
-    """Determine whether an event is sensitive or unusual."""
+    """Classify access events and explain their risk scores."""
     action_lower = action.lower()
     resource_lower = resource_type.lower()
 
-    is_sensitive = (
-        resource_lower in _SENSITIVE_RESOURCE_TYPES
-        or any(marker in action_lower for marker in _SENSITIVE_ACTION_MARKERS)
+    risk_factors: list[str] = []
+    risk_score = 0
+
+    sensitive_resource = resource_lower in _SENSITIVE_RESOURCE_TYPES
+    sensitive_action = any(
+        marker in action_lower for marker in _SENSITIVE_ACTION_MARKERS
     )
 
-    is_unusual = (
-        outcome == "denied"
-        or any(marker in action_lower for marker in _UNUSUAL_ACTION_MARKERS)
-    )
+    if sensitive_resource:
+        risk_factors.append("sensitive_resource")
+        risk_score += 30
+
+    if sensitive_action:
+        risk_factors.append("sensitive_action")
+        risk_score += 20
+
+    if outcome == "denied":
+        risk_factors.append("denied_access")
+        risk_score += 40
+
+    if any(marker in action_lower for marker in _UNUSUAL_ACTION_MARKERS):
+        risk_factors.append("unusual_action")
+        risk_score += 25
 
     http_status = metadata.get("http_status", 0)
-
     try:
         http_status = int(http_status)
     except (TypeError, ValueError):
         http_status = 0
 
-    is_unusual = (
-        is_unusual
+    if http_status in (401, 403, 429) or http_status >= 500:
+        risk_factors.append("unusual_http_status")
+        risk_score += 30
+
+    is_sensitive = sensitive_resource or sensitive_action
+    is_unusual = bool(
+        outcome == "denied"
+        or any(marker in action_lower for marker in _UNUSUAL_ACTION_MARKERS)
         or http_status in (401, 403, 429)
         or http_status >= 500
     )
 
+    risk_score = min(risk_score, 100)
     risk_level = (
-        "high" if is_unusual
-        else "medium" if is_sensitive
+        "high" if risk_score >= 60
+        else "medium" if risk_score >= 30
         else "low"
     )
 
@@ -201,6 +221,8 @@ def _classify_event(
         "is_sensitive": is_sensitive,
         "is_unusual": is_unusual,
         "risk_level": risk_level,
+        "risk_score": risk_score,
+        "risk_factors": risk_factors,
     }
 
 

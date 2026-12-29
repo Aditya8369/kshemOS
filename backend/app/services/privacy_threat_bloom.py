@@ -74,3 +74,33 @@ class KAnonymityBucketIndex:
 
 regional_bloom = SaltedBloomFilter()
 k_anon_index = KAnonymityBucketIndex()
+
+
+def export_threat_bloom_filter() -> dict:
+    """
+    Serialize active phishing domains and flagged VPAs into a base64-encoded
+    Bloom filter bitset with version metadata and ETag.
+    """
+    bf = SaltedBloomFilter(bit_size=2048, num_hashes=4, salt="kshemos-mesh-v1")
+    seed_indicators = [
+        "onlinesbi-verification-kyc.xyz",
+        "hdfc-secure-auth-login.top",
+        "myaadhaar-update-portal.online",
+        "echallan-parivahan-pay.vip",
+        "customs.refund.desk@okicici",
+        "cbi.bail.escrow@ybl",
+    ]
+    for ind in seed_indicators:
+        bf.add(ind)
+
+    b64 = bf.to_base64()
+    etag = hashlib.sha256(b64.encode("ascii")).hexdigest()[:16]
+    return {
+        "version": "1.0.0",
+        "bit_size": bf.bit_size,
+        "num_hashes": bf.num_hashes,
+        "salt": bf.salt,
+        "indicator_count": len(seed_indicators),
+        "bitset_base64": b64,
+        "etag": f'"{etag}"',
+    }

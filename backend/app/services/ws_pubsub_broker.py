@@ -155,3 +155,21 @@ class EventBroker:
 
 shared_cluster_bus = ClusterPubSubBus()
 default_event_broker = EventBroker(bus=shared_cluster_bus)
+
+
+def broadcast_new_incident(region: str, incident: dict[str, Any]) -> dict[str, Any]:
+    """Broadcast a NEW_INCIDENT event to region-subscribed WebSocket clients."""
+    channel = f"officer-feed:{(region or 'national').strip().lower()}"
+    return shared_cluster_bus.publish(
+        channel,
+        {"event_type": "NEW_INCIDENT", "region": region, "incident": incident},
+    )
+
+
+def broadcast_freeze_ack(region: str, ack_payload: dict[str, Any]) -> dict[str, Any]:
+    """Broadcast a FREEZE_ACK event to region-subscribed WebSocket clients."""
+    channel = f"officer-feed:{(region or 'national').strip().lower()}"
+    return shared_cluster_bus.publish(
+        channel,
+        {"event_type": "FREEZE_ACK", "region": region, "ack": ack_payload},
+    )

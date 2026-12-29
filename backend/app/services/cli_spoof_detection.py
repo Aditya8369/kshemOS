@@ -665,3 +665,53 @@ try:
 except Exception:
     pass
 
+
+def analyze_sip_headers(
+    from_header: str,
+    p_asserted_identity: str = "",
+    claimed_cli: str = "",
+    stir_shaken_verstat: str = "NONE",
+) -> Dict[str, Any]:
+    """
+    Analyze SIP From vs P-Asserted-Identity headers, known spoofed +140 / +91-11-2309
+    prefix rules, and STIR/SHAKEN attestation level (A/B/C/NONE).
+    """
+    from_clean = (from_header or "").strip()
+    pai_clean = (p_asserted_identity or "").strip()
+    cli_clean = re.sub(r"[\s\-()]+", "", claimed_cli or from_clean)
+
+    mismatch = bool(pai_clean and from_clean and pai_clean.lower() not in from_clean.lower())
+    spoofed_prefix = any(p in cli_clean for p in ("+140", "140", "+91112309", "0112309"))
+
+    spoof_prob = 0.10
+    reasons: List[str] = []
+    if mismatch:
+        spoof_prob += 0.50
+        reasons.append("SIP From header diverges from P-Asserted-Identity trunk origin.")
+    if spoofed_prefix:
+        spoof_prob += 0.35
+        reasons.append("Matched known spoofed +140 / +91-11-2309 VoIP prefix rule.")
+
+    verstat = (stir_shaken_verstat or "NONE").upper()
+    if verstat in ("A", "TN-VALIDATION-PASSED"):
+        attestation_grade = "A"
+    elif verstat == "B":
+        attestation_grade = "B"
+    elif verstat == "C":
+        attestation_grade = "C"
+        spoof_prob += 0.10
+    else:
+        attestation_grade = "NONE"
+        spoof_prob += 0.15
+
+    spoof_prob = round(min(0.99, spoof_prob), 2)
+    return {
+        "from_header": from_clean,
+        "p_asserted_identity": pai_clean,
+        "header_mismatch": mismatch,
+        "spoofed_prefix_hit": spoofed_prefix,
+        "attestation_grade": attestation_grade,
+        "spoof_probability": spoof_prob,
+        "reasons": reasons,
+    }
+

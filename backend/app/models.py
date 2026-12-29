@@ -290,6 +290,12 @@ class Incident(BaseModel):
  feat/727-privacy-request-management
  feat/727-privacy-request-management
  feat/727-privacy-request-management
+ feat/727-privacy-request-management
+
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+
     resolution_review_status: str = "not_reviewed"
     resolution_reviews: list[dict] = []
 
@@ -2544,7 +2550,13 @@ class FreezeStatsResponse(BaseModel):
  feat/727-privacy-request-management
  feat/727-privacy-request-management
  feat/727-privacy-request-management
+ feat/727-privacy-request-management
 
+
+
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
 
 
 
@@ -2556,8 +2568,13 @@ class ResolutionReviewRequest(BaseModel):
     feedback: str = Field(min_length=1, max_length=2000)
 
  feat/727-privacy-request-management
+ feat/727-privacy-request-management
 feat/727-privacy-request-management
  feat/727-privacy-request-management
+
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+
 
      # ============================================================
 
@@ -4066,4 +4083,13 @@ class PhishHeuristicEvaluationResponse(BaseModel):
     killswitch_deep_link: str
  feat/727-privacy-request-management
  feat/727-privacy-request-management
+ feat/727-privacy-request-management
+
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+
+
+
+
+
 

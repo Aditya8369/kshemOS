@@ -3,6 +3,7 @@ from pydantic import BaseModel, Field
 
 from app.services.packet_compiler import (
     compile_1930_complaint_packet,
+    compile_i4c_packet_with_evidence,
     validate_ifsc,
     validate_utr,
 )
@@ -49,6 +50,27 @@ def validate_banking_identifiers(
 def compile_complaint_packet_endpoint(body: ComplaintPacketRequest):
     try:
         return compile_1930_complaint_packet(
+            complainant_name=body.complainant_name,
+            mobile=body.mobile,
+            state=body.state,
+            district=body.district,
+            scam_category=body.scam_category,
+            suspect_contact=body.suspect_contact,
+            narrative=body.narrative,
+            transfers=[t.model_dump() for t in body.transfers],
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+packets_router = APIRouter(prefix="/api/packets", tags=["I4C Complaint Packet Compiler"])
+
+
+@packets_router.post("/compile")
+def compile_i4c_packet_endpoint(body: ComplaintPacketRequest):
+    """Compile structured I4C / NCRB 1930 complaint packet returning JSON and printable HTML."""
+    try:
+        return compile_i4c_packet_with_evidence(
             complainant_name=body.complainant_name,
             mobile=body.mobile,
             state=body.state,

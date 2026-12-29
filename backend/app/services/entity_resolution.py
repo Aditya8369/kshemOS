@@ -25,6 +25,68 @@ def normalize_ifsc(raw: str) -> str:
     return re.sub(r"\s+", "", (raw or "").strip().upper())
 
 
+def normalize_email(raw: str) -> str:
+    cleaned = (raw or "").strip().lower()
+    if "@" not in cleaned:
+        return ""
+    user, domain = cleaned.split("@", 1)
+    if not user or "." not in domain:
+        return ""
+    if domain == "gmail.com":
+        user = user.split("+", 1)[0].replace(".", "")
+    return f"{user}@{domain}"
+
+
+def normalize_device_id(raw: str) -> str:
+    return re.sub(r"[^a-z0-9_-]", "", (raw or "").strip().lower())
+
+
+DEFAULT_SIGNAL_WEIGHTS: dict[str, float] = {
+    "exact_phone": 0.45,
+    "exact_vpa": 0.50,
+    "exact_bank_account": 0.60,
+    "exact_device": 0.40,
+    "exact_email": 0.35,
+    "fuzzy_name": 0.25,
+}
+
+
+def compute_link_confidence(
+    reasons: list[str],
+    weights: dict[str, float] | None = None,
+) -> tuple[float, list[dict[str, Any]], str]:
+    """Compute a deterministic bounded [0.0, 1.0] confidence score using noisy-OR weighting."""
+    active_weights = {**DEFAULT_SIGNAL_WEIGHTS, **(weights or {})}
+    breakdown: list[dict[str, Any]] = []
+    miss_prob = 1.0
+
+    for reason in reasons:
+        if reason.startswith("fuzzy_name:"):
+            try:
+                sim = float(reason.split(":", 1)[1])
+            except ValueError:
+                sim = 0.0
+            base_w = max(0.0, min(1.0, float(active_weights.get("fuzzy_name", 0.25))))
+            contribution = round(base_w * max(0.0, min(1.0, sim)), 4)
+            signal = "fuzzy_name"
+        else:
+            signal = reason
+            contribution = round(max(0.0, min(1.0, float(active_weights.get(reason, 0.1)))), 4)
+        miss_prob *= 1.0 - contribution
+        breakdown.append({"signal": signal, "reason": reason, "weight": contribution})
+
+    score = round(max(0.0, min(1.0, 1.0 - miss_prob)), 4)
+    if score >= 0.80:
+        tier = "confirmed_identity"
+    elif score >= 0.55:
+        tier = "high_confidence"
+    elif score >= 0.35:
+        tier = "possible_match"
+    else:
+        tier = "low_confidence"
+    return score, breakdown, tier
+
+
 def jaro_winkler_similarity(s1: str, s2: str) -> float:
     """Compute Jaro-Winkler similarity in [0.0, 1.0]."""
     a, b = s1.lower().strip(), s2.lower().strip()
@@ -121,6 +183,10 @@ def _pair_reasons(ri: dict[str, Any], rj: dict[str, Any], name_threshold: float)
         reasons.append("exact_vpa")
     if ri["account"] and ri["account"] == rj["account"] and ri["ifsc"] == rj["ifsc"]:
         reasons.append("exact_bank_account")
+    if ri.get("device_id") and ri["device_id"] == rj.get("device_id"):
+        reasons.append("exact_device")
+    if ri.get("email") and ri["email"] == rj.get("email"):
+        reasons.append("exact_email")
     if ri["name"] and rj["name"]:
         sim = jaro_winkler_similarity(ri["name"], rj["name"])
         if sim >= name_threshold:
@@ -128,8 +194,14 @@ def _pair_reasons(ri: dict[str, Any], rj: dict[str, Any], name_threshold: float)
     return reasons
 
 
-def resolve_entities(records: list[dict[str, Any]], name_threshold: float = 0.88) -> dict[str, Any]:
-    """Resolve and cluster cross-channel scam reports using indexed multi-key blocking + fuzzy match."""
+def resolve_entities(
+    records: list[dict[str, Any]],
+    name_threshold: float = 0.88,
+    min_confidence: float = 0.0,
+    weights: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """Resolve and cluster cross-channel scam reports using indexed multi-key blocking + weighted scoring."""
+    threshold = max(0.0, min(1.0, float(min_confidence)))
     n = len(records)
     uf = UnionFind(n)
     normalized: list[dict[str, Any]] = []
@@ -145,6 +217,8 @@ def resolve_entities(records: list[dict[str, Any]], name_threshold: float = 0.88
             "vpa": normalize_vpa(rec.get("vpa", "")),
             "ifsc": normalize_ifsc(rec.get("ifsc", "")),
             "account": re.sub(r"\s+", "", rec.get("account", "")),
+            "device_id": normalize_device_id(rec.get("device_id", "")),
+            "email": normalize_email(rec.get("email", "")),
             "name": (rec.get("name") or "").strip(),
         }
         normalized.append(item)
@@ -155,6 +229,10 @@ def resolve_entities(records: list[dict[str, Any]], name_threshold: float = 0.88
             exact_buckets.setdefault(f"vpa:{item['vpa']}", []).append(idx)
         if item["account"]:
             exact_buckets.setdefault(f"acct:{item['ifsc']}:{item['account']}", []).append(idx)
+        if item["device_id"]:
+            exact_buckets.setdefault(f"dev:{item['device_id']}", []).append(idx)
+        if item["email"]:
+            exact_buckets.setdefault(f"em:{item['email']}", []).append(idx)
         for bkey in _name_blocking_keys(item["name"]):
             name_buckets.setdefault(bkey, []).append(idx)
 
@@ -185,14 +263,19 @@ def resolve_entities(records: list[dict[str, Any]], name_threshold: float = 0.88
         ri, rj = normalized[i], normalized[j]
         reasons = _pair_reasons(ri, rj, name_threshold)
         if reasons:
-            uf.union(i, j)
-            links.append(
-                {
-                    "source": ri["report_id"],
-                    "target": rj["report_id"],
-                    "reasons": reasons,
-                }
-            )
+            confidence, breakdown, match_tier = compute_link_confidence(reasons, weights=weights)
+            if confidence >= threshold:
+                uf.union(i, j)
+                links.append(
+                    {
+                        "source": ri["report_id"],
+                        "target": rj["report_id"],
+                        "reasons": reasons,
+                        "confidence": confidence,
+                        "match_tier": match_tier,
+                        "signal_breakdown": breakdown,
+                    }
+                )
 
     clusters_map: dict[int, list[str]] = {}
     for i in range(n):
@@ -205,6 +288,7 @@ def resolve_entities(records: list[dict[str, Any]], name_threshold: float = 0.88
         "provenance_links": links,
         "comparisons_evaluated": comparisons_evaluated,
         "brute_force_pairs": (n * (n - 1)) // 2,
+        "min_confidence": threshold,
     }
 
 
