@@ -25,7 +25,8 @@ HARVESTED_HONEYPOT_ACCOUNTS: set[str] = set()
 def _get_store():
     """Return the configured graph adapter."""
     global _graph_store
-
+    if _graph_store is None:
+        _graph_store = create_graph_store()
     return _graph_store
 
 
