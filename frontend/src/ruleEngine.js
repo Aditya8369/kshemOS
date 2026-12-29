@@ -747,7 +747,7 @@ export function scanCurrencyImageLocally(file) {
           confidence = Math.max(confidence, 0.82);
         }
 
-        reasons.push(`Resolution estimate: ${Math.round(width)}Ã—${Math.round(height)} px.`);
+        reasons.push(`Resolution estimate: ${Math.round(width)}×${Math.round(height)} px.`);
         reasons.push(`Brightness and sharpness look ${mean > 0.55 ? 'bright' : 'moderate'} enough for a quick check.`);
 
         resolve({ verdict, confidence, reasons, suspicious_file_name: suspiciousFileName, screenshot_shape: screenshotShape, text_like_pattern: textLikePattern });

@@ -470,6 +470,95 @@ def submit_feedback(
         return dict(rec)
 
 
+def generate_shift_handover_brief(
+    region: Optional[str] = None,
+    shift_window: str = "Evening -> Night Watch (20:00 IST)",
+) -> Dict[str, Any]:
+    """
+    Auto-compile an end-of-shift briefing aggregating open P0/P1 incidents,
+    pending 1930/CFCFRMS outbox jobs, and SLA-breached takedowns.
+    """
+    from datetime import datetime, timezone
+
+    open_incidents = [
+        inc for inc in _incidents.values()
+        if (not region or inc.get("region", "").lower() == region.lower())
+        and inc.get("status", "open").lower() not in ("closed", "resolved")
+    ]
+
+    try:
+        from app.services import cfcfrms_gateway
+        pending_outbox = [
+            j for j in cfcfrms_gateway.list_outbox_jobs()
+            if j.get("status") in ("PENDING", "RETRYING", "DLQ")
+        ]
+    except Exception:
+        pending_outbox = []
+
+    try:
+        from app.services import takedown_service
+        overdue_td = takedown_service.get_overdue_takedown_notices().get("overdue_notices", [])
+    except Exception:
+        overdue_td = []
+
+    action_items = [
+        *[
+            {
+                "type": "OPEN_INCIDENT",
+                "id": inc.get("id"),
+                "priority": inc.get("severity", "P1"),
+                "summary": f"{inc.get('category', 'Cyber Fraud')} in {inc.get('region', 'National')}",
+            }
+            for inc in open_incidents[:10]
+        ],
+        *[
+            {
+                "type": "PENDING_1930_OUTBOX",
+                "id": j.get("job_id"),
+                "priority": "P0" if j.get("status") == "DLQ" else "P1",
+                "summary": f"1930 Outbox {j.get('status')} (Ack #{j.get('acknowledgement_no')})",
+            }
+            for j in pending_outbox[:10]
+        ],
+        *[
+            {
+                "type": "OVERDUE_TAKEDOWN",
+                "id": td.get("notice_id"),
+                "priority": "P1",
+                "summary": f"SLA Breached domain: {td.get('domain')}",
+            }
+            for td in overdue_td[:10]
+        ],
+    ]
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    markdown = (
+        f"# OFFICER SHIFT HANDOVER BRIEF\n"
+        f"- **Shift Window:** `{shift_window}`\n"
+        f"- **Region:** `{region or 'All Regions'}`\n"
+        f"- **Generated (UTC):** `{now_iso}`\n\n"
+        f"## Summary Counts\n"
+        f"- **Open Incidents:** {len(open_incidents)}\n"
+        f"- **Pending / Failed 1930 Outbox Jobs:** {len(pending_outbox)}\n"
+        f"- **Overdue / SLA-Breached Takedowns:** {len(overdue_td)}\n\n"
+        f"## Priority Action Items\n"
+        + ("\n".join(f"- **[{a['priority']}] {a['type']}** (`{a['id']}`): {a['summary']}" for a in action_items) or "- No pending action items.")
+    )
+
+    return {
+        "generated_at": now_iso,
+        "region": region or "All Regions",
+        "shift_window": shift_window,
+        "counts": {
+            "open_incidents": len(open_incidents),
+            "pending_outbox_jobs": len(pending_outbox),
+            "overdue_takedowns": len(overdue_td),
+        },
+        "action_items": action_items,
+        "brief_markdown": markdown,
+    }
+
+
 def submit_approval(
     rec_id: str,
     decision: Literal["approved", "rejected"],
@@ -500,3 +589,92 @@ def submit_approval(
 
         _RECOMMENDATION_REGISTRY[rec_id] = rec
         return dict(rec)
+
+
+def generate_shift_handover_brief(
+    region: Optional[str] = None,
+    shift_window: str = "Evening -> Night Watch (20:00 IST)",
+) -> Dict[str, Any]:
+    """
+    Auto-compile an end-of-shift briefing aggregating open P0/P1 incidents,
+    pending 1930/CFCFRMS outbox jobs, and SLA-breached takedowns.
+    """
+    from datetime import datetime, timezone
+
+    open_incidents = [
+        inc for inc in _incidents.values()
+        if (not region or inc.get("region", "").lower() == region.lower())
+        and inc.get("status", "open").lower() not in ("closed", "resolved")
+    ]
+
+    try:
+        from app.services import cfcfrms_gateway
+        pending_outbox = [
+            j for j in cfcfrms_gateway.list_outbox_jobs()
+            if j.get("status") in ("PENDING", "RETRYING", "DLQ")
+        ]
+    except Exception:
+        pending_outbox = []
+
+    try:
+        from app.services import takedown_service
+        overdue_td = takedown_service.get_overdue_takedown_notices().get("overdue_notices", [])
+    except Exception:
+        overdue_td = []
+
+    action_items = [
+        *[
+            {
+                "type": "OPEN_INCIDENT",
+                "id": inc.get("id"),
+                "priority": inc.get("severity", "P1"),
+                "summary": f"{inc.get('category', 'Cyber Fraud')} in {inc.get('region', 'National')}",
+            }
+            for inc in open_incidents[:10]
+        ],
+        *[
+            {
+                "type": "PENDING_1930_OUTBOX",
+                "id": j.get("job_id"),
+                "priority": "P0" if j.get("status") == "DLQ" else "P1",
+                "summary": f"1930 Outbox {j.get('status')} (Ack #{j.get('acknowledgement_no')})",
+            }
+            for j in pending_outbox[:10]
+        ],
+        *[
+            {
+                "type": "OVERDUE_TAKEDOWN",
+                "id": td.get("notice_id"),
+                "priority": "P1",
+                "summary": f"SLA Breached domain: {td.get('domain')}",
+            }
+            for td in overdue_td[:10]
+        ],
+    ]
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    markdown = (
+        f"# OFFICER SHIFT HANDOVER BRIEF\n"
+        f"- **Shift Window:** `{shift_window}`\n"
+        f"- **Region:** `{region or 'All Regions'}`\n"
+        f"- **Generated (UTC):** `{now_iso}`\n\n"
+        f"## Summary Counts\n"
+        f"- **Open Incidents:** {len(open_incidents)}\n"
+        f"- **Pending / Failed 1930 Outbox Jobs:** {len(pending_outbox)}\n"
+        f"- **Overdue / SLA-Breached Takedowns:** {len(overdue_td)}\n\n"
+        f"## Priority Action Items\n"
+        + ("\n".join(f"- **[{a['priority']}] {a['type']}** (`{a['id']}`): {a['summary']}" for a in action_items) or "- No pending action items.")
+    )
+
+    return {
+        "generated_at": now_iso,
+        "region": region or "All Regions",
+        "shift_window": shift_window,
+        "counts": {
+            "open_incidents": len(open_incidents),
+            "pending_outbox_jobs": len(pending_outbox),
+            "overdue_takedowns": len(overdue_td),
+        },
+        "action_items": action_items,
+        "brief_markdown": markdown,
+    }

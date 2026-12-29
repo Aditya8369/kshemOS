@@ -1,7 +1,7 @@
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
-from app.services.warrant_forensics import verify_warrant_document
+from app.services.warrant_forensics import verify_warrant_document, verify_warrant_document_structured
 
 router = APIRouter(prefix="/api/documents", tags=["Warrant & Notice Forensics"])
 
@@ -29,6 +29,18 @@ async def verify_uploaded_notice(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+warrants_router = APIRouter(prefix="/api/warrants", tags=["Cryptographic Warrant & Court Order Verifier"])
+
+
+@warrants_router.post("/verify-document")
+def verify_warrant_document_endpoint(body: TextNoticeVerifyRequest):
+    """
+    Verify mandatory CNR format, court seal typography, and invalid online custody
+    clauses, returning a structured forgery checklist.
+    """
+    return verify_warrant_document_structured(text=body.text, filename=body.filename)
+
+
 @router.post("/verify-text")
 def verify_notice_text_only(body: TextNoticeVerifyRequest):
     try:
@@ -39,3 +51,15 @@ def verify_notice_text_only(body: TextNoticeVerifyRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+warrants_router = APIRouter(prefix="/api/warrants", tags=["Cryptographic Warrant & Court Order Verifier"])
+
+
+@warrants_router.post("/verify-document")
+def verify_warrant_document_endpoint(body: TextNoticeVerifyRequest):
+    """
+    Verify mandatory CNR format, court seal typography, and invalid online custody
+    clauses, returning a structured forgery checklist.
+    """
+    return verify_warrant_document_structured(text=body.text, filename=body.filename)

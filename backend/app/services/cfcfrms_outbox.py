@@ -157,10 +157,14 @@ class CFCFRMSOutboxService:
         conn = self._connect()
         try:
             existing = conn.execute(
-                "SELECT outbox_id, status, attempts, last_error, acknowledgement_no, next_retry_at FROM cfcfrms_outbox WHERE idempotency_key = ?;",
+                "SELECT outbox_id, status, attempts, last_error, acknowledgement_no, next_retry_at, payload_json FROM cfcfrms_outbox WHERE idempotency_key = ?;",
                 (idem_key,),
             ).fetchone()
+            canonical_payload = json.dumps(payload, sort_keys=True)
             if existing is not None:
+                existing_payload = json.dumps(json.loads(existing[6]), sort_keys=True) if existing[6] else "{}"
+                if canonical_payload != existing_payload:
+                    raise ValueError("Idempotency key conflict: payload mismatch")
                 return {
                     "outbox_id": existing[0],
                     "idempotency_key": idem_key,
@@ -333,4 +337,21 @@ class CFCFRMSOutboxService:
         sender: Callable[[dict[str, Any]], str] | None = None,
     ) -> dict[str, Any]:
         rec = self.get_record(outbox_id)
+        if rec["status"] not in ("DEAD_LETTER", "RETRYING"):
+            raise RuntimeError(f"Outbox item {outbox_id} is in state {rec['status']}, cannot replay")
+        now_iso = datetime.now(timezone.utc).isoformat()
+        conn = self._connect()
+        try:
+            cur = conn.execute(
+                """
+                UPDATE cfcfrms_outbox
+                SET status = 'PENDING', next_retry_at = NULL, updated_at = ?
+                WHERE outbox_id = ? AND status IN ('DEAD_LETTER', 'RETRYING');
+                """,
+                (now_iso, outbox_id),
+            )
+            if cur.rowcount == 0:
+                raise RuntimeError(f"Concurrent replay or invalid state for outbox_id: {outbox_id}")
+        finally:
+            self._close_if_transient(conn)
         return self._dispatch(outbox_id, rec["payload"], sender=sender)

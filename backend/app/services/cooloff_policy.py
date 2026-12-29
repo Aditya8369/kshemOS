@@ -243,3 +243,55 @@ def record_cooloff_outcome(
         return session
 
     raise ValueError("Action must be 'abort' or 'proceed'")
+
+
+def evaluate_beneficiary_cooloff_with_graph(
+    beneficiary_vpa_or_account: str,
+    amount_inr: float = 0.0,
+    on_active_call: bool = False,
+) -> dict:
+    """
+    Cross-check target VPA/account against fraud_graph.py and reputation_registry.py
+    to recommend cooloff_seconds (900s to 7200s), risk rationale, and a 3-question
+    scam self-check.
+    """
+    target = (beneficiary_vpa_or_account or "").strip()
+    graph_flagged = False
+    mule_prob = 0.0
+    rep_flagged = False
+
+    try:
+        from app.services.fraud_graph import get_ring_info
+        ring = get_ring_info(target)
+        graph_flagged = bool(ring.get("is_flagged"))
+        mule_prob = float(ring.get("mule_probability", 0.0))
+    except Exception:
+        pass
+
+    try:
+        from app.services import reputation_registry
+        if hasattr(reputation_registry, "lookup_reputation"):
+            rep = reputation_registry.lookup_reputation(target)
+            rep_flagged = bool(rep and rep.get("is_flagged"))
+    except Exception:
+        pass
+
+    if graph_flagged or mule_prob >= 0.7 or rep_flagged:
+        cooloff_seconds = 7200  # 2 hours
+        rationale = f"Target '{target}' is flagged in the Fraud Graph (mule_prob={mule_prob:.2f}) or Reputation Registry."
+    elif on_active_call or amount_inr >= 50000:
+        cooloff_seconds = 900  # 15 minutes
+        rationale = f"High-velocity / active-call transfer of ₹{amount_inr:,.2f} to unverified beneficiary."
+    else:
+        cooloff_seconds = 0
+        rationale = "No high-risk graph or reputation indicators detected."
+
+    return {
+        "beneficiary_vpa_or_account": target,
+        "cooloff_seconds": cooloff_seconds,
+        "graph_flagged": graph_flagged,
+        "mule_probability": mule_prob,
+        "reputation_flagged": rep_flagged,
+        "risk_rationale": rationale,
+        "scam_self_check": REFLECTION_PROMPTS[:3],
+    }

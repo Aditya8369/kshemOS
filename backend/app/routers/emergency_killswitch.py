@@ -23,6 +23,7 @@ from app.models import (
     EmergencyMitigationReceiptRequest,
 )
 from app.security import Principal, require_principal_roles
+from app.services import audit
 from app.services import emergency_killswitch as service
 from app.services.emergency_killswitch_guard import (
     KillswitchConflictError,
@@ -78,6 +79,15 @@ def reset_receipts(
 ):
     """Reset the mitigation receipts store (for testing)."""
     service.reset_receipt_store()
+    audit.record_event(
+        actor_id=principal.officer_id or principal.subject or "unknown",
+        actor_role=principal.role,
+        action="emergency_killswitch.reset",
+        resource_type="emergency_killswitch",
+        resource_id="receipts",
+        outcome="success",
+        source="emergency_killswitch",
+    )
     return {"status": "reset_successful"}
 
 
@@ -100,12 +110,23 @@ def activate_killswitch_guard(
     )),
 ):
     try:
-        return emergency_killswitch_guard.activate(
+        result = emergency_killswitch_guard.activate(
             switch_id=switch_id,
             actor_id=principal.officer_id or principal.subject,
             reason=body.reason,
             expected_version=body.expected_version,
         )
+        audit.record_event(
+            actor_id=principal.officer_id or principal.subject or "unknown",
+            actor_role=principal.role,
+            action="emergency_killswitch.activate",
+            resource_type="emergency_killswitch",
+            resource_id=switch_id,
+            outcome="success",
+            source="emergency_killswitch",
+            metadata={"reason": body.reason},
+        )
+        return result
     except KillswitchConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -119,11 +140,22 @@ def request_killswitch_release(
     )),
 ):
     try:
-        return emergency_killswitch_guard.request_release(
+        result = emergency_killswitch_guard.request_release(
             switch_id=switch_id,
             actor_id=principal.officer_id or principal.subject,
             reason=body.reason,
         )
+        audit.record_event(
+            actor_id=principal.officer_id or principal.subject or "unknown",
+            actor_role=principal.role,
+            action="emergency_killswitch.request_release",
+            resource_type="emergency_killswitch",
+            resource_id=switch_id,
+            outcome="success",
+            source="emergency_killswitch",
+            metadata={"reason": body.reason},
+        )
+        return result
     except KillswitchConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -136,10 +168,20 @@ def approve_killswitch_release(
     )),
 ):
     try:
-        return emergency_killswitch_guard.approve_release(
+        result = emergency_killswitch_guard.approve_release(
             switch_id=switch_id,
             approver_id=principal.officer_id or principal.subject,
         )
+        audit.record_event(
+            actor_id=principal.officer_id or principal.subject or "unknown",
+            actor_role=principal.role,
+            action="emergency_killswitch.approve_release",
+            resource_type="emergency_killswitch",
+            resource_id=switch_id,
+            outcome="success",
+            source="emergency_killswitch",
+        )
+        return result
     except SelfApprovalForbiddenError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except KillswitchConflictError as exc:

@@ -32,6 +32,7 @@ export default function TransferCoolOffModal({
     const [guardianName, setGuardianName] = useState("Aarav Sharma");
     const [guardianPhone, setGuardianPhone] = useState("+91-9820112233");
     const [guardianConfirmed, setGuardianConfirmed] = useState(false);
+    const [notUnderVideoPressure, setNotUnderVideoPressure] = useState(false);
     const [engineMode, setEngineMode] = useState("local");
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState("");
@@ -462,24 +463,37 @@ export default function TransferCoolOffModal({
                                 Transfer Released after Reflection & Guardian Verification.
                             </div>
                         ) : (
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                                <button
-                                    type="button"
-                                    onClick={() => handleResolve("abort")}
-                                    className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400"
-                                >
-                                    Cancel & Protect Funds (Recommended)
-                                </button>
-                                <button
-                                    type="button"
-                                    disabled={!canProceed}
-                                    onClick={() => handleResolve("proceed")}
-                                    className="rounded-xl border border-slate-700 bg-slate-950 px-5 py-2.5 text-xs font-semibold text-slate-200 hover:border-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
-                                >
-                                    {secondsLeft > 0
-                                        ? `Proceed Locked (${formatCountdownClock(secondsLeft)} remaining)`
-                                        : "Release Transfer After Checks"}
-                                </button>
+                            <div className="space-y-3">
+                                <label className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-950/20 p-3 text-xs text-amber-200 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={notUnderVideoPressure}
+                                        onChange={(e) => setNotUnderVideoPressure(e.target.checked)}
+                                        className="accent-amber-400"
+                                    />
+                                    <span>
+                                        <strong>Confirm Not Under Video Call Pressure:</strong> I confirm nobody is coercing me on a WhatsApp/Skype/Telegram video call.
+                                    </span>
+                                </label>
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <button
+                                        type="button"
+                                        onClick={() => handleResolve("abort")}
+                                        className="rounded-xl bg-emerald-500 px-5 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400"
+                                    >
+                                        Cancel & Protect Funds (Recommended)
+                                    </button>
+                                    <button
+                                        type="button"
+                                        disabled={!canProceed || !notUnderVideoPressure}
+                                        onClick={() => handleResolve("proceed")}
+                                        className="rounded-xl border border-slate-700 bg-slate-950 px-5 py-2.5 text-xs font-semibold text-slate-200 hover:border-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
+                                    >
+                                        {secondsLeft > 0
+                                            ? `Proceed Locked (${formatCountdownClock(secondsLeft)} remaining)`
+                                            : "Release Transfer After Checks"}
+                                    </button>
+                                </div>
                             </div>
                         )}
                     </div>

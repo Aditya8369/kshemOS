@@ -289,8 +289,10 @@ class Incident(BaseModel):
     resolved_at: Optional[int]
  feat/728-backup-validation
  feat/728-backup-validation
+ feat/728-backup-validation
     resolution_review_status: str = "not_reviewed"
     resolution_reviews: list[dict] = []
+
 
 
     resolution_review_status: str = "not_reviewed"
@@ -2547,12 +2549,16 @@ class ResolutionReviewRequest(BaseModel):
     feedback: str = Field(min_length=1, max_length=2000)
 
 
+
+
 # ---------- Incident Resolution Quality Reviews ----------
 
 class ResolutionReviewRequest(BaseModel):
     decision: Literal["approved", "rejected"]
     documentation_rating: int = Field(ge=1, le=5)
     feedback: str = Field(min_length=1, max_length=2000)
+
+
 
      # ============================================================
 
@@ -4058,8 +4064,5 @@ class PhishHeuristicEvaluationResponse(BaseModel):
     killswitch_deep_link: str
  feat/728-backup-validation
  feat/728-backup-validation
-
-
-
 
 

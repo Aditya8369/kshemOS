@@ -3,7 +3,7 @@ from pydantic import BaseModel, Field
 
 from app.data.drill_scenarios import DRILL_SCENARIOS
 
-router = APIRouter(prefix="/api/drills", tags=["Scam Defense Training Drills"])
+router = APIRouter(prefix="/api/training-drills", tags=["Scam Defense Training Drills"])
 
 
 class DrillEvaluateRequest(BaseModel):

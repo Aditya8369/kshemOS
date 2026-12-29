@@ -2,6 +2,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.services.cooloff_policy import (
+    evaluate_beneficiary_cooloff_with_graph,
     evaluate_transfer_cooloff,
     record_cooloff_outcome,
     request_guardian_verification,
@@ -59,6 +60,22 @@ def trigger_guardian_check(session_id: str, body: GuardianCheckRequest):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+policy_cooloff_router = APIRouter(prefix="/api/policy", tags=["Transfer Cool-Off Policy"])
+
+
+@policy_cooloff_router.post("/cooloff-evaluate")
+def evaluate_policy_cooloff_endpoint(body: CoolOffEvaluateRequest):
+    """
+    Cross-check target VPA/account against fraud_graph.py and reputation_registry.py,
+    returning cooloff_seconds, risk rationale, and a 3-question scam self-check.
+    """
+    return evaluate_beneficiary_cooloff_with_graph(
+        beneficiary_vpa_or_account=body.beneficiary_vpa_or_account,
+        amount_inr=body.amount_inr,
+        on_active_call=body.on_active_call,
+    )
+
+
 @router.post("/{session_id}/resolve")
 def resolve_cooloff_gate(session_id: str, body: CoolOffResolveRequest):
     try:
@@ -69,3 +86,19 @@ def resolve_cooloff_gate(session_id: str, body: CoolOffResolveRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+policy_cooloff_router = APIRouter(prefix="/api/policy", tags=["Transfer Cool-Off Policy"])
+
+
+@policy_cooloff_router.post("/cooloff-evaluate")
+def evaluate_policy_cooloff_endpoint(body: CoolOffEvaluateRequest):
+    """
+    Cross-check target VPA/account against fraud_graph.py and reputation_registry.py,
+    returning cooloff_seconds, risk rationale, and a 3-question scam self-check.
+    """
+    return evaluate_beneficiary_cooloff_with_graph(
+        beneficiary_vpa_or_account=body.beneficiary_vpa_or_account,
+        amount_inr=body.amount_inr,
+        on_active_call=body.on_active_call,
+    )

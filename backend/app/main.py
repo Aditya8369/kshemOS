@@ -16,7 +16,9 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.routers import (
     advisory,
+ feat/728-backup-validation
 feat/728-backup-validation
+
     jurisdiction,
     response_teams,
     mutual_aid,
@@ -35,6 +37,8 @@ feat/728-backup-validation
     syndicate_triage,
     mule_freeze,
  feat/728-backup-validation
+ feat/728-backup-validation
+
     webhooks,
 
     provenance,
@@ -136,6 +140,7 @@ feat/728-backup-validation
     tenant_workload,
     threat_intelligence,
     threat_pipeline,
+    training_drills,
     triage,
     upi_inspector,
     url_check,
@@ -146,6 +151,8 @@ feat/728-backup-validation
     voice_safety_hotline,
     wallet_inspector,
  feat/728-backup-validation
+ feat/728-backup-validation
+
     job_verify,
     cyberbullying,
     email_forensics,
@@ -157,6 +164,10 @@ feat/728-backup-validation
 
     webhook_security,
     ws_pubsub,
+
+ feat/728-backup-validation
+
+    multimedia_verification,
 
 )
 from app.routers.audit import router as audit_router
@@ -245,6 +256,8 @@ async def api_rate_limit_middleware(request: Request, call_next):
     return await call_next(request)
 
 
+from app.middleware.rate_limit import RateLimitMiddleware
+
 # Permissive CORS for hackathon demo purposes — tighten before any real deployment.
 app.add_middleware(
     CORSMiddleware,
@@ -253,6 +266,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RateLimitMiddleware)
 
 # Register National Cyber Crime Reporting Portal (1930) Bi-directional Gateway
 app.include_router(cfcfrms_router)
@@ -277,6 +291,7 @@ app.include_router(geofence.router)
 app.include_router(alerts.router)
 app.include_router(triage.router)
 app.include_router(drills.router)
+app.include_router(training_drills.router)
 app.include_router(multilingual_asr.router)
 app.include_router(live_call_safety.router)
 app.include_router(incident_notifications.router)
@@ -288,6 +303,7 @@ app.include_router(cli_spoof.router)
 app.include_router(syndicate_triage.router)
 app.include_router(syndicate_triage.webhook_router)
 app.include_router(mule_freeze.router)
+app.include_router(multimedia_verification.router)
 app.include_router(provenance.router)
 app.include_router(regional_threat_mesh.router)
 app.include_router(takedown.router)
@@ -302,11 +318,14 @@ app.include_router(sms_header_verifier.router)
 app.include_router(sms_header_verifier.sms_fusion_router)
 from app.routers.safety_cards import safety_rat_router
 app.include_router(safety_rat_router)
+from app.routers.doc_verifier import warrants_router
+app.include_router(warrants_router)
 app.include_router(extension_guardian.router)
 app.include_router(smishing_guard.router)
 app.include_router(shift_handover.router)
 app.include_router(reputation.router)
 app.include_router(cooloff_guard.router)
+app.include_router(cooloff_guard.policy_cooloff_router)
 app.include_router(doc_verifier.router)
 app.include_router(voice_safety_hotline.router)
 app.include_router(spatial_intelligence.router)
@@ -364,6 +383,7 @@ app.include_router(identity_verifier.router)
 app.include_router(sim_swap_warning.router)
 app.include_router(preparedness.router)
 app.include_router(permission_auditor.router)
+app.include_router(risk_propagation.router)
 
 
 @app.get("/", tags=["Health"])
@@ -514,6 +534,10 @@ async def audit_api_requests(request: Request, call_next):
 app.include_router(audit_router)
 
  feat/728-backup-validation
+ feat/728-backup-validation
+
+feat/731-webhook-delivery-monitoring
+
 app.include_router(webhooks.router)
 
 # Case audit-chain routes (/{incident_id}). Included AFTER audit_router so its
@@ -581,6 +605,10 @@ async def distributed_trace_middleware(request: Request, call_next):
 
 
  feat/728-backup-validation
+ feat/728-backup-validation
+
+feat/731-webhook-delivery-monitoring
+
 
 app.include_router(maintenance.router)
 

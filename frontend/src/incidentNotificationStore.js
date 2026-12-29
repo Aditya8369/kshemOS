@@ -324,7 +324,7 @@ export class IncidentNotificationStore {
     const assignmentTimeIso = new Date(incident.updated_at || Date.now()).toISOString();
 
     const bodySnippet = [
-      `OFFICIAL DISPATCH NOTICE â€” RESTRICTED TO AUTHORIZED PERSONNEL`,
+      `OFFICIAL DISPATCH NOTICE — RESTRICTED TO AUTHORIZED PERSONNEL`,
       `Incident Reference ID: ${incId}`,
       `Jurisdiction Command: ${jurId}`,
       `Operational Sector: ${region}`,
