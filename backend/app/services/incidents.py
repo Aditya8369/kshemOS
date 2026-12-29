@@ -1,9 +1,10 @@
-"""Incident lifecycle with in-memory and PostgreSQL persistence."""
+﻿"""Incident lifecycle with in-memory and PostgreSQL persistence."""
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 import itertools
+import json
 import threading
 import time
 import uuid
@@ -241,7 +242,7 @@ def derive_title(description: str) -> str:
     if len(first_sentence) <= TITLE_MAX_LENGTH:
         return first_sentence or "Untitled report"
 
-    return first_sentence[: TITLE_MAX_LENGTH - 1].rstrip() + "…"
+    return first_sentence[: TITLE_MAX_LENGTH - 1].rstrip() + "â€¦"
 
 
 def create_incident(
@@ -807,7 +808,7 @@ def merge_crdt_fields(
             if extra_fields:
                 updated.update(extra_fields)
             if conflicts:
-                updated["open_conflicts"] = list(conflicts)
+                updated["open_conflicts"] = sorted(`n                    conflicts,`n                    key=lambda conflict: json.dumps(conflict, sort_keys=True, default=str),`n                )
             if not direct_changes:
                 updated["version"] = current.get("version", 1) + 1
                 updated["updated_at"] = ts
@@ -827,7 +828,7 @@ def merge_crdt_fields(
         if extra_fields:
             updated.update(extra_fields)
         if conflicts:
-            updated["open_conflicts"] = list(conflicts)
+            updated["open_conflicts"] = sorted(`n                    conflicts,`n                    key=lambda conflict: json.dumps(conflict, sort_keys=True, default=str),`n                )
         if not direct_changes:
             updated["version"] = current.get("version", 1) + 1
             updated["updated_at"] = ts
@@ -1937,5 +1938,6 @@ def update_collaboration_note(
         force=force,
         now=now,
     )
+
 
 
