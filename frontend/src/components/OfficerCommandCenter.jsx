@@ -21,6 +21,7 @@ import TakedownNoticeGeneratorView from './TakedownNoticeGeneratorView';
 import FieldSeizureCompanionView from './evidence/FieldSeizureCompanionView';
 import VoiceDeepfakeDetectorView from './VoiceDeepfakeDetectorView';
 import National1930QueueDrawer from './National1930QueueDrawer';
+import StageUniformInspectorView from './StageUniformInspectorView';
 
 import {
   lookupFraudRing,

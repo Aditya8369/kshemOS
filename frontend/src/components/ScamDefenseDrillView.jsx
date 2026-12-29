@@ -47,7 +47,7 @@ export default function ScamDefenseDrillView() {
         async function loadScenarios() {
             if (!API_BASE) return;
             try {
-                const res = await fetch(`${API_BASE}/api/drills/scenarios`);
+                const res = await fetch(`${API_BASE}/api/training-drills/scenarios`);
                 if (res.ok) {
                     const data = await res.json();
                     if (active && Array.isArray(data.scenarios) && data.scenarios.length > 0) {
@@ -93,7 +93,7 @@ export default function ScamDefenseDrillView() {
         let evaluation = null;
         if (API_BASE && engineMode === "backend") {
             try {
-                const res = await fetch(`${API_BASE}/api/drills/evaluate`, {
+                const res = await fetch(`${API_BASE}/api/training-drills/evaluate`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({

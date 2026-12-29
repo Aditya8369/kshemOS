@@ -567,7 +567,7 @@ export default function FraudGraphView({
                 </span>
                 {activeNode.isHarvested && (
                   <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/40 font-bold uppercase text-[9px]">
-                    ðŸ¯ Trapped by Honeypot
+                    🍯 Trapped by Honeypot
                   </span>
                 )}
                 {inspectedNode && (
@@ -591,7 +591,7 @@ export default function FraudGraphView({
                   onClick={() => onSelectNode(activeNode.id)}
                   className="text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-[var(--saffron)] text-white hover:bg-[#e06610] transition-colors"
                 >
-                  Trace Ring â†’
+                  Trace Ring →
                 </button>
               )}
 
@@ -717,7 +717,7 @@ export default function FraudGraphView({
               </div>
 
               <p className="text-xs text-[var(--mist)] font-mono break-all sm:break-normal">
-                {edge.source} â†” {edge.target}
+                {edge.source} ↔ {edge.target}
               </p>
 
               <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs min-w-0">
@@ -790,7 +790,7 @@ export default function FraudGraphView({
                 </p>
 
                 <p className="text-xs font-mono text-white break-all sm:break-words mt-1">
-                  {path.accounts.join(' â†” ')}
+                  {path.accounts.join(' ↔ ')}
                 </p>
 
                 <p className="text-xs text-[var(--mist)] mt-1">
@@ -821,7 +821,7 @@ export default function FraudGraphView({
                     </div>
 
                     <p className="text-xs font-mono text-[var(--mist)] break-all sm:break-normal">
-                      {edge.source} â†” {edge.target}
+                      {edge.source} ↔ {edge.target}
                     </p>
 
                     <dl className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs min-w-0">

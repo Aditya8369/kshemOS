@@ -289,8 +289,10 @@ class Incident(BaseModel):
     resolved_at: Optional[int]
  feat/727-privacy-request-management
  feat/727-privacy-request-management
+ feat/727-privacy-request-management
     resolution_review_status: str = "not_reviewed"
     resolution_reviews: list[dict] = []
+
 
 
     resolution_review_status: str = "not_reviewed"
@@ -2544,6 +2546,8 @@ class FreezeStatsResponse(BaseModel):
  feat/727-privacy-request-management
 
 
+
+
 # ---------- Incident Resolution Quality Reviews ----------
 
 class ResolutionReviewRequest(BaseModel):
@@ -2551,8 +2555,10 @@ class ResolutionReviewRequest(BaseModel):
     documentation_rating: int = Field(ge=1, le=5)
     feedback: str = Field(min_length=1, max_length=2000)
 
+ feat/727-privacy-request-management
 feat/727-privacy-request-management
  feat/727-privacy-request-management
+
      # ============================================================
 
 # ============================================================
@@ -4060,7 +4066,4 @@ class PhishHeuristicEvaluationResponse(BaseModel):
     killswitch_deep_link: str
  feat/727-privacy-request-management
  feat/727-privacy-request-management
-
-
-
 

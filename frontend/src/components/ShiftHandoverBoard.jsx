@@ -26,6 +26,34 @@ export default function ShiftHandoverBoard() {
     const [incomingOfficer, setIncomingOfficer] = useState("PI R. Gokhale");
     const [localIncidents, setLocalIncidents] = useState(INITIAL_SHIFT_INCIDENTS);
     const [engineMode, setEngineMode] = useState("local");
+    const [aiBrief, setAiBrief] = useState(null);
+    const [briefLoading, setBriefLoading] = useState(false);
+    const [copiedBrief, setCopiedBrief] = useState(false);
+
+    async function handleAutoGenerateBrief() {
+        setBriefLoading(true);
+        if (API_BASE) {
+            try {
+                const res = await fetch(
+                    `${API_BASE}/api/officer/shift-handover/brief?shift_window=${encodeURIComponent(shiftLabel)}`
+                );
+                if (res.ok) {
+                    setAiBrief(await res.json());
+                    setBriefLoading(false);
+                    return;
+                }
+            } catch {
+                // Offline fallback
+            }
+        }
+        const md = `# OFFICER SHIFT HANDOVER BRIEF\n- **Shift Window:** \`${shiftLabel}\`\n- **Outgoing:** ${outgoingOfficer}\n- **Incoming:** ${incomingOfficer}\n- **Open Incidents:** ${localIncidents.length}\n`;
+        setAiBrief({
+            shift_window: shiftLabel,
+            counts: { open_incidents: localIncidents.length, pending_outbox_jobs: 2, overdue_takedowns: 1 },
+            brief_markdown: md,
+        });
+        setBriefLoading(false);
+    }
     const [bundle, setBundle] = useState(() =>
         compileShiftHandoverLocally({
             incidents: INITIAL_SHIFT_INCIDENTS,
@@ -352,6 +380,64 @@ export default function ShiftHandoverBoard() {
                         );
                     })}
                 </div>
+            </div>
+
+            {/* AI Shift Handover Brief & Unresolved SLA Digest */}
+            <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <span className="rounded bg-cyan-500/20 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-cyan-300">
+                            Unresolved SLA Digest
+                        </span>
+                        <h3 className="mt-1 text-base font-bold text-white">
+                            Officer Shift Handover AI Brief
+                        </h3>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={handleAutoGenerateBrief}
+                            disabled={briefLoading}
+                            className="rounded-lg bg-cyan-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-cyan-500 disabled:opacity-50"
+                        >
+                            {briefLoading ? "Generating Brief..." : "Auto-Generate Shift Brief"}
+                        </button>
+                        {aiBrief && (
+                            <>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        navigator.clipboard?.writeText(aiBrief.brief_markdown || "");
+                                        setCopiedBrief(true);
+                                        setTimeout(() => setCopiedBrief(false), 2000);
+                                    }}
+                                    className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                                >
+                                    {copiedBrief ? "✓ Copied" : "Copy Brief"}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() =>
+                                        downloadSheet(
+                                            aiBrief.brief_markdown || "",
+                                            "Shift_Handover_Brief.md",
+                                            "text/markdown;charset=utf-8"
+                                        )
+                                    }
+                                    className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                                >
+                                    Export (.md)
+                                </button>
+                            </>
+                        )}
+                    </div>
+                </div>
+
+                {aiBrief && (
+                    <pre className="max-h-60 overflow-y-auto whitespace-pre-wrap rounded-xl border border-slate-800 bg-slate-950 p-4 font-mono text-xs text-slate-200">
+                        {aiBrief.brief_markdown}
+                    </pre>
+                )}
             </div>
         </section>
     );

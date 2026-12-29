@@ -445,7 +445,7 @@ export default function IncidentNotificationConsole({ onClose }) {
                       <div className="font-medium text-slate-200">{notif.recipient_name}</div>
                       <div className="text-[11px] text-slate-500 font-mono flex items-center gap-1.5">
                         <span>{notif.recipient_id}</span>
-                        <span>â€¢</span>
+                        <span>•</span>
                         <span className="uppercase text-[10px] text-indigo-400">{notif.recipient_role}</span>
                       </div>
                     </td>

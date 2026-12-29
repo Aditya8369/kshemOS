@@ -3,7 +3,7 @@ import json
 import os
 import secrets
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.models import (
@@ -14,7 +14,11 @@ from app.models import (
     GraphReviewEvaluationExport,
     RingLookupResponse,
 )
-from app.services.fraud_graph import get_ring_info
+from app.services.fraud_graph import (
+    export_deterministic_subgraph,
+    get_neighborhood_diagnostics,
+    get_ring_info,
+)
 from app.services.fraud_graph_reviews import (
     create_review,
     reverse_review,
@@ -111,6 +115,36 @@ def ring_lookup(
     analyst_id: str = Depends(require_graph_analyst),
 ):
     return get_ring_info(account_id)
+
+
+@router.get("/{account_id}/diagnostics")
+def neighborhood_diagnostics(
+    account_id: str,
+    max_depth: int = Query(default=2, ge=1, le=5),
+    max_nodes: int = Query(default=100, ge=1, le=500),
+    analyst_id: str = Depends(require_graph_analyst),
+) -> dict:
+    """Return bounded cycle-detection and hub-centrality diagnostics for an account neighborhood."""
+    return get_neighborhood_diagnostics(
+        account_id=account_id,
+        max_depth=max_depth,
+        max_nodes=max_nodes,
+    )
+
+
+@router.get("/{account_id}/export")
+def export_subgraph(
+    account_id: str,
+    max_depth: int = Query(default=2, ge=1, le=5),
+    max_nodes: int = Query(default=100, ge=1, le=500),
+    analyst_id: str = Depends(require_graph_analyst),
+) -> dict:
+    """Export a canonically sorted, deterministic JSON subgraph with diagnostics."""
+    return export_deterministic_subgraph(
+        account_id=account_id,
+        max_depth=max_depth,
+        max_nodes=max_nodes,
+    )
 
 
 @router.post(

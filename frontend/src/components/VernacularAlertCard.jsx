@@ -230,6 +230,54 @@ export default function VernacularAlertCard({
                         ))}
                     </ol>
                 </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            const text = data.advisory.whatsapp_share || data.advisory.spoken_alert;
+                            navigator.clipboard?.writeText(text);
+                            setCopied(true);
+                            setTimeout(() => setCopied(false), 2000);
+                        }}
+                        className="rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+                    >
+                        {copied ? "✓ Copied for WhatsApp" : "Copy for WhatsApp"}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={async () => {
+                            let svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" viewBox="0 0 640 320"><rect width="640" height="320" rx="20" fill="#0f172a"/><text x="32" y="60" fill="#fbbf24" font-size="16" font-weight="bold">KSHEMOS ALERT (1930)</text><text x="32" y="120" fill="#f8fafc" font-size="14">${(data.advisory.spoken_alert || "").slice(0, 120)}</text></svg>`;
+                            if (API_BASE) {
+                                try {
+                                    const res = await fetch(`${API_BASE}/api/advisory/vernacular-card`, {
+                                        method: "POST",
+                                        headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({ scam_category: scenario, language_code: lang }),
+                                    });
+                                    if (res.ok) {
+                                        const card = await res.json();
+                                        if (card.svg_card) svg = card.svg_card;
+                                    }
+                                } catch {
+                                    // Use local SVG fallback
+                                }
+                            }
+                            const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement("a");
+                            a.href = url;
+                            a.download = `kshemOS_Alert_${scenario}_${lang}.svg`;
+                            document.body.appendChild(a);
+                            a.click();
+                            document.body.removeChild(a);
+                            URL.revokeObjectURL(url);
+                        }}
+                        className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3.5 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-500/25"
+                    >
+                        Download Card (.svg)
+                    </button>
+                </div>
             </div>
         </section>
     );

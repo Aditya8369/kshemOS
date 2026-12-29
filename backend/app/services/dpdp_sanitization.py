@@ -638,6 +638,21 @@ def get_dpdp_audit_trail() -> list[dict[str, Any]]:
         return copy.deepcopy(_dpdp_audit_log)
 
 
+def _init_defaults() -> None:
+    """Seed one representative unmask request for local demos and tests."""
+    if not _unmask_requests:
+        submit_unmask_request({
+            "record_id": "REP-2026-DELHI-8841",
+            "field_name": "aadhaar",
+            "case_fir_number": "FIR No. 142/2026 PS Cyber Crime",
+            "legal_basis": "SECTION_91_CRPC",
+            "justification": "Court-mandated notice to verify victim KYC against mule account beneficiary records.",
+            "requester_badge_id": "OFF-IO-4412",
+            "requester_name": "Inspector Rajesh Kumar",
+            "requester_role": "INVESTIGATOR",
+        })
+
+
 def reset():
     """Reset store state for clean test execution."""
     global _req_counter, _audit_counter
@@ -724,17 +739,14 @@ def detokenize_pii_text(
     detokenized = token_pat.sub(_restore, tokenized_text or "")
 
     with _lock:
-        _audit_logs.insert(
-            0,
-            {
-                "audit_id": f"DPDP-AUD-{_now_ms()}",
-                "timestamp": _now_iso(),
-                "actor_id": actor_id,
-                "actor_role": actor_role,
-                "action": "AUTHORIZED_DETOKENIZE",
-                "record_id": record_id,
-                "details": f"Detokenized {restored_count} PII token(s). Reason: {reason}",
-            },
+        audit_transaction_id = _log_dpdp_audit_action(
+            action="AUTHORIZED_DETOKENIZE",
+            actor_badge_id=actor_id,
+            actor_role=actor_role,
+            record_id=record_id,
+            legal_basis="AUTHORIZED_INVESTIGATION",
+            outcome="SUCCESS",
+            details=f"Detokenized {restored_count} PII token(s). Reason: {reason}",
         )
 
     return {
@@ -744,8 +756,6 @@ def detokenize_pii_text(
         "actor_role": actor_role,
     }
 
-
-def _init_defaults()
 
 
 # ---------------------------------------------------------------------------
@@ -838,22 +848,8 @@ def detokenize_pii_text(
         "restored_tokens_count": restored_count,
         "audited_by": actor_id,
         "actor_role": actor_role,
-    }:
-    """Pre-seed sample records."""
-    submit_unmask_request({
-        "record_id": "REP-2026-DELHI-8841",
-        "field_name": "aadhaar",
-        "case_fir_number": "FIR No. 142/2026 PS Cyber Crime",
-        "legal_basis": "SECTION_91_CRPC",
-        "justification": "Court-mandated Section 91 CrPC notice to verify victim KYC against mule account beneficiary records.",
-        "requester_badge_id": "OFF-IO-4412",
-        "requester_name": "Inspector Rajesh Kumar",
-        "requester_role": "INVESTIGATOR",
-    })
-
-
-# Initialize on module load
-_init_defaults()
+        "audit_transaction_id": audit_transaction_id,
+    }
 
 
  feat/727-privacy-request-management
@@ -996,3 +992,7 @@ def detokenize_pii_text(
         "actor_role": actor_role,
 
     }
+
+
+# Initialize sample state on module load.
+_init_defaults()

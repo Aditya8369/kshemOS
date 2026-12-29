@@ -196,7 +196,6 @@ kshemos/
 │
 ├── DETAILS.md      # Full vision, architecture, pitch deck, dev plan
 ├── README.md                         # This file
-├── TODO.md                           # Current task tracking
 └── .gitignore                        # Git ignore rules
 ```
 

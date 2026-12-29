@@ -252,8 +252,6 @@ test('applies officer updates: first response, raised severity, resolve and reop
   const triaged = applyIncidentUpdate(opened, { status: 'triaged' }, NOW);
   assert.equal(triaged.first_response_at, NOW, 'leaving "new" counts as the first response');
 });
-
- feat/778-sla-pause-resume
 test('pauses and resumes incident SLA with mandatory reason and audit history', () => {
   const opened = incident({
     status: 'in_progress',
@@ -301,11 +299,13 @@ test('excludes paused duration from incident response SLA escalation', () => {
   // 40 minutes elapsed, but 20 were paused: only 20 count toward the 30-minute SLA.
   assert.deepEqual(escalationReasons(paused, NOW), []);
 
-  const later = NOW + 15 * MIN;
+  const resumed = resumeIncidentSla(paused, NOW + 15 * MIN);
+  const afterResume = NOW + 30 * MIN;
   assert.match(
-    escalationReasons(paused, later).join(' '),
+    escalationReasons(resumed, afterResume).join(' '),
     /No response for 35m/
   );
+});
 
 test('rejects invalid incident status transitions and missing required reasons', () => {
   const opened = incident({ status: 'new' });
@@ -532,8 +532,6 @@ test('combines severity and status filters using AND logic', () => {
     ['a']
   );
 });
-
- feat/777-officer-workload-dashboard
 test('summarizes officer workloads, status counts, and high-load flags', () => {
   const officers = [
     { officer_id: 'OFF-1', name: 'Officer One', region: 'North', department: 'Cyber' },
@@ -555,9 +553,9 @@ test('summarizes officer workloads, status counts, and high-load flags', () => {
   assert.equal(first.pending_count, 1);
   assert.equal(first.active_count, 2);
   assert.equal(first.resolved_count, 1);
-  assert.equal(first.weighted_load, 5);
+  assert.equal(first.weighted_load, 8);
   assert.equal(first.capacity, 6);
-  assert.equal(first.workload_status, 'stretched');
+  assert.equal(first.workload_status, 'overloaded');
   assert.equal(first.is_high_workload, true);
 });
 
@@ -581,6 +579,7 @@ test('returns an empty workload list when no officers match', () => {
     summarizeOfficerWorkloads([], [], {}),
     []
   );
+});
 
 test('finds potential duplicate incidents using category, region, and reporting time', () => {
   const candidate = incident({
@@ -619,5 +618,4 @@ test('returns no duplicate suggestions for invalid or empty input', () => {
   assert.deepEqual(findPotentialDuplicates(incident({ opened_at: null }), []), []);
   assert.deepEqual(findPotentialDuplicates(incident({ id: 'NEW' }), []), []);
 
-});
-}
+}); 
