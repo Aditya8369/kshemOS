@@ -104,3 +104,20 @@ def retry_alert(alert_id: str, citizen_id: str = Depends(guardian_owner)):
         return update_alert_deliveries(alert_id, citizen_id, retry=True)
     except KeyError as error:
         raise HTTPException(404, "SOS alert not found") from error
+
+
+@router.post("/notify")
+def notify_guardian_emergency(payload: dict):
+    """
+    Dispatch a structured emergency alert to the citizen's masked family guardian
+    on HIGH_RISK digital arrest or kill-switch activation.
+    """
+    from app.services.guardian_notifier import dispatch_guardian_emergency_alert
+
+    return dispatch_guardian_emergency_alert(
+        citizen_id=str(payload.get("citizen_id", "CITIZEN-SENIOR-01")),
+        guardian_name=payload.get("guardian_name"),
+        guardian_phone=payload.get("guardian_phone"),
+        trigger_reason=str(payload.get("trigger_reason", "HIGH_RISK_DIGITAL_ARREST")),
+        risk_level=str(payload.get("risk_level", "HIGH_RISK")),
+    )

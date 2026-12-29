@@ -1535,6 +1535,11 @@ def save_triage_record(incident_id: str, triage: dict[str, Any]) -> bool:
 
  feat/728-backup-validation
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+
         _incidents.clear()
         _collaboration_notes.clear()
 
@@ -1557,6 +1562,14 @@ def update_incident_idempotent_authorized(
     """Authorize an incident update before applying its idempotent mutation."""
     from fastapi import HTTPException
     from app.security import has_permission, require_incident_scope
+
+ feat/726-evidence-integrity-dashboard
+feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+
+feat/732-analyst-shift-handover
+
+        _incident_id_counter = itertools.count(1)
 
     if not has_permission(principal, "incidents", "update"):
         raise HTTPException(status_code=403, detail="Access forbidden")
@@ -1810,8 +1823,14 @@ def get_shift_handovers(analyst_id: str) -> list[dict[str, Any]]:
             )
         ])
  feat/728-backup-validation
+ feat/728-backup-validation
 
  feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
+ feat/726-evidence-integrity-dashboard
+
 # ---------- Analyst Collaboration Notes (Issue #725) ----------
 
 _collaboration_notes: dict[str, dict[str, Any]] = {}

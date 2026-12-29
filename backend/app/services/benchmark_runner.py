@@ -1,4 +1,5 @@
 import time
+from app.data.labeled_scam_benchmark import get_binary_labeled_cases
 from app.services.scam_detection import analyze_transcript as analyze_scam_transcript
 
 BENCHMARK_TEST_SUITE = [
@@ -189,4 +190,186 @@ def run_scam_rule_benchmark(
         "misclassified_count": len(misclassified),
         "misclassified_cases": misclassified,
         "results": case_results,
+    }
+
+
+def compute_classification_metrics(tp: int, fp: int, tn: int, fn: int) -> dict:
+    """Compute binary classification metrics safely handling zero-division cases."""
+    total = tp + fp + tn + fn
+    precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
+    recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
+    f1_score = (
+        (2 * precision * recall) / (precision + recall)
+        if (precision + recall) > 0
+        else 0.0
+    )
+    false_positive_rate = fp / (fp + tn) if (fp + tn) > 0 else 0.0
+    specificity = tn / (tn + fp) if (tn + fp) > 0 else 0.0
+    accuracy = (tp + tn) / total if total > 0 else 0.0
+    return {
+        "precision": round(precision, 4),
+        "recall": round(recall, 4),
+        "f1_score": round(f1_score, 4),
+        "false_positive_rate": round(false_positive_rate, 4),
+        "specificity": round(specificity, 4),
+        "accuracy": round(accuracy, 4),
+    }
+
+
+def _select_sweep_cases(
+    dataset: str,
+    include_inconclusive: bool,
+    custom_cases: list[dict] | None,
+) -> list[dict]:
+    if dataset == "labeled":
+        cases = get_binary_labeled_cases(include_inconclusive=include_inconclusive)
+    elif dataset == "suite":
+        cases = list(BENCHMARK_TEST_SUITE)
+    elif dataset == "combined":
+        cases = list(BENCHMARK_TEST_SUITE) + get_binary_labeled_cases(
+            include_inconclusive=include_inconclusive
+        )
+    else:
+        raise ValueError("dataset must be one of 'labeled', 'suite', or 'combined'")
+
+    for idx, item in enumerate(custom_cases or [], start=1):
+        text = (item.get("transcript") or "").strip()
+        if not text:
+            continue
+        cases.append(
+            {
+                "case_id": (item.get("case_id") or f"CUSTOM-{idx:03d}").strip(),
+                "category": (item.get("category") or "custom").strip(),
+                "expected_is_scam": bool(item.get("expected_is_scam", True)),
+                "transcript": text,
+            }
+        )
+    return cases
+
+
+def run_threshold_sweep(
+    min_threshold: int = 30,
+    max_threshold: int = 90,
+    step: int = 5,
+    baseline_f1: float | None = None,
+    dataset: str = "labeled",
+    include_inconclusive: bool = False,
+    custom_cases: list[dict] | None = None,
+) -> dict:
+    """Evaluate scam rule engine metrics across candidate risk thresholds and recommend an optimal point."""
+    if min_threshold < 1 or max_threshold > 99 or min_threshold > max_threshold:
+        raise ValueError("Thresholds must satisfy 1 <= min_threshold <= max_threshold <= 99")
+    if step < 1 or step > 50:
+        raise ValueError("step must satisfy 1 <= step <= 50")
+    if baseline_f1 is not None and not (0.0 <= baseline_f1 <= 1.0):
+        raise ValueError("baseline_f1 must be between 0.0 and 1.0")
+
+    cases = _select_sweep_cases(
+        dataset=dataset,
+        include_inconclusive=include_inconclusive,
+        custom_cases=custom_cases,
+    )
+
+    scored_cases = []
+    positive_cases = 0
+    negative_cases = 0
+    for item in cases:
+        score, risk_band, _ = _score_transcript_safely(item["transcript"])
+        expected_scam = bool(item["expected_is_scam"])
+        if expected_scam:
+            positive_cases += 1
+        else:
+            negative_cases += 1
+        scored_cases.append(
+            {
+                "case_id": item["case_id"],
+                "expected_is_scam": expected_scam,
+                "risk_score": score,
+                "risk_band": risk_band,
+            }
+        )
+
+    thresholds = list(range(min_threshold, max_threshold + 1, step))
+    if thresholds[-1] != max_threshold:
+        thresholds.append(max_threshold)
+
+    points = []
+    for cutoff in thresholds:
+        tp = fp = tn = fn = 0
+        for row in scored_cases:
+            predicted = row["risk_score"] >= cutoff
+            expected = row["expected_is_scam"]
+            if predicted and expected:
+                tp += 1
+            elif predicted and not expected:
+                fp += 1
+            elif not predicted and not expected:
+                tn += 1
+            else:
+                fn += 1
+
+        metrics = compute_classification_metrics(tp, fp, tn, fn)
+        points.append(
+            {
+                "threshold": cutoff,
+                "metrics": metrics,
+                "confusion_matrix": {
+                    "true_positives": tp,
+                    "false_positives": fp,
+                    "true_negatives": tn,
+                    "false_negatives": fn,
+                },
+            }
+        )
+
+    # Optimal operating point: highest F1, then lowest FPR, then highest recall, then highest threshold.
+    best = max(
+        points,
+        key=lambda p: (
+            p["metrics"]["f1_score"],
+            -p["metrics"]["false_positive_rate"],
+            p["metrics"]["recall"],
+            p["threshold"],
+        ),
+    )
+
+    best_f1 = best["metrics"]["f1_score"]
+    if baseline_f1 is None:
+        regression_guard = {
+            "baseline_f1": None,
+            "best_f1": best_f1,
+            "delta": None,
+            "status": "unchecked",
+            "regression_detected": False,
+        }
+    else:
+        delta = round(best_f1 - baseline_f1, 4)
+        regressed = best_f1 < baseline_f1
+        regression_guard = {
+            "baseline_f1": round(baseline_f1, 4),
+            "best_f1": best_f1,
+            "delta": delta,
+            "status": "fail" if regressed else "pass",
+            "regression_detected": regressed,
+        }
+
+    return {
+        "dataset": dataset,
+        "include_inconclusive": include_inconclusive,
+        "total_cases": len(cases),
+        "positive_cases": positive_cases,
+        "negative_cases": negative_cases,
+        "sweep_range": {
+            "min_threshold": min_threshold,
+            "max_threshold": max_threshold,
+            "step": step,
+        },
+        "points": points,
+        "recommended": {
+            "threshold": best["threshold"],
+            "metrics": best["metrics"],
+            "confusion_matrix": best["confusion_matrix"],
+            "rationale": "Maximizes F1 score, breaking ties by lowest false-positive rate and highest recall.",
+        },
+        "regression_guard": regression_guard,
     }

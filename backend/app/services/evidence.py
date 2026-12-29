@@ -813,20 +813,6 @@ def init_defaults():
             for item in DEFAULT_SAMPLE_EVIDENCE:
                 _ingest_internal(dict(item))
 
-def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
-    now = _now_ms()
-    e_id = data.get("id") or f"EVID-{time.strftime('%Y%m%d', time.gmtime(now / 1000))}-{next(_evidence_counter)}"
-
-    raw_content = data.get("raw_content") or f"EVIDENCE-RAW-STREAM-{e_id}"
-    _raw_payloads[e_id] = raw_content
-
-    # 1. Cryptographic Fingerprinting
-    sha256 = data.get("sha256_hash") or compute_sha256(raw_content)
-    _original_hashes[e_id] = sha256
-    _verification_history.setdefault(e_id, [])
-    rfc3161 = data.get("rfc3161_token") or generate_rfc3161_token(sha256, now)
-
-
 
 def _normalize_explicit_content(value: Any) -> str | bytes:
     if not isinstance(value, (str, bytes, bytearray, memoryview)):
@@ -2217,7 +2203,11 @@ def build_case_court_bundle_zip(case_id: str) -> bytes:
         )
     )
 
+ feat/728-backup-validation
 feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 # Initialize on import
 init_defaults()
 

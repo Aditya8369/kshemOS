@@ -535,6 +535,10 @@ def fulfill_evidence_upload(payload: UploadEvidenceViaLinkRequest):
             upload_data=payload.model_dump(),
         )
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
         return result
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))

@@ -52,6 +52,48 @@ def start_trace(traceparent: str | None = None) -> dict:
     }
 
 
+def format_traceparent(trace: dict) -> str:
+    """Format a trace context dictionary as a W3C traceparent header."""
+    flags = "01" if trace.get("sampled", True) else "00"
+    return f"00-{trace['trace_id']}-{trace['span_id']}-{flags}"
+
+
+def start_child_span(parent: dict | None = None) -> dict:
+    """Create a child span inheriting the active or provided trace_id."""
+    active = parent if parent is not None else current_trace()
+    if not active:
+        return start_trace()
+    return {
+        "trace_id": active["trace_id"],
+        "parent_span_id": active["span_id"],
+        "span_id": new_id(16),
+        "sampled": bool(active.get("sampled", True)),
+    }
+
+
+def resolve_correlation_id(header_value: str | None, trace: dict) -> str:
+    """Return a sanitized X-Correlation-ID or fall back to the active trace_id."""
+    if header_value:
+        cleaned = re.sub(r"[^a-zA-Z0-9._-]", "", header_value.strip())[:64]
+        if cleaned:
+            return cleaned
+    return trace["trace_id"]
+
+
+def export_spans(
+    *,
+    tenant_id: str | None = None,
+    is_admin: bool = False,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """Export bounded JSON-serializable span records from the in-memory ring buffer."""
+    return search_traces(
+        tenant_id=tenant_id,
+        is_admin=is_admin,
+        limit=limit,
+    )
+
+
 def current_trace() -> dict | None:
     value = _current_trace.get()
     return dict(value) if value else None

@@ -8,6 +8,8 @@ export default function useIncidentFeed({ enabled = true } = {}) {
   const [feed, setFeed] = useState(null);
   const [error, setError] = useState(null);
   const [now, setNow] = useState(() => Date.now());
+  const [wsConnected, setWsConnected] = useState(false);
+  const [latestAlert, setLatestAlert] = useState(null);
 
   const requestSeqRef = useRef(0);
 
@@ -34,7 +36,44 @@ export default function useIncidentFeed({ enabled = true } = {}) {
     const id = setInterval(refresh, POLL_MS);
     window.addEventListener('storage', refresh);
     window.addEventListener(INCIDENTS_CHANGED_EVENT, refresh);
+
+    // Connect to /api/ws/officer-feed with automatic reconnect
+    let ws = null;
+    let reconnectTimer = null;
+    let closed = false;
+
+    function connectWs() {
+      if (closed || typeof WebSocket === 'undefined') return;
+      try {
+        const apiBase = (import.meta.env.VITE_API_URL || window.location.origin).replace(/^http/, 'ws').replace(/\/$/, '');
+        ws = new WebSocket(`${apiBase}/api/ws/officer-feed`);
+        ws.onopen = () => setWsConnected(true);
+        ws.onmessage = (evt) => {
+          try {
+            const msg = JSON.parse(evt.data);
+            if (msg?.event_type === 'NEW_INCIDENT' || msg?.event_type === 'FREEZE_ACK') {
+              setLatestAlert(msg);
+              refresh();
+            }
+          } catch {
+            // Ignore malformed frame
+          }
+        };
+        ws.onclose = () => {
+          setWsConnected(false);
+          if (!closed) reconnectTimer = setTimeout(connectWs, 3000);
+        };
+        ws.onerror = () => ws?.close();
+      } catch {
+        setWsConnected(false);
+      }
+    }
+    connectWs();
+
     return () => {
+      closed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (ws) ws.close();
       clearInterval(id);
       requestSeqRef.current += 1;
       window.removeEventListener('storage', refresh);
@@ -46,5 +85,5 @@ export default function useIncidentFeed({ enabled = true } = {}) {
   // 'offline' | 'local', carried on the feed payload by incidentStore).
   const source = feed?.source || 'local';
 
-  return { feed, error, now, refresh, source };
+  return { feed, error, now, refresh, source, wsConnected, latestAlert };
 }

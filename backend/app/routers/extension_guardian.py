@@ -69,3 +69,17 @@ def get_extension_bridge_status_endpoint():
         "helpline": "1930",
         "last_compiled_at": compiled.compiled_at,
     }
+
+
+@router.get("/bloom-filter")
+def get_extension_bloom_filter_endpoint(response: Response):
+    """
+    Export compact base64-encoded Bloom filter bitset of active phishing domains
+    and flagged VPAs with ETag caching headers.
+    """
+    from app.services.privacy_threat_bloom import export_threat_bloom_filter
+
+    payload = export_threat_bloom_filter()
+    response.headers["ETag"] = payload["etag"]
+    response.headers["Cache-Control"] = "public, max-age=300"
+    return payload

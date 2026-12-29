@@ -74,3 +74,17 @@ def get_trai_directory_endpoint():
     """
     return cli_spoof_detection.get_trai_reference_directory()
 
+
+@router.post("/analyze-sip")
+def analyze_sip_headers_endpoint(payload: Dict[str, Any]):
+    """
+    Analyze SIP From vs P-Asserted-Identity headers and +140 / +91-11-2309 prefix rules,
+    returning STIR/SHAKEN attestation grade (A/B/C/NONE) and spoof probability.
+    """
+    return cli_spoof_detection.analyze_sip_headers(
+        from_header=str(payload.get("from_header", "")),
+        p_asserted_identity=str(payload.get("p_asserted_identity", "")),
+        claimed_cli=str(payload.get("claimed_cli", "")),
+        stir_shaken_verstat=str(payload.get("stir_shaken_verstat", "NONE")),
+    )
+

@@ -5,6 +5,7 @@ import {
   UNSPECIFIED_REGION,
   applyIncidentUpdate,
   computeCoverage,
+  coverageStatus,
   computeDemandTrend,
   computeLoadTrend,
   createIncident,
@@ -17,10 +18,13 @@ import {
   filterIncidents,
   findEscalations,
   findPotentialDuplicates,
+  forecastIncidentDemand,
+  formatDuration,
   getDashboardSnapshot,
   incidentsToCsv,
   summarizeBySeverityAndRegion,
   summarizeOfficerWorkloads,
+  validateIncidentCsv,
 } from './incidentDashboard.js';
 import { createLocalIncidentStore } from './incidentStore.js';
 
@@ -618,4 +622,62 @@ test('returns no duplicate suggestions for invalid or empty input', () => {
   assert.deepEqual(findPotentialDuplicates(incident({ opened_at: null }), []), []);
   assert.deepEqual(findPotentialDuplicates(incident({ id: 'NEW' }), []), []);
 
+});
+
+test('coverageStatus classifies load thresholds accurately', () => {
+  assert.equal(coverageStatus(0), 'covered');
+  assert.equal(coverageStatus(0.79), 'covered');
+  assert.equal(coverageStatus(0.8), 'stretched');
+  assert.equal(coverageStatus(1.0), 'stretched');
+  assert.equal(coverageStatus(1.01), 'overloaded');
+});
+
+test('formatDuration formats minutes and hours cleanly', () => {
+  assert.equal(formatDuration(0), '0m');
+  assert.equal(formatDuration(45), '45m');
+  assert.equal(formatDuration(60), '1h');
+  assert.equal(formatDuration(135), '2h 15m');
+});
+
+test('forecastIncidentDemand flags insufficient data and predicts steady demand', () => {
+  const sparse = forecastIncidentDemand(
+    [incident({ region: 'North', opened_at: NOW - HOUR })],
+    ['North'],
+    NOW,
+    6
+  );
+  assert.equal(sparse[0].predicted, null);
+  assert.equal(sparse[0].confidence, 'insufficient_data');
+
+  const steadyIncidents = [0, 1, 2, 3].map((idx) =>
+    incident({ id: `F-${idx}`, region: 'North', opened_at: NOW - (idx * 6 + 1) * HOUR })
+  );
+  const steady = forecastIncidentDemand(steadyIncidents, ['North'], NOW, 6);
+  assert.equal(steady[0].predicted, 1);
+  assert.equal(steady[0].confidence, 'high');
+  assert.deepEqual(steady[0].historical_counts, [1, 1, 1, 1]);
+});
+
+test('validateIncidentCsv validates headers, duplicates, and malformed rows', () => {
+  assert.equal(validateIncidentCsv('').errors[0].reason, 'CSV contains no incident records.');
+  assert.match(
+    validateIncidentCsv('Report ID,Severity\nRPT-1,high').errors[0].reason,
+    /Missing columns/
+  );
+
+  const csv = [
+    '\uFEFFReport ID,Incident Type,Severity,Status,Timestamp',
+    'RPT-1,scam_call,high,new,2026-12-01T10:00:00Z',
+    'RPT-1,scam_call,high,new,2026-12-01T11:00:00Z',
+    'RPT-EXISTING,phishing,low,triaged,2026-12-01T12:00:00Z',
+    ',scam_call,urgent,unknown,bad-date',
+  ].join('\n');
+
+  const res = validateIncidentCsv(csv, ['RPT-EXISTING']);
+  assert.equal(res.validRows.length, 1);
+  assert.equal(res.validRows[0].report_id, 'RPT-1');
+  assert.equal(res.errors.length, 3);
+  assert.match(res.errors[0].reason, /Duplicate report ID/);
+  assert.match(res.errors[1].reason, /Duplicate report ID/);
+  assert.match(res.errors[2].reason, /Report ID is required.*Invalid severity.*Invalid status.*Invalid timestamp/);
 }); 

@@ -290,6 +290,12 @@ class Incident(BaseModel):
  feat/728-backup-validation
  feat/728-backup-validation
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+
     resolution_review_status: str = "not_reviewed"
     resolution_reviews: list[dict] = []
 
@@ -2548,7 +2554,9 @@ class ResolutionReviewRequest(BaseModel):
     documentation_rating: int = Field(ge=1, le=5)
     feedback: str = Field(min_length=1, max_length=2000)
 
-
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
 
 
 # ---------- Incident Resolution Quality Reviews ----------
@@ -2558,7 +2566,8 @@ class ResolutionReviewRequest(BaseModel):
     documentation_rating: int = Field(ge=1, le=5)
     feedback: str = Field(min_length=1, max_length=2000)
 
-
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
 
      # ============================================================
 
@@ -4064,5 +4073,13 @@ class PhishHeuristicEvaluationResponse(BaseModel):
     killswitch_deep_link: str
  feat/728-backup-validation
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+
+
+
+
 
 

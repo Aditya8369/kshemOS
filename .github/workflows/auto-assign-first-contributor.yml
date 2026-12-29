@@ -1,0 +1,133 @@
+name: Automatic contributor assignment
+
+on:
+  issues:
+    types: [opened]
+  pull_request:
+    types: [opened]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+  schedule:
+    - cron: "17 * * * *"
+
+permissions:
+  issues: write
+  pull-requests: write
+  contents: read
+
+jobs:
+  assign-contributor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Assign the eligible contributor
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const repoOwner = context.repo.owner.toLowerCase();
+            const isBot = (login) =>
+              !login || login.endsWith('[bot]') || login === 'github-actions';
+
+            async function assignIfEligible(number, candidate, reason) {
+              if (isBot(candidate) || candidate.toLowerCase() === repoOwner) {
+                core.info(`Skipping bot or repository owner for #${number}.`);
+                return;
+              }
+
+              const { data: current } = await github.rest.issues.get({
+                ...context.repo,
+                issue_number: number
+              });
+
+              if (current.state !== 'open') {
+                core.info(`#${number} is not open; skipping.`);
+                return;
+              }
+              if ((current.assignees || []).length > 0) {
+                core.info(`#${number} already has an assignee; preserving it.`);
+                return;
+              }
+
+              await github.rest.issues.addAssignees({
+                ...context.repo,
+                issue_number: number,
+                assignees: [candidate]
+              });
+
+              const message = [
+                `@${candidate} has been automatically assigned because ${reason}.`,
+                '',
+                'I am temporarily unavailable today, 29 December, due to some unforeseen reasons. This automation is intended to help prevent contributor work from being delayed while I am away.',
+                '',
+                'Reviews, difficulty labels, and merging will be handled by me when I return. Until then, this automation is only intended to keep contributor assignments moving; please be patient while pending reviews, labels, and merges wait for my availability.',
+                '',
+                'I sincerely apologise for the inconvenience caused by my unavailability. Thank you for your patience, understanding, and contribution.'
+              ].join('\\n');
+
+              await github.rest.issues.createComment({
+                ...context.repo,
+                issue_number: number,
+                body: message
+              });
+              core.info(`Assigned ${candidate} to #${number}.`);
+            }
+
+            // Scheduled/manual reconciliation catches open work whose original
+            // opened event was missed, including issues created after this file.
+            if (context.eventName === 'schedule' || context.eventName === 'workflow_dispatch') {
+              const openIssues = await github.paginate(github.rest.issues.listForRepo, {
+                ...context.repo,
+                state: 'open',
+                per_page: 100
+              });
+
+              for (const item of openIssues) {
+                if (item.pull_request) continue;
+                if ((item.assignees || []).length > 0) continue;
+                const author = item.user?.login;
+                if (!isBot(author) && author.toLowerCase() !== repoOwner) {
+                  await assignIfEligible(item.number, author, 'the contributor opened this issue');
+                }
+              }
+
+              const openPulls = await github.paginate(github.rest.pulls.list, {
+                ...context.repo,
+                state: 'open',
+                per_page: 100
+              });
+
+              for (const pull of openPulls) {
+                if ((pull.assignees || []).length > 0) continue;
+                const author = pull.user?.login;
+                if (!isBot(author) && author.toLowerCase() !== repoOwner) {
+                  await assignIfEligible(pull.number, author, 'the contributor opened this pull request');
+                }
+              }
+              return;
+            }
+
+            const issue = context.payload.issue || context.payload.pull_request;
+            if (!issue) {
+              core.info('No issue or pull request payload; skipping.');
+              return;
+            }
+
+            let candidate = null;
+            let reason = '';
+
+            if (context.eventName === 'issues' || context.eventName === 'pull_request') {
+              candidate = issue.user?.login;
+              reason = context.eventName === 'issues'
+                ? 'the contributor opened the issue'
+                : 'the contributor opened the pull request';
+            } else if (context.eventName === 'issue_comment') {
+              // Works for older and newer issues, regardless of who opened them.
+              candidate = context.payload.comment?.user?.login;
+              reason = 'the contributor was the first eligible human commenter on an unassigned issue';
+            }
+
+            if (!candidate) {
+              core.info('No eligible contributor found; skipping.');
+              return;
+            }
+            await assignIfEligible(issue.number, candidate, reason);

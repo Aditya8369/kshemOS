@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from app.security import Principal, get_current_principal
 from app.services.jwt_auth_ratelimit import SlidingWindowRateLimiter
+from app.services.preparedness_calibration import evaluate_calibrated_preparedness
 from app.services.preparedness_service import (
     compute_readiness_and_dashboard,
     create_asset,
@@ -48,6 +49,22 @@ class PlanProgressRequest(BaseModel):
 
 class ReviewCreateRequest(BaseModel):
     notes: str = Field(default="", max_length=500)
+
+
+class CalibratedEvaluationRequest(BaseModel):
+    responses: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.post("/evaluate-calibrated")
+def post_calibrated_evaluation(
+    payload: CalibratedEvaluationRequest,
+    principal: Principal = Depends(get_current_principal),
+) -> dict:
+    _enforce_rate_limit(principal)
+    try:
+        return evaluate_calibrated_preparedness(payload.responses)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
 
 
 @router.get("/dashboard")

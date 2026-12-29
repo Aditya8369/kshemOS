@@ -2,6 +2,12 @@
  feat/728-backup-validation
  feat/728-backup-validation
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+ feat/726-evidence-integrity-dashboard
+
 from fastapi import APIRouter, HTTPException
 
 
@@ -151,11 +157,77 @@ def update_staffing(region: str, payload: StaffingUpdateRequest):
 # ---------- Incident Resolution Quality Review API ----------
 
 
+ feat/728-backup-validation
+
+
+from fastapi import APIRouter, HTTPException
+from app.models import (
+    Incident,
+    IncidentCreateRequest,
+    IncidentFeedResponse,
+    IncidentUpdateRequest,
+    RegionStaffing,
+    StaffingUpdateRequest,
+    SyncBatchRequest,
+    SyncBatchResponse,
+)
+from app.services import incidents
+router = APIRouter(prefix="/api/incidents", tags=["Operational Incident Dashboard"])
+@router.get("", response_model=IncidentFeedResponse)
+def feed():
+    return incidents.get_feed()
+@router.post("", response_model=Incident, status_code=201)
+def create(payload: IncidentCreateRequest):
+    return incidents.create_incident(**payload.model_dump())
+@router.patch("/{incident_id}", response_model=Incident)
+def update(incident_id: str, payload: IncidentUpdateRequest):
+    # Only fields the client actually sent are applied, so `null` is never
+    # mistaken for "clear this field" — clients send "" to clear instead.
+    changes = payload.model_dump(exclude_unset=True, exclude_none=True)
+    expected_version = payload.expected_version
+    force = payload.force or False
+    result = incidents.update_incident(
+        incident_id,
+        changes,
+        expected_version=expected_version,
+        force=force,
+    )
+    if result is None:
+        raise HTTPException(status_code=404, detail="Incident not found")
+    if isinstance(result, dict) and result.get("conflict"):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "Conflict detected: incident was modified on server",
+                "conflict": True,
+                "server_incident": result["server_incident"],
+                "expected_version": result["expected_version"],
+                "current_version": result["current_version"],
+                "conflicting_fields": result["conflicting_fields"],
+            },
+        )
+    return result
+@router.post("/sync", response_model=SyncBatchResponse)
+def sync_batch(payload: SyncBatchRequest):
+    """Mobile offline sync endpoint for field units.
+    Applies queued status updates, incident logs, and new reports created while
+    offline. Evaluates concurrency versions to detect conflicts with HQ updates.
+    """
+    return incidents.sync_queue_items([item.model_dump() for item in payload.items])
+@router.put("/staffing/{region}", response_model=RegionStaffing)
+def update_staffing(region: str, payload: StaffingUpdateRequest):
+    if not incidents.set_staffing(region, payload.officers_on_duty):
+        raise HTTPException(status_code=404, detail="Unknown region")
+    return {"region": region, "officers_on_duty": payload.officers_on_duty}
+# ---------- Incident Resolution Quality Review API ----------
+
+
 from datetime import datetime, timezone
 
 import json as _review_json
 import os as _review_os
 import secrets as _review_secrets
+ feat/728-backup-validation
 
  feat/728-backup-validation
 
@@ -226,6 +298,15 @@ import json as _review_json
 import os as _review_os
 import secrets as _review_secrets
 from fastapi import APIRouter, Body as _HandoverBody, Depends, HTTPException, Query
+
+
+ feat/726-evidence-integrity-dashboard
+
+ feat/726-evidence-integrity-dashboard
+
+
+from fastapi import APIRouter, Body as _HandoverBody, Depends, HTTPException, Query
+
 
 from fastapi import Depends as _ReviewDepends
 from fastapi import HTTPException as _ReviewHTTPException
@@ -234,6 +315,11 @@ from fastapi.security import HTTPAuthorizationCredentials as _ReviewCredentials
 from fastapi.security import HTTPBearer as _ReviewHTTPBearer
  feat/728-backup-validation
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+feat/726-evidence-integrity-dashboard
+
 
 from app.models import ResolutionReviewRequest
 from app.services import audit as incident_review_audit
@@ -256,6 +342,10 @@ def require_incident_reviewer(
             headers={"WWW-Authenticate": "Bearer"},
         )
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
     raw_mapping = _review_os.getenv("INCIDENT_REVIEWER_TOKENS", "")
 
@@ -267,6 +357,10 @@ def require_incident_reviewer(
     except (ValueError, TypeError):
         configured_tokens = None
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
 
     if not isinstance(configured_tokens, dict):
@@ -275,13 +369,24 @@ def require_incident_reviewer(
             detail="Reviewer authentication is not configured",
         )
  feat/728-backup-validation
+ feat/728-backup-validation
 
     supplied_token = credentials.credentials
     matched_reviewer = None
 
 
+ feat/726-evidence-integrity-dashboard
+
+
     supplied_token = credentials.credentials
     matched_reviewer = None
+
+ feat/728-backup-validation
+
+
+    supplied_token = credentials.credentials
+    matched_reviewer = None
+
 
     for token, reviewer_id in configured_tokens.items():
         if (
@@ -296,6 +401,10 @@ def require_incident_reviewer(
         ):
             matched_reviewer = reviewer_id.strip()
  feat/728-backup-validation
+ feat/728-backup-validation
+
+feat/726-evidence-integrity-dashboard
+
 
 
     if matched_reviewer is None:
@@ -305,6 +414,10 @@ def require_incident_reviewer(
             headers={"WWW-Authenticate": "Bearer"},
         )
 feat/728-backup-validation
+feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
     return matched_reviewer
 
@@ -335,6 +448,10 @@ def submit_incident_resolution_review(
             detail=str(exc),
         ) from exc
  feat/728-backup-validation
+ feat/728-backup-validation
+
+feat/726-evidence-integrity-dashboard
+
 
 
     if review is None:
@@ -343,6 +460,10 @@ def submit_incident_resolution_review(
             detail="Incident not found",
         )
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
 
     incident_review_audit.record_event(
@@ -357,7 +478,11 @@ def submit_incident_resolution_review(
             "documentation_rating": review["documentation_rating"],
         },
     )
+ feat/728-backup-validation
 feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
     return review
 
@@ -371,6 +496,10 @@ def list_incomplete_resolution_reviews(
 ):
     return incidents.get_incomplete_resolution_reviews()
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
 
 
@@ -379,7 +508,11 @@ def resolution_review_statistics(
     reviewer_id: str = _ReviewDepends(require_incident_reviewer),
 ):
     return incidents.get_resolution_review_statistics()
+ feat/728-backup-validation
 feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
 
 
@@ -403,6 +536,10 @@ def create_analyst_shift_handover(
 ):
     outgoing = str(payload.get("outgoing_analyst", "")).strip()
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
 
     if outgoing != analyst_id:
@@ -411,6 +548,10 @@ def create_analyst_shift_handover(
             detail="Only the authenticated outgoing analyst can initiate this handover",
         )
  feat/728-backup-validation
+ feat/728-backup-validation
+
+feat/726-evidence-integrity-dashboard
+
 
 
     try:
@@ -423,6 +564,10 @@ def create_analyst_shift_handover(
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
 
     handover_audit.record_event(
@@ -437,9 +582,15 @@ def create_analyst_shift_handover(
         },
     )
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
     return handover
 
+
+ feat/728-backup-validation
 
 
     return handover
@@ -458,7 +609,10 @@ def acknowledge_analyst_shift_handover(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+feat/728-backup-validation
  feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
 
     if handover is None:
         raise HTTPException(status_code=404, detail="Handover not found")
@@ -475,6 +629,10 @@ def acknowledge_analyst_shift_handover(
         resource_id=handover_id,
     )
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
     return handover
 
@@ -488,6 +646,10 @@ def list_analyst_shift_handovers(
 ):
     return incidents.get_shift_handovers(analyst_id)
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
 
 from fastapi import Depends
@@ -579,6 +741,8 @@ def edit_incident_collaboration_note(
 
 
 
+ feat/728-backup-validation
+
 
 from fastapi import Depends
 ﻿from fastapi import APIRouter, Depends, HTTPException, Query
@@ -589,7 +753,9 @@ import secrets
 from datetime import datetime, timezone
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+feat/728-backup-validation
  feat/728-backup-validation
+
 
 
 
@@ -1332,6 +1498,11 @@ def update_staffing(
         raise HTTPException(status_code=404, detail="Unknown region")
  feat/728-backup-validation
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+feat/726-evidence-integrity-dashboard
+
     return {"region": region, "officers_on_duty": payload.officers_on_duty}
 
 
@@ -1352,6 +1523,10 @@ def unified_search(
     """Search authorized incidents, evidence metadata and published threat intelligence."""
     _require_action(principal, "read")
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
     term = q.strip().lower()
     if not term:
@@ -1367,6 +1542,10 @@ def unified_search(
             item = item.model_dump()
         return term in str(item).lower()
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
 
     def in_date_range(item, *date_fields):
@@ -1391,6 +1570,10 @@ def unified_search(
         except (ValueError, TypeError, OverflowError):
             return False
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
     results = {"incidents": [], "evidence": [], "threats": []}
 
@@ -1413,6 +1596,10 @@ def unified_search(
                     "record": redact_incident(item, principal),
                 })
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
 
     if record_type in ("all", "evidence"):
@@ -1427,6 +1614,10 @@ def unified_search(
             except HTTPException:
                 continue
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
 
             if matches(item) and in_date_range(item, "ingested_at", "created_at"):
@@ -1438,6 +1629,10 @@ def unified_search(
                     "record": item,
                 })
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
 
     if record_type in ("all", "threats"):
@@ -1456,6 +1651,10 @@ def unified_search(
                         "record": data,
                     })
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
 
     return {
@@ -1469,6 +1668,10 @@ def unified_search(
         ),
     }
  feat/728-backup-validation
+ feat/728-backup-validation
+
+ feat/726-evidence-integrity-dashboard
+
 
 
 
