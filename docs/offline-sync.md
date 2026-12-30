@@ -105,7 +105,10 @@ the outbox history records the resolution).
 - Legacy plaintext records for any of those keys found in `localStorage` are
   migrated into the encrypted store and then deleted.
 - If IndexedDB or Web Crypto is unavailable, drafts remain in memory for the
-  session and are not written to plaintext storage.
+  session and are not written to plaintext storage. The citizen report form
+  and sync status UI warn when writes fail or storage is session-only; quota
+  failures offer a retry after the user frees space. Retrying persists the
+  current in-memory draft and does not remove existing drafts.
 
 **Threat model limitation:** a browser app cannot bind keys to a hardware
 keystore. The encryption protects against casual device/filesystem inspection
@@ -163,4 +166,5 @@ node --test src/syncQueue.test.js src/syncQueueHardening.test.js src/secureDraft
 Covered cases: duplicate retries, concurrent duplicate retries, duplicate
 creates, note de-duplication, out-of-order timestamps, chained edits,
 create-then-update in one batch, conflict replay, forced resolution, merge,
-encryption at rest (queue and local draft store), and cleanup.
+encryption at rest (queue and local draft store), recoverable encrypted-write
+failures, and cleanup.

@@ -21,6 +21,12 @@ import { defaultMoneyTrailStore } from './moneyTrailStore.js';
 export { MONEY_TRAIL_CHANGED_EVENT } from './moneyTrailStore.js';
 export { defaultMoneyTrailStore } from './moneyTrailStore.js';
 
+export {
+  getSecureDraftWriteStatus,
+  retryFailedSecureDraftWrites,
+  SECURE_DRAFT_WRITE_STATUS_CHANGED_EVENT,
+} from './secureDraftStore.js';
+
 import { scanQRCode } from './cyberFeatures/qrGuardian.js';
 import { inspectURL } from './cyberFeatures/linkShield.js';
 import { analyzeSMS } from './cyberFeatures/smsAnalyzer.js';
@@ -375,6 +381,7 @@ export {
   purgeExpiredLocalData,
   createOperationId,
   markQueueItemConflict,
+  ENCRYPTED_DRAFT_KEYS,
   SYNC_QUEUE_KEY,
   SYNC_HISTORY_KEY,
   SIMULATED_OFFLINE_KEY,

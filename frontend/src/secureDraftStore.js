@@ -21,9 +21,14 @@ const memoryRecords = new Map();
 const memoryKeys = new Map();
 const cache = new Map();
 
+export const SECURE_DRAFT_WRITE_STATUS_CHANGED_EVENT =
+  'kshemos:secure-draft-write-status-changed';
+
 let backend = null;
 let keyPromise = null;
 let writeChain = Promise.resolve();
+const writeStatuses = new Map();
+let writeSequence = 0;
 
 function jsonToBase64(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -135,6 +140,8 @@ export function setSecureBackend(custom) {
   backend = custom;
   keyPromise = null;
   cache.clear();
+  writeStatuses.clear();
+  emitWriteStatusChanged();
 }
 
 export function resetSecureDraftStore() {
@@ -144,6 +151,9 @@ export function resetSecureDraftStore() {
   memoryRecords.clear();
   memoryKeys.clear();
   writeChain = Promise.resolve();
+  writeStatuses.clear();
+  writeSequence += 1;
+  emitWriteStatusChanged();
 }
 
 /* ------------------------------------------------------------------ */
@@ -165,7 +175,7 @@ export async function generateDeviceKey() {
 
 async function getDeviceKey() {
   if (!keyPromise) {
-    keyPromise = (async () => {
+    const attempt = (async () => {
       const store = activeBackend();
       const existing = await store.getKey(DEVICE_KEY_ID);
       if (existing) return existing;
@@ -174,6 +184,11 @@ async function getDeviceKey() {
       await store.setKey(DEVICE_KEY_ID, key);
       return key;
     })();
+    const retryableAttempt = attempt.catch((error) => {
+      if (keyPromise === retryableAttempt) keyPromise = null;
+      throw error;
+    });
+    keyPromise = retryableAttempt;
   }
 
   return keyPromise;
@@ -259,9 +274,88 @@ export async function loadJson(key, fallback = null) {
   }
 }
 
-function enqueueWrite(task) {
-  writeChain = writeChain.then(task).catch(() => {});
+function emitWriteStatusChanged() {
+  if (typeof globalThis.dispatchEvent === 'function' && typeof Event === 'function') {
+    globalThis.dispatchEvent(new Event(SECURE_DRAFT_WRITE_STATUS_CHANGED_EVENT));
+  }
+}
+
+function classifyWriteError(error) {
+  const name = error?.name;
+  const code = Number(error?.code);
+  return name === 'QuotaExceededError' || code === 22 || code === 1014
+    ? 'quota'
+    : 'unavailable';
+}
+
+function enqueueWrite(task, key = null) {
+  const sequence = ++writeSequence;
+  if (key) {
+    writeStatuses.set(key, { sequence, status: 'pending', category: null });
+    emitWriteStatusChanged();
+  }
+
+  writeChain = writeChain.then(async () => {
+    try {
+      await task();
+      if (key && writeStatuses.get(key)?.sequence === sequence) {
+        writeStatuses.delete(key);
+        emitWriteStatusChanged();
+      }
+      return { ok: true, errorCategory: null };
+    } catch (error) {
+      const errorCategory = classifyWriteError(error);
+      if (key && writeStatuses.get(key)?.sequence === sequence) {
+        writeStatuses.set(key, { sequence, status: 'failed', category: errorCategory });
+        emitWriteStatusChanged();
+      }
+      return { ok: false, errorCategory };
+    }
+  });
+
   return writeChain;
+}
+
+export function getSecureDraftWriteStatus(keys = null) {
+  const selectedKeys = Array.isArray(keys) ? new Set(keys) : null;
+  const statuses = [...writeStatuses.entries()]
+    .filter(([key]) => !selectedKeys || selectedKeys.has(key))
+    .map(([, entry]) => entry);
+  const failures = statuses.filter((entry) => entry.status === 'failed');
+  if (failures.length) {
+    return {
+      status: 'failed',
+      category: failures.some((entry) => entry.category === 'quota')
+        ? 'quota'
+        : 'unavailable',
+    };
+  }
+  if (statuses.some((entry) => entry.status === 'pending')) {
+    return { status: 'pending', category: null };
+  }
+  if (!backend && !isSecureStorageSupported()) {
+    return { status: 'memory_only', category: null };
+  }
+  return { status: 'saved', category: null };
+}
+
+export async function retryFailedSecureDraftWrites(trackedKeys = null) {
+  const selectedKeys = Array.isArray(trackedKeys) ? new Set(trackedKeys) : null;
+  const failedKeys = [...writeStatuses.entries()]
+    .filter(
+      ([key, entry]) =>
+        entry.status === 'failed' && (!selectedKeys || selectedKeys.has(key)),
+    )
+    .map(([key]) => key)
+    .filter((key) => cache.has(key));
+  const results = await Promise.all(
+    failedKeys.map((key) => saveJson(key, cache.get(key))),
+  );
+
+  return {
+    attempted: results.length,
+    status: getSecureDraftWriteStatus(trackedKeys),
+  };
 }
 
 export function saveJson(key, value) {
@@ -270,13 +364,23 @@ export function saveJson(key, value) {
   return enqueueWrite(async () => {
     const envelope = await encryptJson(value);
     await activeBackend().set(key, envelope);
-  });
+  }, key);
 }
 
 export function deleteJson(key) {
+  const writeSequenceAtDelete = writeStatuses.get(key)?.sequence;
   cache.delete(key);
   return enqueueWrite(async () => {
     await activeBackend().delete(key);
+  }).then((result) => {
+    if (
+      result.ok &&
+      writeStatuses.get(key)?.sequence === writeSequenceAtDelete &&
+      writeStatuses.delete(key)
+    ) {
+      emitWriteStatusChanged();
+    }
+    return result;
   });
 }
 
@@ -290,10 +394,15 @@ export async function hydrateKeys(keys) {
 
 export async function purgeSecureDrafts() {
   cache.clear();
-  await enqueueWrite(async () => {
+  const result = await enqueueWrite(async () => {
     const store = activeBackend();
     await store.clear();
     await store.clearKeys();
   });
+  if (result.ok) {
+    writeStatuses.clear();
+    emitWriteStatusChanged();
+  }
   keyPromise = null;
+  return result;
 }

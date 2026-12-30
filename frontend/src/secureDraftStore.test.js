@@ -9,6 +9,8 @@ import {
   decryptJson,
   encryptJson,
   generateDeviceKey,
+  getSecureDraftWriteStatus,
+  retryFailedSecureDraftWrites,
 } from './secureDraftStore.js';
 import { createLocalIncidentStore } from './incidentStore.js';
 
@@ -164,5 +166,100 @@ test('returns fallback gracefully when secure storage fails', async () => {
 
   assert.deepEqual(loaded, fallback);
 
+  resetSecureDraftStore();
+});
+
+test('reports quota failures and retries the latest encrypted draft', async () => {
+  const backend = captureBackend();
+  let quotaExceeded = true;
+  backend.setKey = async (id, value) => {
+    if (quotaExceeded) {
+      const error = new Error('Storage quota exceeded');
+      error.name = 'QuotaExceededError';
+      throw error;
+    }
+    backend.keys.set(id, value);
+  };
+  setSecureBackend(backend);
+
+  const draft = { description: 'Keep this unsaved draft' };
+  const firstAttempt = await saveJson('kshemos.test.recoverable-draft', draft);
+
+  assert.deepEqual(firstAttempt, { ok: false, errorCategory: 'quota' });
+  assert.deepEqual(getSecureDraftWriteStatus(), {
+    status: 'failed',
+    category: 'quota',
+  });
+
+  quotaExceeded = false;
+  const retry = await retryFailedSecureDraftWrites();
+
+  assert.equal(retry.attempted, 1);
+  assert.deepEqual(retry.status, { status: 'saved', category: null });
+  const envelope = backend.records.get('kshemos.test.recoverable-draft');
+  assert.ok(envelope, 'the retried encrypted record should be persisted');
+  assert.deepEqual(await decryptJson(envelope), draft);
+
+  resetSecureDraftStore();
+});
+
+test('classifies other encrypted storage errors and retries without losing the draft', async () => {
+  const backend = captureBackend();
+  let storageUnavailable = true;
+  backend.set = async (key, value) => {
+    if (storageUnavailable) {
+      const error = new Error('Storage unavailable');
+      error.name = 'UnknownError';
+      throw error;
+    }
+    backend.records.set(key, value);
+  };
+  setSecureBackend(backend);
+
+  const draft = { description: 'Keep this draft until storage recovers' };
+  const firstAttempt = await saveJson('kshemos.test.storage-error-draft', draft);
+
+  assert.deepEqual(firstAttempt, { ok: false, errorCategory: 'unavailable' });
+  assert.deepEqual(getSecureDraftWriteStatus(), {
+    status: 'failed',
+    category: 'unavailable',
+  });
+
+  storageUnavailable = false;
+  const retry = await retryFailedSecureDraftWrites();
+
+  assert.equal(retry.attempted, 1);
+  assert.deepEqual(retry.status, { status: 'saved', category: null });
+  const envelope = backend.records.get('kshemos.test.storage-error-draft');
+  assert.ok(envelope, 'the retried encrypted record should be persisted');
+  assert.deepEqual(await decryptJson(envelope), draft);
+
+  resetSecureDraftStore();
+});
+
+test('clears a failed-write warning after the user deletes the draft successfully', async () => {
+  const backend = captureBackend();
+  let storageUnavailable = true;
+  backend.set = async (key, value) => {
+    if (storageUnavailable) {
+      const error = new Error('Storage unavailable');
+      error.name = 'UnknownError';
+      throw error;
+    }
+    backend.records.set(key, value);
+  };
+  setSecureBackend(backend);
+
+  const key = 'kshemos.test.discard-failed-draft';
+  await saveJson(key, { description: 'Draft the user will discard' });
+  assert.equal(getSecureDraftWriteStatus([key]).status, 'failed');
+
+  storageUnavailable = false;
+  await deleteJson(key);
+
+  assert.deepEqual(getSecureDraftWriteStatus([key]), {
+    status: 'saved',
+    category: null,
+  });
   resetSecureDraftStore();
 });
