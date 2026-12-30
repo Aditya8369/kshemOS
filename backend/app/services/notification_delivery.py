@@ -11,6 +11,7 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.services.notification_delivery_models import (
+    NotificationDeliveryRecoveryAuditRow,
     NotificationDeliveryRow,
     NotificationPreferenceRow,
 )
@@ -69,7 +70,11 @@ class NotificationDeliveryService:
             self._ensure_schema()
 
     def _ensure_schema(self) -> None:
-        tables = [NotificationDeliveryRow.__table__, NotificationPreferenceRow.__table__]
+        tables = [
+            NotificationDeliveryRow.__table__,
+            NotificationPreferenceRow.__table__,
+            NotificationDeliveryRecoveryAuditRow.__table__,
+        ]
         if self._engine is not None and self._schema_ready:
             return
         with self._lock:
@@ -228,10 +233,7 @@ class NotificationDeliveryService:
                             NotificationDeliveryRow.status == "queued",
                             and_(
                                 NotificationDeliveryRow.status == "processing",
-                                or_(
-                                    NotificationDeliveryRow.lease_expires_at.is_(None),
-                                    NotificationDeliveryRow.lease_expires_at <= current,
-                                ),
+                                NotificationDeliveryRow.lease_expires_at <= current,
                             ),
                         ),
                     )
@@ -245,6 +247,209 @@ class NotificationDeliveryService:
             )
             session.commit()
             return (res.rowcount or 0) == 1
+
+    def list_processing_leases(
+        self,
+        *,
+        tenant_id: str,
+        limit: int = 50,
+        now: Optional[datetime] = None,
+    ) -> list[dict[str, Any]]:
+        tenant_id = tenant_id.strip()
+        if not tenant_id:
+            raise ValueError("Tenant is required")
+        if not 1 <= limit <= 100:
+            raise ValueError("Lease diagnostic limit must be between 1 and 100")
+
+        current = _ensure_utc(now or datetime.now(timezone.utc))
+        with self._lock, self._open_session() as session:
+            rows = session.execute(
+                select(NotificationDeliveryRow)
+                .where(
+                    and_(
+                        NotificationDeliveryRow.tenant_id == tenant_id,
+                        NotificationDeliveryRow.status == "processing",
+                    )
+                )
+                .order_by(
+                    NotificationDeliveryRow.lease_expires_at.asc().nulls_last(),
+                    NotificationDeliveryRow.delivery_id.asc(),
+                )
+                .limit(limit)
+            ).scalars().all()
+
+            leases = []
+            for row in rows:
+                expires_at = (
+                    _ensure_utc(row.lease_expires_at)
+                    if row.lease_expires_at is not None
+                    else None
+                )
+                if expires_at is None:
+                    lease_state = "unknown"
+                elif expires_at <= current:
+                    lease_state = "expired"
+                else:
+                    lease_state = "active"
+                leases.append({
+                    "delivery_id": row.delivery_id,
+                    "lease_owner": row.lease_owner,
+                    "lease_expires_at": expires_at.isoformat() if expires_at else None,
+                    "lease_state": lease_state,
+                })
+            return leases
+
+    def recover_expired_lease(
+        self,
+        *,
+        delivery_id: str,
+        tenant_id: str,
+        actor_id: str,
+        reason: str,
+        now: Optional[datetime] = None,
+    ) -> dict[str, Any]:
+        tenant_id = tenant_id.strip()
+        actor_id = actor_id.strip()
+        reason = reason.strip()
+        if not tenant_id or not actor_id or len(actor_id) > 128:
+            raise ValueError("Tenant and actor are required")
+        if len(reason) < 3 or len(reason) > 256:
+            raise ValueError("Recovery reason must be between 3 and 256 characters")
+
+        current = _ensure_utc(now or datetime.now(timezone.utc))
+        with self._lock, self._open_session() as session:
+            row = session.execute(
+                select(NotificationDeliveryRow).where(
+                    and_(
+                        NotificationDeliveryRow.delivery_id == delivery_id,
+                        NotificationDeliveryRow.tenant_id == tenant_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                raise KeyError("Delivery record not found")
+            if row.status != "processing":
+                return {
+                    "recovered": False,
+                    "delivery_id": delivery_id,
+                    "status": row.status,
+                    "reason": "not_processing",
+                }
+            if row.lease_expires_at is None:
+                return {
+                    "recovered": False,
+                    "delivery_id": delivery_id,
+                    "status": row.status,
+                    "reason": "lease_expiry_unknown",
+                }
+
+            observed_expiry = row.lease_expires_at
+            if _ensure_utc(observed_expiry) > current:
+                return {
+                    "recovered": False,
+                    "delivery_id": delivery_id,
+                    "status": row.status,
+                    "reason": "lease_active",
+                    "lease_expires_at": _ensure_utc(observed_expiry).isoformat(),
+                }
+
+            result = session.execute(
+                update(NotificationDeliveryRow)
+                .where(
+                    and_(
+                        NotificationDeliveryRow.delivery_id == delivery_id,
+                        NotificationDeliveryRow.tenant_id == tenant_id,
+                        NotificationDeliveryRow.status == "processing",
+                        NotificationDeliveryRow.lease_expires_at == observed_expiry,
+                        NotificationDeliveryRow.lease_expires_at <= current,
+                        NotificationDeliveryRow.lease_owner == row.lease_owner,
+                    )
+                )
+                .values(
+                    status="queued",
+                    lease_owner=None,
+                    lease_expires_at=None,
+                    updated_at=current,
+                )
+            )
+            if (result.rowcount or 0) != 1:
+                current_row = session.execute(
+                    select(NotificationDeliveryRow)
+                    .where(
+                        and_(
+                            NotificationDeliveryRow.delivery_id == delivery_id,
+                            NotificationDeliveryRow.tenant_id == tenant_id,
+                        )
+                    )
+                    .execution_options(populate_existing=True)
+                ).scalar_one_or_none()
+                if current_row is None:
+                    raise KeyError("Delivery record not found")
+                return {
+                    "recovered": False,
+                    "delivery_id": delivery_id,
+                    "status": current_row.status,
+                    "reason": "lease_changed",
+                }
+
+            audit = NotificationDeliveryRecoveryAuditRow(
+                audit_id=uuid.uuid4().hex,
+                tenant_id=tenant_id,
+                delivery_id=delivery_id,
+                actor_id=actor_id,
+                reason=reason,
+                previous_status="processing",
+                new_status="queued",
+                created_at=current,
+            )
+            session.add(audit)
+            session.expire(row)
+            session.refresh(row)
+            session.commit()
+            return {
+                "recovered": True,
+                "delivery": asdict(self._row_to_record(row)),
+                "audit": {
+                    "audit_id": audit.audit_id,
+                    "actor_id": audit.actor_id,
+                    "reason": audit.reason,
+                    "previous_status": audit.previous_status,
+                    "new_status": audit.new_status,
+                    "created_at": audit.created_at.isoformat(),
+                },
+            }
+
+    def list_lease_recovery_audit(
+        self, *, tenant_id: str, limit: int = 50
+    ) -> list[dict[str, Any]]:
+        tenant_id = tenant_id.strip()
+        if not tenant_id:
+            raise ValueError("Tenant is required")
+        if not 1 <= limit <= 100:
+            raise ValueError("Recovery audit limit must be between 1 and 100")
+
+        with self._lock, self._open_session() as session:
+            rows = session.execute(
+                select(NotificationDeliveryRecoveryAuditRow)
+                .where(NotificationDeliveryRecoveryAuditRow.tenant_id == tenant_id)
+                .order_by(
+                    NotificationDeliveryRecoveryAuditRow.created_at.desc(),
+                    NotificationDeliveryRecoveryAuditRow.audit_id.desc(),
+                )
+                .limit(limit)
+            ).scalars().all()
+            return [
+                {
+                    "audit_id": row.audit_id,
+                    "delivery_id": row.delivery_id,
+                    "actor_id": row.actor_id,
+                    "reason": row.reason,
+                    "previous_status": row.previous_status,
+                    "new_status": row.new_status,
+                    "created_at": _ensure_utc(row.created_at).isoformat(),
+                }
+                for row in rows
+            ]
 
     def retry_delivery(
         self, *, delivery_id: str, tenant_id: str,
