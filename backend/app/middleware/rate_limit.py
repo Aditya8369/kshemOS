@@ -120,7 +120,14 @@ def resolve_rate_limit_key(request: Request) -> tuple[str, str]:
                 principal = get_current_principal(
                     HTTPAuthorizationCredentials(scheme="Bearer", credentials=token.strip())
                 )
-                return f"principal:{principal.role}:{principal.officer_id}", "principal"
+                tenant_id = principal.tenant_id or "__no_tenant__"
+                service_id = principal.service_id or "__no_service__"
+                principal_id = principal.officer_id or principal.subject
+                return (
+                    f"tenant:{tenant_id}:service:{service_id}:"
+                    f"principal:{principal.role}:{principal_id}",
+                    "principal",
+                )
             except HTTPException:
                 pass
 
