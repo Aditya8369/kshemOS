@@ -954,3 +954,67 @@ class OfficerAvailabilityRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+
+class MigrationExecutionRecord(Base):
+    """Persist database migration execution and recovery state."""
+
+    __tablename__ = "migration_executions"
+    __table_args__ = (
+        Index("ix_migration_execution_status", "status"),
+        Index("ix_migration_execution_version", "migration_version"),
+    )
+
+    migration_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    migration_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending"
+    )
+    checkpoint: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    worker_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failure_details: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    rollback_verified: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class MigrationDependencyRecord(Base):
+    """Persist ordered dependencies between database migrations."""
+
+    __tablename__ = "migration_dependencies"
+    __table_args__ = (
+        UniqueConstraint(
+            "migration_id",
+            "depends_on_id",
+            name="uq_migration_dependency",
+        ),
+    )
+
+    dependency_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    migration_id: Mapped[str] = mapped_column(
+        String(128),
+        ForeignKey("migration_executions.migration_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    depends_on_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
