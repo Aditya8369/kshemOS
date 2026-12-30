@@ -126,3 +126,106 @@ def require_service(principal, requested_service: str | None = None) -> str:
     if not allowed:
         raise HTTPException(status_code=429, detail="Credential broker rate limit exceeded", headers={"Retry-After": str(retry_after)})
     return service
+from datetime import datetime, timezone
+from fastapi import HTTPException
+
+
+def load_secret_for_consumer(
+    *,
+    secret_ref: str,
+    tenant_id: str,
+    calling_service: str,
+    version: int,
+    provider: SecretProvider | None = None,
+) -> str:
+    """Load an active secret version after verifying tenant and service ownership."""
+    if not all((secret_ref, tenant_id, calling_service)) or version < 1:
+        raise HTTPException(status_code=400, detail="Invalid secret reference")
+
+    with get_session() as session:
+        credential = session.execute(
+            select(IntegrationCredential).where(
+                IntegrationCredential.secret_ref == secret_ref,
+                IntegrationCredential.tenant_id == tenant_id,
+                IntegrationCredential.calling_service == calling_service,
+                IntegrationCredential.version == version,
+            )
+        ).scalar_one_or_none()
+
+        if credential is None:
+            audit(
+                session,
+                tenant_id=tenant_id,
+                actor=calling_service,
+                calling_service=calling_service,
+                action="secret_load",
+                outcome="denied",
+                reason_code="REFERENCE_NOT_FOUND",
+            )
+            session.commit()
+            raise HTTPException(status_code=404, detail="Secret reference unavailable")
+
+        if credential.status != "active":
+            audit(
+                session,
+                tenant_id=tenant_id,
+                credential_id=credential.id,
+                actor=calling_service,
+                calling_service=calling_service,
+                action="secret_load",
+                outcome="denied",
+                reason_code="SECRET_NOT_ACTIVE",
+            )
+            session.commit()
+            raise HTTPException(status_code=403, detail="Secret version is not active")
+
+        if credential.expires_at is not None:
+            expiry = credential.expires_at
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) >= expiry:
+                audit(
+                    session,
+                    tenant_id=tenant_id,
+                    credential_id=credential.id,
+                    actor=calling_service,
+                    calling_service=calling_service,
+                    action="secret_load",
+                    outcome="denied",
+                    reason_code="SECRET_EXPIRED",
+                )
+                session.commit()
+                raise HTTPException(status_code=403, detail="Secret version has expired")
+
+        credential_id = credential.id
+
+    try:
+        secret = (provider or get_secret_provider()).get(secret_ref)
+    except Exception:
+        with get_session() as session:
+            audit(
+                session,
+                tenant_id=tenant_id,
+                credential_id=credential_id,
+                actor=calling_service,
+                calling_service=calling_service,
+                action="secret_load",
+                outcome="failed",
+                reason_code="SECRET_PROVIDER_FAILURE",
+            )
+            session.commit()
+        raise HTTPException(status_code=503, detail="Secret provider unavailable") from None
+
+    with get_session() as session:
+        audit(
+            session,
+            tenant_id=tenant_id,
+            credential_id=credential_id,
+            actor=calling_service,
+            calling_service=calling_service,
+            action="secret_load",
+            outcome="success",
+        )
+        session.commit()
+
+    return secret
