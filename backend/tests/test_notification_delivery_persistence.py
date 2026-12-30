@@ -87,3 +87,53 @@ def test_processing_delivery_with_missing_lease_can_be_reclaimed(tmp_path):
         assert row.status == "processing"
         assert row.lease_owner == "worker-2"
         assert row.lease_expires_at is not None
+
+
+def test_channel_preferences_stay_fresh_across_service_instances(tmp_path):
+    db_url = f"sqlite:///{tmp_path / 'shared-preferences.db'}"
+    settings_worker = NotificationDeliveryService(database_url=db_url)
+    delivery_worker = NotificationDeliveryService(database_url=db_url)
+
+    disabled_delivery = settings_worker.record_delivery(
+        tenant_id="tenant-a",
+        event_ref="INC-DISABLED",
+        recipient_id="user-a",
+        channel="sms",
+        status="failed",
+        provider_code="TIMEOUT",
+        idempotency_key="preference-disabled",
+    )
+    settings_worker.set_channel_preference(
+        recipient_id="user-a",
+        channel="sms",
+        enabled=False,
+    )
+    cancelled = delivery_worker.retry_delivery(
+        delivery_id=disabled_delivery["delivery_id"],
+        tenant_id="tenant-a",
+        actor_id="user-a",
+        reason="Retry after preference change",
+    )
+    assert cancelled["status"] == "cancelled"
+
+    enabled_delivery = settings_worker.record_delivery(
+        tenant_id="tenant-a",
+        event_ref="INC-ENABLED",
+        recipient_id="user-a",
+        channel="sms",
+        status="failed",
+        provider_code="TIMEOUT",
+        idempotency_key="preference-enabled",
+    )
+    settings_worker.set_channel_preference(
+        recipient_id="user-a",
+        channel="sms",
+        enabled=True,
+    )
+    queued = delivery_worker.retry_delivery(
+        delivery_id=enabled_delivery["delivery_id"],
+        tenant_id="tenant-a",
+        actor_id="user-a",
+        reason="Retry after preference change",
+    )
+    assert queued["status"] == "queued"

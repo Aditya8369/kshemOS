@@ -57,7 +57,6 @@ class NotificationDeliveryService:
         self._lock = threading.RLock()
         self._records: dict[str, DeliveryRecord] = {}
         self._idem: dict[str, str] = {}
-        self._preferences: dict[str, dict[str, bool]] = {}
         self._audit_log: list[dict[str, Any]] = []
         self._engine = None
         self._session_factory = None
@@ -122,14 +121,11 @@ class NotificationDeliveryService:
         )
 
     def _get_preferences(self, session, recipient_id: str) -> dict[str, bool]:
-        if recipient_id in self._preferences:
-            return dict(self._preferences[recipient_id])
+        """Read persisted preferences on every retry to avoid stale worker caches."""
         pref = session.get(NotificationPreferenceRow, recipient_id)
         if pref is None:
             return {"sms": True, "email": True, "push": True}
-        data = {"sms": bool(pref.sms), "email": bool(pref.email), "push": bool(pref.push)}
-        self._preferences[recipient_id] = data
-        return dict(data)
+        return {"sms": bool(pref.sms), "email": bool(pref.email), "push": bool(pref.push)}
 
     def set_channel_preference(
         self, *, recipient_id: str, channel: str, enabled: bool
@@ -144,7 +140,6 @@ class NotificationDeliveryService:
             setattr(pref, channel, bool(enabled))
             session.commit()
             data = {"sms": bool(pref.sms), "email": bool(pref.email), "push": bool(pref.push)}
-            self._preferences[recipient_id] = data
             return {"recipient_id": recipient_id, "preferences": dict(data)}
 
     def record_delivery(
