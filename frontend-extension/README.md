@@ -80,3 +80,11 @@ Click **Listen for Command** to start a single-shot recognition session:
 ```bash
 node --test frontend-extension/tests/voice-accessibility.test.js
 ```
+
+The permission contract test compares `manifest.json` with its reviewed baseline
+and reports added or removed API permissions and host patterns. Update the
+baseline in the test only when a manifest permission change is intentional.
+
+```bash
+node --test frontend-extension/tests/permission-contract.test.mjs
+```
