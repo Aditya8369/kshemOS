@@ -18,7 +18,7 @@ from app.services.entity_resolution import (
     normalize_phone,
     normalize_vpa,
 )
-from app.services.fraud_graph import FLAGGED_ACCOUNTS, get_graph
+from app.services.fraud_graph import FLAGGED_ACCOUNTS, mutate_graph
 from app.services.graph_occ_store import graph_occ_store
 from app.services.privacy_threat_bloom import k_anon_index, regional_bloom
 from app.services.scam_detection import analyze_transcript
@@ -181,7 +181,6 @@ def _ingest_to_graphs(
     for dom in iocs["domains"]:
         targets.append((f"DOMAIN:{dom}", "PHISHING_DOMAIN_LINK"))
 
-    nx_graph = get_graph()
     for target_node, rel_type in targets:
         snap, retries = graph_occ_store.add_edge_with_retry(
             source=f"INCIDENT:{incident_id}",
@@ -196,15 +195,16 @@ def _ingest_to_graphs(
         edges_added += 1
         total_retries += retries
         latest_version = snap.version
-        nx_graph.add_edge(
-            f"INCIDENT:{incident_id}",
-            target_node,
-            relationship_type=rel_type,
-            confidence=confidence,
-            source_engine=source_engine,
-        )
-        if confidence >= 0.72 and target_node.startswith("ACC"):
-            FLAGGED_ACCOUNTS.add(target_node)
+        with mutate_graph() as nx_graph:
+            nx_graph.add_edge(
+                f"INCIDENT:{incident_id}",
+                target_node,
+                relationship_type=rel_type,
+                confidence=confidence,
+                source_engine=source_engine,
+            )
+            if confidence >= 0.72 and target_node.startswith("ACC"):
+                FLAGGED_ACCOUNTS.add(target_node)
 
     return {
         "edges_ingested": edges_added,

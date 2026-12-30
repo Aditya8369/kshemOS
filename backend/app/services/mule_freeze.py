@@ -27,7 +27,7 @@ from app.data.seed_graph import (
 )
 from app.services.fraud_graph import (
     HARVESTED_HONEYPOT_ACCOUNTS,
-    get_graph,
+    get_graph_snapshot,
     get_ring_info,
 )
 
@@ -384,7 +384,7 @@ def evaluate_freeze_priority(
     if not vpa_val["is_valid"]:
         raise ValueError(f"Invalid VPA format: {vpa}")
 
-    graph = get_graph()
+    graph = get_graph_snapshot()
     lookup_id = account_number or vpa
     hop_distance, shortest_path = compute_graph_hop_distance(graph, lookup_id)
 
