@@ -954,3 +954,45 @@ class OfficerAvailabilityRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+class EventDeadLetterRecord(Base):
+    """Durable reference to an event that failed during delivery or processing."""
+
+    __tablename__ = "event_dead_letters"
+    __table_args__ = (
+        Index("ix_event_dead_letters_status", "status"),
+        Index("ix_event_dead_letters_retryable", "retryable"),
+    )
+
+    event_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source_event_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    incident_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    original_metadata: Mapped[dict] = mapped_column(JSON, nullable=False)
+    failure_reason: Mapped[str] = mapped_column(Text, nullable=False)
+    failure_class: Mapped[str] = mapped_column(String(32), nullable=False)
+    retryable: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    schema_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class EventReplayCheckpointRecord(Base):
+    """Durable checkpoint for an isolated event replay execution."""
+
+    __tablename__ = "event_replay_checkpoints"
+
+    replay_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_refs: Mapped[list] = mapped_column(JSON, nullable=False)
+    next_offset: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    batch_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    schema_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    report: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
