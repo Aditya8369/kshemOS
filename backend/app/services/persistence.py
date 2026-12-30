@@ -954,3 +954,66 @@ class OfficerAvailabilityRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+
+class RegionHealthSignalRecord(Base):
+    """Persist health observations for service deployment regions."""
+
+    __tablename__ = "region_health_signals"
+    __table_args__ = (
+        Index("ix_region_health_service_region", "service_name", "region_id"),
+        Index("ix_region_health_observed_at", "observed_at"),
+    )
+
+    signal_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    service_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    region_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    healthy: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    observed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    details: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+
+
+class RegionOwnershipRecord(Base):
+    """Persist the current owner and fencing token for each service."""
+
+    __tablename__ = "region_ownership"
+
+    service_name: Mapped[str] = mapped_column(String(128), primary_key=True)
+    active_region: Mapped[str] = mapped_column(String(128), nullable=False)
+    fencing_token: Mapped[int] = mapped_column(
+        BigInteger, nullable=False, default=1
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class FailoverDecisionRecord(Base):
+    """Preserve the history of failover and failback decisions."""
+
+    __tablename__ = "failover_decisions"
+    __table_args__ = (
+        Index("ix_failover_decisions_service_created", "service_name", "created_at"),
+    )
+
+    decision_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    service_name: Mapped[str] = mapped_column(String(128), nullable=False)
+    previous_region: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True
+    )
+    target_region: Mapped[str] = mapped_column(String(128), nullable=False)
+    fencing_token: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    decision: Mapped[str] = mapped_column(String(32), nullable=False)
+    quorum_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    required_quorum: Mapped[int] = mapped_column(Integer, nullable=False)
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
