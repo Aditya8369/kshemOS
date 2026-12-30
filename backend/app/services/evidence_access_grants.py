@@ -84,9 +84,7 @@ def get(grant_id):
 
 
 def revoke(grant_id, actor_id):
-    if str(recipient_id).strip() == str(created_by).strip():
-        raise ValueError("Grant creator cannot grant evidence access to themselves")
-
+    """Revoke a grant once; repeated revocation returns False."""
     now = int(time.time())
     with _lock, _connect() as db:
         cur = db.execute("""
@@ -96,6 +94,18 @@ def revoke(grant_id, actor_id):
         """, (now, actor_id, grant_id))
         db.commit()
         return cur.rowcount == 1
+
+
+def list_expired():
+    """Return grants that have expired but have not yet been revoked."""
+    now = int(time.time())
+    with _lock, _connect() as db:
+        rows = db.execute("""
+            SELECT * FROM evidence_access_grants
+            WHERE expires_at <= ? AND revoked_at IS NULL
+            ORDER BY expires_at ASC
+        """, (now,)).fetchall()
+    return [dict(row) for row in rows]
 
 
 def validate(*, grant_id, case_id, recipient_id, permission):
