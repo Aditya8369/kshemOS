@@ -1,0 +1,54 @@
+﻿name: OpenAPI Schema Drift Detection
+
+on:
+  pull_request:
+    paths:
+      - "backend/app/**"
+      - "backend/scripts/openapi_drift.py"
+      - "backend/openapi/**"
+      - "backend/tests/test_openapi_drift.py"
+      - ".github/workflows/openapi-drift.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/app/**"
+      - "backend/scripts/openapi_drift.py"
+      - "backend/openapi/**"
+      - "backend/tests/test_openapi_drift.py"
+      - ".github/workflows/openapi-drift.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  openapi-drift:
+    name: OpenAPI Compatibility Check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -r requirements-dev.txt
+
+      - name: Run OpenAPI drift regression tests
+        run: python -m pytest tests/test_openapi_drift.py -q
+
+      - name: Check API schema compatibility
+        run: python scripts/openapi_drift.py
