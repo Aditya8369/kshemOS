@@ -11,6 +11,8 @@ from fastapi.responses import JSONResponse
 from app.routers import region_failover
 from app.routers import threat_intelligence
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 
@@ -189,6 +191,89 @@ app = FastAPI(
     ),
     version="0.1.0",
 )
+
+
+# Centralized structured API error responses.
+_HTTP_ERROR_CODES = {
+    400: "BAD_REQUEST",
+    401: "UNAUTHORIZED",
+    403: "FORBIDDEN",
+    404: "NOT_FOUND",
+    405: "METHOD_NOT_ALLOWED",
+    409: "CONFLICT",
+    422: "VALIDATION_ERROR",
+    429: "RATE_LIMITED",
+}
+
+
+def _error_response(code: str, message: str, status_code: int, details=None):
+    error = {
+        "code": code,
+        "message": message,
+    }
+    if details is not None:
+        error["details"] = details
+
+    return JSONResponse(
+        status_code=status_code,
+        content={"error": error},
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def structured_http_exception_handler(request: Request, exc: StarletteHTTPException):
+    code = _HTTP_ERROR_CODES.get(
+        exc.status_code,
+        "SERVER_ERROR" if exc.status_code >= 500 else "HTTP_ERROR",
+    )
+    message = (
+        "An internal server error occurred."
+        if exc.status_code >= 500
+        else str(exc.detail)
+    )
+
+    return _error_response(
+        code,
+        message,
+        exc.status_code,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def structured_validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+):
+    details = [
+        {
+            "field": ".".join(str(part) for part in error["loc"]),
+            "message": error["msg"],
+            "type": error["type"],
+        }
+        for error in exc.errors()
+    ]
+
+    return _error_response(
+        "VALIDATION_ERROR",
+        "Request validation failed.",
+        422,
+        details,
+    )
+
+
+@app.exception_handler(Exception)
+async def structured_unexpected_exception_handler(
+    request: Request,
+    exc: Exception,
+):
+    logger.exception("Unhandled API exception")
+
+    return _error_response(
+        "INTERNAL_SERVER_ERROR",
+        "An unexpected server error occurred.",
+        500,
+    )
+
 
 # Configurable in-memory API rate limiting.
 _RATE_WINDOW = max(1, int(os.getenv("API_RATE_LIMIT_WINDOW", "60")))
