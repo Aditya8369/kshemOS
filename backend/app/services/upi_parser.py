@@ -1,3 +1,4 @@
+import math
 import re
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -79,8 +80,49 @@ KNOWN_SAFE_MCC_CODES = {
 }
 
 
+def _bounded_unquote(raw_uri: str, max_passes: int = 2) -> tuple[str, bool]:
+    current = (raw_uri or "").strip()
+    changed_multi = False
+    for pass_idx in range(max_passes):
+        decoded = unquote(current)
+        if decoded == current:
+            break
+        if pass_idx > 0:
+            changed_multi = True
+        current = decoded
+    return current, changed_multi
+
+
+def _validate_upi_amount(am_raw: str) -> tuple[float | None, bool]:
+    if not am_raw:
+        return None, False
+    try:
+        amount = float(am_raw)
+    except ValueError:
+        return None, True
+    if not math.isfinite(amount) or amount <= 0:
+        return None, True
+    if "." in am_raw and len(am_raw.split(".", 1)[1]) > 2:
+        return amount, True
+    return amount, False
+
+
+def _detect_duplicate_params(raw_params: dict[str, list[str]]) -> list[str]:
+    collisions: list[str] = []
+    seen_values: dict[str, set[str]] = {}
+    for key, values in raw_params.items():
+        lk = key.lower()
+        bucket = seen_values.setdefault(lk, set())
+        for v in values:
+            bucket.add(v.strip())
+    for lk in sorted(seen_values):
+        if len(seen_values[lk]) > 1:
+            collisions.append(lk)
+    return collisions
+
+
 def inspect_upi_uri(raw_uri: str) -> dict:
-    cleaned = unquote((raw_uri or "").strip())
+    cleaned, double_encoded = _bounded_unquote(raw_uri)
     if not cleaned:
         raise ValueError("Provide a upi://pay URI or QR payload string to inspect.")
 
@@ -96,6 +138,7 @@ def inspect_upi_uri(raw_uri: str) -> dict:
     parsed = urlparse(cleaned)
     action_type = (parsed.netloc or "pay").lower()
     raw_params = parse_qs(parsed.query, keep_blank_values=True)
+    duplicate_param_keys = _detect_duplicate_params(raw_params)
     params = {k.lower(): (v[0].strip() if v else "") for k, v in raw_params.items()}
 
     pa = params.get("pa", "")
@@ -107,12 +150,9 @@ def inspect_upi_uri(raw_uri: str) -> dict:
     tr = params.get("tr", "")
     mode = params.get("mode", "")
 
-    amount = None
-    if am_raw:
-        try:
-            amount = float(am_raw)
-        except ValueError:
-            amount = None
+    amount, malformed_amount = _validate_upi_amount(am_raw)
+    non_inr_currency = bool(cu and cu != "INR")
+    unusual_action = action_type not in ("pay",)
 
     vpa_valid = bool(UPI_VPA_PATTERN.match(pa))
     vpa_user, vpa_handle = (pa.split("@", 1) if "@" in pa else (pa, ""))

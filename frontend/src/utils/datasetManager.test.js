@@ -2,13 +2,18 @@
 import assert from 'node:assert/strict';
 
 import {
+  DATASET_STORAGE_KEY,
+  DATASET_QUARANTINE_KEY,
+  DATASET_SCHEMA_VERSION,
   validateDatasetRecord,
   parseJsonDataset,
   mergeDatasetRecords,
   exportDatasetJson,
   exportDatasetCsv,
+  computeDatasetChecksum,
   saveCustomDataset,
   loadCustomDataset,
+  loadCustomDatasetWithStatus,
 } from './datasetManager.js';
 
 const sample = {
@@ -95,4 +100,61 @@ test('persists custom records through injected storage', () => {
 
   saveCustomDataset([sample], storage);
   assert.deepEqual(loadCustomDataset(storage), [sample]);
+});
+
+test('migrates legacy v0 array and v1 envelope to versioned v2 envelope with checksum', () => {
+  const values = new Map();
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  };
+
+  // Legacy v0 raw array
+  storage.setItem(DATASET_STORAGE_KEY, JSON.stringify([sample]));
+  const resV0 = loadCustomDatasetWithStatus(storage);
+  assert.equal(resV0.status, 'migrated');
+  assert.equal(resV0.fromVersion, 0);
+  assert.equal(resV0.schemaVersion, DATASET_SCHEMA_VERSION);
+  assert.deepEqual(resV0.records, [sample]);
+
+  const savedEnvelope = JSON.parse(values.get(DATASET_STORAGE_KEY));
+  assert.equal(savedEnvelope.schemaVersion, DATASET_SCHEMA_VERSION);
+  assert.equal(savedEnvelope.checksum, computeDatasetChecksum([sample]));
+
+  // Legacy v1 envelope
+  storage.setItem(DATASET_STORAGE_KEY, JSON.stringify({ schemaVersion: 1, records: [sample] }));
+  const resV1 = loadCustomDatasetWithStatus(storage);
+  assert.equal(resV1.status, 'migrated');
+  assert.equal(resV1.fromVersion, 1);
+  assert.deepEqual(resV1.records, [sample]);
+});
+
+test('quarantines corrupted JSON and checksum-mismatched payloads and recovers cleanly', () => {
+  const values = new Map();
+  const storage = {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+  };
+
+  // Corrupted JSON
+  storage.setItem(DATASET_STORAGE_KEY, '{corrupt json');
+  const recoveredJson = loadCustomDatasetWithStatus(storage);
+  assert.equal(recoveredJson.status, 'recovered');
+  assert.equal(recoveredJson.recovered, true);
+  assert.equal(recoveredJson.quarantined, true);
+  assert.deepEqual(recoveredJson.records, []);
+  const quarantine1 = JSON.parse(values.get(DATASET_QUARANTINE_KEY));
+  assert.equal(quarantine1.raw, '{corrupt json');
+
+  // Checksum mismatch
+  saveCustomDataset([sample], storage);
+  const tampered = JSON.parse(values.get(DATASET_STORAGE_KEY));
+  tampered.records[0].title = 'Tampered title';
+  storage.setItem(DATASET_STORAGE_KEY, JSON.stringify(tampered));
+
+  const recoveredChecksum = loadCustomDatasetWithStatus(storage);
+  assert.equal(recoveredChecksum.status, 'recovered');
+  assert.equal(recoveredChecksum.quarantined, true);
+  assert.match(recoveredChecksum.reason, /checksum mismatch/i);
+  assert.deepEqual(recoveredChecksum.records, []);
 });

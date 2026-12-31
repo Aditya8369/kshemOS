@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import json
 import threading
@@ -64,6 +64,8 @@ class PolicyEngine:
         }
         allowed_fields = {"resource", "action", "roles", "priority"} | flags
 
+        seen_operations = set()
+
         for rule in rules:
             if not isinstance(rule, dict):
                 raise PolicyValidationError("Invalid rule")
@@ -77,6 +79,13 @@ class PolicyEngine:
             resource = rule["resource"]
             action = rule["action"]
             roles = rule["roles"]
+
+            operation = (resource, action)
+            if operation in seen_operations:
+                raise PolicyValidationError(
+                    f"Duplicate policy rule: {resource}.{action}"
+                )
+            seen_operations.add(operation)
 
             if (
                 not isinstance(resource, str)
@@ -127,6 +136,23 @@ class PolicyEngine:
     def version(self):
         with self.lock:
             return self.active["version"]
+
+    @staticmethod
+    def _explain_reason(reason: str) -> str:
+        explanations = {
+            "allowed": "The subject satisfies all applicable policy conditions.",
+            "role_not_allowed": "The subject's role is not permitted for this operation.",
+            "tenant_mismatch": "The resource does not belong to the subject's tenant.",
+            "not_resource_owner": "The subject is not the owner of this resource.",
+            "jurisdiction_mismatch": "The resource is outside the subject's jurisdiction.",
+            "case_scope_mismatch": "The subject does not have access to this case.",
+            "independent_reviewer_required": "A different reviewer is required.",
+            "no_matching_policy": "No applicable policy rule was found.",
+        }
+        return explanations.get(
+            reason,
+            "The request was denied by the policy engine.",
+        )
 
     def evaluate(
         self,
@@ -229,6 +255,7 @@ class PolicyEngine:
             "resource_type": resource_type,
             "decision": "allow" if allowed else "deny",
             "reason_code": reason,
+            "explanation": self._explain_reason(reason),
             "rules_evaluated": rule_traces,
         }
 
@@ -319,3 +346,4 @@ def enforce_policy(principal, action, resource_type, resource=None, context=None
         )
 
     return decision
+

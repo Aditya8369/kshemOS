@@ -124,6 +124,17 @@ def verify_erasure_status(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
 
+@router.get("/report")
+def retention_compliance_report(
+    warning_days: int = Query(default=7, ge=0, le=365),
+    principal: Principal = Depends(require_principal_roles(*_READ_ROLES)),
+) -> dict:
+    """Return an auditable overview of upcoming and expired retention records."""
+    return dpdp_retention_enforcer.get_compliance_report(
+        warning_days=warning_days
+    )
+
+
 @router.get("/tombstones")
 def list_erasure_tombstones(
     limit: int = Query(default=100, ge=1, le=500),

@@ -10,8 +10,15 @@ from app.models import (
     MultilingualScamAnalyzeResponse,
 )
 from app.services import multilingual_asr
+from app.services.asr_normalizer_redactor import normalize_and_redact_segments
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/v1/asr", tags=["Multilingual Speech & Regional ASR"])
+
+
+class NormalizeRedactRequest(BaseModel):
+    segments: list[dict] = Field(default_factory=list)
+    confidence_threshold: float = Field(default=0.65, ge=0.0, le=1.0)
 
 
 @router.get("/providers", response_model=List[ASRProviderInfo])
@@ -94,3 +101,14 @@ def get_turn(turn_id: str):
         return multilingual_asr.get_turn(turn_id)
     except KeyError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+
+
+@router.post("/normalize-and-redact")
+def normalize_and_redact_endpoint(payload: NormalizeRedactRequest):
+    """Normalize multilingual code-mixed transcripts, flag low confidence, and redact PII."""
+    try:
+        return normalize_and_redact_segments(
+            payload.segments, confidence_threshold=payload.confidence_threshold
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

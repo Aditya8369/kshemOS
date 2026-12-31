@@ -114,6 +114,22 @@ export default function GeofenceCommandCenterView() {
   const unackedAlerts = alerts.filter((a) => !a.acknowledged);
   const criticalCount = alerts.filter((a) => a.severity === 'critical' && !a.acknowledged).length;
 
+  // Compute active regional surge alerts against baseline count (default baseline = 1 event/zone)
+  const zoneCounts = {};
+  for (const alert of unackedAlerts) {
+    const key = alert.boundaryId || alert.zoneId || 'UNKNOWN';
+    zoneCounts[key] = (zoneCounts[key] || 0) + 1;
+  }
+  const activeSurges = Object.entries(zoneCounts)
+    .filter(([, count]) => count >= 2)
+    .map(([zoneId, count]) => ({
+      zoneId,
+      count,
+      baseline: 1,
+      ratio: Number((count / 1).toFixed(1)),
+      priority: count >= 3 ? 'critical' : 'high',
+    }));
+
   return (
     <div className="space-y-5 animate-fade-in">
       {/* Top Header & Simulation Controls */}
@@ -170,6 +186,34 @@ export default function GeofenceCommandCenterView() {
             <div className="text-[10px] text-[var(--mist)]">High-risk & Restricted</div>
           </div>
         </div>
+
+        {/* Active Surge & Nodal Escalation Alerts */}
+        {activeSurges.length > 0 && (
+          <div className="p-3 rounded-xl border border-rose-500/40 bg-rose-950/30 space-y-2" role="alert">
+            <div className="flex items-center gap-2 text-xs font-mono font-semibold text-rose-300 uppercase tracking-wider">
+              <Siren size={14} />
+              <span>Active Geofence Surge Escalations ({activeSurges.length})</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {activeSurges.map((surge) => (
+                <div
+                  key={surge.zoneId}
+                  className="bg-[var(--ink)] border border-rose-500/30 rounded-lg px-3 py-2 text-xs font-mono flex items-center justify-between"
+                >
+                  <div>
+                    <div className="font-bold text-white">{surge.zoneId}</div>
+                    <div className="text-[10px] text-[var(--mist)]">
+                      {surge.count} vs baseline {surge.baseline} ({surge.ratio}x)
+                    </div>
+                  </div>
+                  <span className="px-2 py-0.5 rounded uppercase text-[10px] font-bold bg-rose-500/20 text-rose-300">
+                    {surge.priority}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Live Simulation Control Bar */}
         <div className="p-3 bg-[var(--ink)]/90 border border-[var(--navy-line)] rounded-xl space-y-2">

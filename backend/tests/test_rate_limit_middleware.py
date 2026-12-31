@@ -65,6 +65,10 @@ def test_rate_limit_middleware_per_principal_isolation_and_telemetry():
     def ping():
         return {"ok": True}
 
+    @app.get("/api/other")
+    def other():
+        return {"ok": True}
+
     @app.get("/health")
     def health():
         return {"status": "ok"}
@@ -85,6 +89,11 @@ def test_rate_limit_middleware_per_principal_isolation_and_telemetry():
     assert int(r_blocked.headers["Retry-After"]) >= 1
     assert r_blocked.headers["X-RateLimit-Remaining"] == "0"
     assert r_blocked.json()["detail"] == "Rate limit exceeded"
+
+    # The same principal has an independent quota per endpoint.
+    r_other = client.get("/api/other", headers=headers_a)
+    assert r_other.status_code == 200
+    assert r_other.headers["X-RateLimit-Remaining"] == "2"
 
     # Principal B has an independent quota
     r_b = client.get("/api/ping", headers=headers_b)

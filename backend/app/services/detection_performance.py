@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 import uuid
@@ -19,6 +20,8 @@ class DetectionPerformanceMonitor:
         max_observations: int = 5000,
         latency_threshold_ms: float = 2000,
         failure_rate_threshold: float = 0.25,
+        sensitivity: float = 2.5,
+        min_baseline_observations: int = 5,
     ) -> None:
         self.window_seconds = max(1, window_seconds)
         self.max_observations = max(1, max_observations)
@@ -26,6 +29,8 @@ class DetectionPerformanceMonitor:
         self.failure_rate_threshold = min(
             1.0, max(0.0, failure_rate_threshold)
         )
+        self.sensitivity = max(0.1, float(sensitivity))
+        self.min_baseline_observations = max(2, int(min_baseline_observations))
         self._lock = threading.RLock()
         self._observations: dict[str, deque] = defaultdict(
             lambda: deque(maxlen=self.max_observations)
@@ -37,6 +42,7 @@ class DetectionPerformanceMonitor:
         *,
         latency_threshold_ms: float | None = None,
         failure_rate_threshold: float | None = None,
+        sensitivity: float | None = None,
     ) -> None:
         with self._lock:
             if latency_threshold_ms is not None:
@@ -45,6 +51,8 @@ class DetectionPerformanceMonitor:
                 self.failure_rate_threshold = min(
                     1.0, max(0.0, failure_rate_threshold)
                 )
+            if sensitivity is not None:
+                self.sensitivity = max(0.1, float(sensitivity))
 
     def record(
         self,
@@ -73,7 +81,7 @@ class DetectionPerformanceMonitor:
             observations = self._observations[module.strip()]
             observations.append(observation)
             metrics = self._calculate(module.strip(), now)
-            self._detect_anomalies(module.strip(), metrics, now)
+            self._detect_anomalies(module.strip(), metrics, now, float(duration_ms))
             return metrics
 
     def _calculate(self, module: str, now: float) -> dict[str, Any]:
@@ -103,7 +111,8 @@ class DetectionPerformanceMonitor:
         }
 
     def _detect_anomalies(
-        self, module: str, metrics: dict[str, Any], now: float
+        self, module: str, metrics: dict[str, Any], now: float,
+        current_duration_ms: float,
     ) -> None:
         conditions = []
 
@@ -118,6 +127,52 @@ class DetectionPerformanceMonitor:
 
         if not metrics["available"]:
             conditions.append("module_unavailable")
+
+        history = list(self._observations[module])[:-1]
+        historical_latencies = [
+            item["duration_ms"] for item in history
+            if item["available"]
+        ]
+
+        if len(historical_latencies) >= self.min_baseline_observations:
+            baseline = sum(historical_latencies) / len(historical_latencies)
+            variance = sum(
+                (value - baseline) ** 2 for value in historical_latencies
+            ) / len(historical_latencies)
+            deviation = math.sqrt(variance)
+            threshold = max(deviation * self.sensitivity, baseline * 0.25)
+
+            anomaly_type = None
+            if current_duration_ms > baseline + threshold:
+                anomaly_type = "baseline_latency_spike"
+            elif current_duration_ms < max(0, baseline - threshold):
+                anomaly_type = "baseline_latency_drop"
+
+            if anomaly_type:
+                key = f"{module}:{anomaly_type}"
+                existing = self._alerts.get(key)
+                details = {
+                    "observed_latency_ms": round(current_duration_ms, 2),
+                    "baseline_average_ms": round(baseline, 2),
+                    "baseline_stddev_ms": round(deviation, 2),
+                    "sensitivity": self.sensitivity,
+                    "historical_samples": len(historical_latencies),
+                }
+                if existing and existing["status"] == "open":
+                    existing["last_seen"] = now
+                    existing["occurrences"] += 1
+                    existing["evidence"] = details
+                else:
+                    self._alerts[key] = {
+                        "id": str(uuid.uuid4()),
+                        "module": module,
+                        "type": anomaly_type,
+                        "status": "open",
+                        "created_at": now,
+                        "last_seen": now,
+                        "occurrences": 1,
+                        "evidence": details,
+                    }
 
         for condition in conditions:
             key = f"{module}:{condition}"

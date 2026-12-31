@@ -2,6 +2,10 @@
 
 import { officerAuthHeaders, promptForOfficerToken } from './officerAuth.js';
 import {
+  fetchWithTimeout,
+  isRequestInterruption,
+} from './apiRequest.js';
+import {
   analyzeScamTranscript as analyzeLocally,
   askCitizenAssistantLocally,
   submitCitizenReportLocally,
@@ -102,6 +106,12 @@ const EMAILJS_TEMPLATE_ID =
 const EMAILJS_PUBLIC_KEY =
   import.meta.env.VITE_EMAILJS_PUBLIC_KEY || '';
 
+function rethrowRequestInterruption(error) {
+  if (isRequestInterruption(error)) {
+    throw error;
+  }
+}
+
 export function getOfficerAuthHeaders() {
   return officerAuthHeaders();
 }
@@ -111,7 +121,7 @@ export async function authorizedFetch(url, options = {}) {
     ...getOfficerAuthHeaders(),
     ...(options.headers || {}),
   };
-  return fetch(url, { ...options, headers });
+  return fetchWithTimeout(url, { ...options, headers });
 }
 
 async function handle(res) {
@@ -154,7 +164,7 @@ export async function analyzeScamTranscript({
 }
 
 // Currency image scanning - backend API
-export async function scanCurrencyImage(file) {
+export async function scanCurrencyImage(file, requestOptions = {}) {
   if (!file) {
     throw new Error('Please select an image first.');
   }
@@ -162,9 +172,10 @@ export async function scanCurrencyImage(file) {
   const formData = new FormData();
   formData.append('image', file);
 
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${BASE_URL.replace(/\/+$/, '')}/api/currency/scan`,
     {
+      ...requestOptions,
       method: 'POST',
       body: formData,
     }
@@ -173,14 +184,18 @@ export async function scanCurrencyImage(file) {
   return handle(response);
 }
 
-export async function lookupFraudRing(accountId, analystToken) {
+export async function lookupFraudRing(accountId, analystToken, requestOptions = {}) {
   const normalizedAccountId = String(accountId ?? '').trim();
 
   if (!normalizedAccountId) {
     throw new Error('Account ID is required');
   }
 
-  return graphReviewRequest(`/ring/${encodeURIComponent(normalizedAccountId)}`, analystToken);
+  return graphReviewRequest(
+    `/ring/${encodeURIComponent(normalizedAccountId)}`,
+    analystToken,
+    requestOptions
+  );
 }
 
 // ======================================================
@@ -203,7 +218,7 @@ async function graphReviewRequest(path, analystToken, options = {}) {
     headers['Content-Type'] = 'application/json';
   }
 
-  const response = await fetch(
+  const response = await fetchWithTimeout(
     `${BASE_URL.replace(/\/+$/, '')}/api/graph${path}`,
     {
       ...options,
@@ -217,7 +232,8 @@ async function graphReviewRequest(path, analystToken, options = {}) {
 export async function submitFraudGraphReview(
   edgeId,
   { decision, reason },
-  analystToken
+  analystToken,
+  requestOptions = {}
 ) {
   const id = String(edgeId ?? '').trim();
 
@@ -229,6 +245,7 @@ export async function submitFraudGraphReview(
     `/edges/${encodeURIComponent(id)}/reviews`,
     analystToken,
     {
+      ...requestOptions,
       method: 'POST',
       body: JSON.stringify({ decision, reason }),
     }
@@ -237,7 +254,8 @@ export async function submitFraudGraphReview(
 
 export async function getFraudGraphReviewHistory(
   edgeId,
-  analystToken
+  analystToken,
+  requestOptions = {}
 ) {
   const id = String(edgeId ?? '').trim();
 
@@ -247,7 +265,8 @@ export async function getFraudGraphReviewHistory(
 
   return graphReviewRequest(
     `/edges/${encodeURIComponent(id)}/reviews`,
-    analystToken
+    analystToken,
+    requestOptions
   );
 }
 
@@ -255,7 +274,8 @@ export async function reverseFraudGraphReview(
   edgeId,
   eventId,
   reason,
-  analystToken
+  analystToken,
+  requestOptions = {}
 ) {
   const id = String(edgeId ?? '').trim();
   const event = String(eventId ?? '').trim();
@@ -268,6 +288,7 @@ export async function reverseFraudGraphReview(
     `/edges/${encodeURIComponent(id)}/reviews/${encodeURIComponent(event)}/reverse`,
     analystToken,
     {
+      ...requestOptions,
       method: 'POST',
       body: JSON.stringify({ reason }),
     }
@@ -276,7 +297,8 @@ export async function reverseFraudGraphReview(
 
 export async function verifyFraudGraphReviewIntegrity(
   edgeId,
-  analystToken
+  analystToken,
+  requestOptions = {}
 ) {
   const id = String(edgeId ?? '').trim();
 
@@ -286,12 +308,13 @@ export async function verifyFraudGraphReviewIntegrity(
 
   return graphReviewRequest(
     `/edges/${encodeURIComponent(id)}/reviews/integrity`,
-    analystToken
+    analystToken,
+    requestOptions
   );
 }
 
-export async function exportFraudGraphReviews(analystToken) {
-  return graphReviewRequest('/reviews/export', analystToken);
+export async function exportFraudGraphReviews(analystToken, requestOptions = {}) {
+  return graphReviewRequest('/reviews/export', analystToken, requestOptions);
 }
 
 export async function askCitizenAssistant({ question, language }) {
@@ -304,9 +327,12 @@ export async function askCitizenAssistant({ question, language }) {
 // CITIZEN REPORT APIs
 // ======================================================
 
-export async function submitCitizenReport(payload) {
+export async function submitCitizenReport(payload, requestOptions = {}) {
   const trackingToken = crypto.randomUUID();
-  const receipt = await syncCitizenReport({ trackingToken, pending: payload });
+  const receipt = await syncCitizenReport(
+    { trackingToken, pending: payload },
+    requestOptions
+  );
   return {
     ...receipt,
     draft_fir: submitCitizenReportLocally(payload).draft_fir.replace(/^Report ID: .*\n/, ''),
@@ -317,19 +343,21 @@ export async function submitCitizenReport(payload) {
   };
 }
 
-export async function syncCitizenReport(report) {
+export async function syncCitizenReport(report, requestOptions = {}) {
   const { trackingToken, pending } = report;
   if (!trackingToken || globalThis.navigator?.onLine === false) {
     return pending ? { ...report, status: 'pending' } : report;
   }
   let response;
   try {
-    response = await fetch(`${import.meta.env?.VITE_API_URL || ''}/api/citizen/tracked-reports${pending ? '' : '/receipt'}`, {
+    response = await fetchWithTimeout(`${import.meta.env?.VITE_API_URL || ''}/api/citizen/tracked-reports${pending ? '' : '/receipt'}`, {
+      ...requestOptions,
       method: pending ? 'POST' : 'GET',
       headers: { 'Content-Type': 'application/json', 'Tracking-Token': trackingToken },
       body: pending ? JSON.stringify(pending) : undefined,
     });
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     return pending ? { ...report, status: 'pending' } : report;
   }
   if (response.status >= 500) return pending ? { ...report, status: 'pending' } : report;
@@ -355,6 +383,7 @@ export {
 export {
   getSyncQueue,
   getSyncHistory,
+  getSyncDiagnostics,
   getPendingCount,
   getConflictCount,
   getFailedCount,
@@ -368,6 +397,7 @@ export {
   retryQueueItem,
   resolveConflict,
   clearSyncHistory,
+  clearSyncDiagnostics,
   setSyncStorage,
   emitSyncChange,
   hydrateSyncQueue,
@@ -377,6 +407,7 @@ export {
   markQueueItemConflict,
   SYNC_QUEUE_KEY,
   SYNC_HISTORY_KEY,
+  SYNC_DIAGNOSTICS_KEY,
   SIMULATED_OFFLINE_KEY,
   SYNC_STATUS_CHANGED_EVENT,
 } from './syncQueue.js';
@@ -842,7 +873,7 @@ export {
 // VERIFIED OFFICIAL EMERGENCY & CYBERCRIME CONTACTS API
 // ======================================================
 
-export async function fetchOfficialContactsApi(category = '') {
+export async function fetchOfficialContactsApi(category = '', requestOptions = {}) {
   const params = new URLSearchParams();
 
   if (category) {
@@ -851,8 +882,9 @@ export async function fetchOfficialContactsApi(category = '') {
 
   const query = params.toString();
 
-  const response = await fetch(
-    `${BASE_URL.replace(/\/+$/, '')}/api/official-contacts${query ? `?${query}` : ''}`
+  const response = await fetchWithTimeout(
+    `${BASE_URL.replace(/\/+$/, '')}/api/official-contacts${query ? `?${query}` : ''}`,
+    requestOptions
   );
 
   return handle(response);
@@ -971,105 +1003,127 @@ import {
   normalizeStatsResponse,
 } from './muleFreezeStore.js';
 
-export async function parseFinancialEntitiesApi(text) {
+export async function parseFinancialEntitiesApi(text, requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/parse`, {
+    const res = await fetchWithTimeout(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/parse`, {
+      ...requestOptions,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text }),
     });
     if (res.ok) return normalizeParseResponse(await res.json());
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback to local
   }
   return parseFinancialEntitiesLocal(text);
 }
 
-export async function evaluateMuleFreezeApi(data) {
+export async function evaluateMuleFreezeApi(data, requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/evaluate`, {
+    const res = await fetchWithTimeout(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/evaluate`, {
+      ...requestOptions,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback to local
   }
   return evaluateMuleRiskLocal(data);
 }
 
-export async function dispatchMuleFreezeApi(data) {
+export async function dispatchMuleFreezeApi(data, requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/dispatch`, {
+    const res = await fetchWithTimeout(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/dispatch`, {
+      ...requestOptions,
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getOfficerAuthHeaders() },
       body: JSON.stringify(data),
     });
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback to local store
   }
   return defaultMuleFreezeStore.dispatchFreeze(data);
 }
 
-export async function fetchMuleFreezeRequestsApi(params = {}) {
+export async function fetchMuleFreezeRequestsApi(params = {}, requestOptions = {}) {
   try {
     const query = new URLSearchParams(params).toString();
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/requests${query ? `?${query}` : ''}`);
+    const res = await fetchWithTimeout(
+      `${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/requests${query ? `?${query}` : ''}`,
+      requestOptions
+    );
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback to local store
   }
   return defaultMuleFreezeStore.getRequests(params);
 }
 
-export async function fetchMuleFreezeRequestApi(freezeId) {
+export async function fetchMuleFreezeRequestApi(freezeId, requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/requests/${freezeId}`);
+    const res = await fetchWithTimeout(
+      `${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/requests/${freezeId}`,
+      requestOptions
+    );
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback to local store
   }
   return defaultMuleFreezeStore.getRequest(freezeId);
 }
 
-export async function acknowledgeMuleFreezeApi(freezeId, bankNodalRef, freezeOutcome = 'FROZEN', notes = '') {
+export async function acknowledgeMuleFreezeApi(freezeId, bankNodalRef, freezeOutcome = 'FROZEN', notes = '', requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/requests/${freezeId}/acknowledge`, {
+    const res = await fetchWithTimeout(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/requests/${freezeId}/acknowledge`, {
+      ...requestOptions,
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getOfficerAuthHeaders() },
       body: JSON.stringify({ bank_nodal_ref: bankNodalRef, freeze_outcome: freezeOutcome, notes }),
     });
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback to local store
   }
   return defaultMuleFreezeStore.recordBankAcknowledgment(freezeId, bankNodalRef, freezeOutcome, notes);
 }
 
-export async function revokeMuleFreezeApi(freezeId, revokingOfficerBadgeId, revocationReason) {
+export async function revokeMuleFreezeApi(freezeId, revokingOfficerBadgeId, revocationReason, requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/requests/${freezeId}/revoke`, {
+    const res = await fetchWithTimeout(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/requests/${freezeId}/revoke`, {
+      ...requestOptions,
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getOfficerAuthHeaders() },
       body: JSON.stringify({
         revoking_officer_badge_id: revokingOfficerBadgeId,
         revocation_reason: revocationReason,
       }),
     });
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback to local store
   }
   return defaultMuleFreezeStore.revokeFreeze(freezeId, revokingOfficerBadgeId, revocationReason);
 }
 
-export async function fetchMuleFreezeStatsApi() {
+export async function fetchMuleFreezeStatsApi(requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/stats`);
+    const res = await fetchWithTimeout(
+      `${BASE_URL.replace(/\/+$/, '')}/api/mule-freeze/stats`,
+      requestOptions
+    );
     if (res.ok) return normalizeStatsResponse(await res.json());
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback to local store
   }
   return defaultMuleFreezeStore.getStats();
@@ -1079,7 +1133,7 @@ export async function fetchMuleFreezeStatsApi() {
 // FIELD SEIZURE & DEVICE TRIAGE COMPANION APIS
 // ============================================================
 
-export async function fetchFieldSeizuresApi(filters = {}) {
+export async function fetchFieldSeizuresApi(filters = {}, requestOptions = {}) {
   try {
     const params = new URLSearchParams();
     if (filters.case_id) params.set('case_id', filters.case_id);
@@ -1087,41 +1141,49 @@ export async function fetchFieldSeizuresApi(filters = {}) {
     if (filters.tamper_flag !== undefined) params.set('tamper_flag', String(filters.tamper_flag));
 
     const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/records${params.toString() ? `?${params.toString()}` : ''}`;
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url, requestOptions);
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback to local store
   }
   return null;
 }
 
-export async function fetchFieldSeizureByIdApi(seizureId) {
+export async function fetchFieldSeizureByIdApi(seizureId, requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/records/${seizureId}`);
+    const res = await fetchWithTimeout(
+      `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/records/${seizureId}`,
+      requestOptions
+    );
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback to local store
   }
   return null;
 }
 
-export async function createFieldSeizureApi(seizureData) {
+export async function createFieldSeizureApi(seizureData, requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/records`, {
+    const res = await fetchWithTimeout(`${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/records`, {
+      ...requestOptions,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(seizureData),
     });
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback handled by store
   }
   return null;
 }
 
-export async function syncFieldSeizuresApi(records, syncedByBadge = 'OFF-FIELD-SYNC') {
+export async function syncFieldSeizuresApi(records, syncedByBadge = 'OFF-FIELD-SYNC', requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/sync`, {
+    const res = await fetchWithTimeout(`${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/sync`, {
+      ...requestOptions,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1131,31 +1193,38 @@ export async function syncFieldSeizuresApi(records, syncedByBadge = 'OFF-FIELD-S
       }),
     });
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback handled by store
   }
   return null;
 }
 
-export async function verifyCentralIntakeApi(intakeData) {
+export async function verifyCentralIntakeApi(intakeData, requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/verify-intake`, {
+    const res = await fetchWithTimeout(`${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/verify-intake`, {
+      ...requestOptions,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(intakeData),
     });
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback handled by store
   }
   return null;
 }
 
-export async function fetchFieldSeizureStatsApi() {
+export async function fetchFieldSeizureStatsApi(requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/stats`);
+    const res = await fetchWithTimeout(
+      `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/stats`,
+      requestOptions
+    );
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback handled by store
   }
   return null;
@@ -1177,45 +1246,59 @@ export {
 // EMERGENCY FINANCIAL KILL-SWITCH & AADHAAR LOCK APIS
 // ============================================================
 
-export async function fetchEmergencyBanksApi() {
+export async function fetchEmergencyBanksApi(requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/emergency-killswitch/banks`);
+    const res = await fetchWithTimeout(
+      `${BASE_URL.replace(/\/+$/, '')}/api/emergency-killswitch/banks`,
+      requestOptions
+    );
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback to local store
   }
   return null;
 }
 
-export async function fetchEmergencyBankByIdApi(bankId) {
+export async function fetchEmergencyBankByIdApi(bankId, requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/emergency-killswitch/banks/${bankId}`);
+    const res = await fetchWithTimeout(
+      `${BASE_URL.replace(/\/+$/, '')}/api/emergency-killswitch/banks/${bankId}`,
+      requestOptions
+    );
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback to local store
   }
   return null;
 }
 
-export async function fetchAadhaarLockGuideApi() {
+export async function fetchAadhaarLockGuideApi(requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/emergency-killswitch/aadhaar-guide`);
+    const res = await fetchWithTimeout(
+      `${BASE_URL.replace(/\/+$/, '')}/api/emergency-killswitch/aadhaar-guide`,
+      requestOptions
+    );
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback to local store
   }
   return null;
 }
 
-export async function generateEmergencyMitigationReceiptApi(payload) {
+export async function generateEmergencyMitigationReceiptApi(payload, requestOptions = {}) {
   try {
-    const res = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/emergency-killswitch/generate-receipt`, {
+    const res = await fetchWithTimeout(`${BASE_URL.replace(/\/+$/, '')}/api/emergency-killswitch/generate-receipt`, {
+      ...requestOptions,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
     if (res.ok) return await res.json();
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     // Fallback handled by store
   }
   return null;
@@ -1271,11 +1354,12 @@ async function moneyTrailRequest(url, options = {}) {
   const token = promptForOfficerToken();
   let response;
   try {
-    response = await fetch(url, {
+    response = await fetchWithTimeout(url, {
       ...options,
       headers: { ...options.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
   } catch (error) {
+    rethrowRequestInterruption(error);
     if (!BASE_URL) throw Object.assign(error, { offlineDemo: true });
     throw error;
   }
@@ -1290,14 +1374,15 @@ async function moneyTrailRequest(url, options = {}) {
   return response;
 }
 
-export async function fetchMoneyTrailAnalysisApi(caseId = 'CASE-2026-DELHI-01') {
+export async function fetchMoneyTrailAnalysisApi(caseId = 'CASE-2026-DELHI-01', requestOptions = {}) {
   const params = new URLSearchParams();
   if (caseId) params.set('case_id', caseId);
 
   try {
     const query = params.toString();
     const response = await moneyTrailRequest(
-      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/analysis${query ? `?${query}` : ''}`
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/analysis${query ? `?${query}` : ''}`,
+      requestOptions
     );
     return await handle(response);
   } catch (error) {
@@ -1307,13 +1392,14 @@ export async function fetchMoneyTrailAnalysisApi(caseId = 'CASE-2026-DELHI-01') 
   }
 }
 
-export async function ingestMoneyTrailTransactionsApi(payload = {}) {
+export async function ingestMoneyTrailTransactionsApi(payload = {}, requestOptions = {}) {
   const caseId = payload.case_id || 'CASE-2026-DELHI-01';
 
   try {
     const response = await moneyTrailRequest(
       `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/ingest`,
       {
+        ...requestOptions,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1338,14 +1424,15 @@ export async function ingestMoneyTrailTransactionsApi(payload = {}) {
   }
 }
 
-export async function fetchSection102ScheduleApi(caseId = 'CASE-2026-DELHI-01') {
+export async function fetchSection102ScheduleApi(caseId = 'CASE-2026-DELHI-01', requestOptions = {}) {
   const params = new URLSearchParams();
   if (caseId) params.set('case_id', caseId);
 
   try {
     const query = params.toString();
     const response = await moneyTrailRequest(
-      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/section-102-schedule${query ? `?${query}` : ''}`
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/section-102-schedule${query ? `?${query}` : ''}`,
+      requestOptions
     );
     return await handle(response);
   } catch (error) {
@@ -1354,13 +1441,15 @@ export async function fetchSection102ScheduleApi(caseId = 'CASE-2026-DELHI-01') 
   }
 }
 
-export async function fetchSampleMoneyTrailCsvApi() {
+export async function fetchSampleMoneyTrailCsvApi(requestOptions = {}) {
   try {
-    const response = await fetch(
-      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/sample-csv`
+    const response = await fetchWithTimeout(
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/sample-csv`,
+      requestOptions
     );
     return await handle(response);
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     return {
       format: 'CSV',
       csv_data: defaultMoneyTrailStore.getSampleCsv(),
@@ -1369,11 +1458,15 @@ export async function fetchSampleMoneyTrailCsvApi() {
   }
 }
 
-export async function fetchBankNodalDirectoryApi() {
+export async function fetchBankNodalDirectoryApi(requestOptions = {}) {
   try {
-    const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/money-trail/nodal-directory`);
+    const response = await fetchWithTimeout(
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/nodal-directory`,
+      requestOptions
+    );
     return await handle(response);
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     return {
       banks: [
         {
@@ -1430,9 +1523,10 @@ export async function fetchBankNodalDirectoryApi() {
   }
 }
 
-export async function previewSection102NoticeApi(payload = {}) {
+export async function previewSection102NoticeApi(payload = {}, requestOptions = {}) {
   try {
     const response = await moneyTrailRequest(`${BASE_URL.replace(/\/+$/, '')}/api/money-trail/preview-notice`, {
+      ...requestOptions,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -1468,9 +1562,10 @@ export async function previewSection102NoticeApi(payload = {}) {
   }
 }
 
-export async function generateSection102PdfApi(payload = {}) {
+export async function generateSection102PdfApi(payload = {}, requestOptions = {}) {
   const url = `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/generate-notice-pdf`;
   const response = await moneyTrailRequest(url, {
+    ...requestOptions,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -1499,14 +1594,15 @@ export async function generateSection102PdfApi(payload = {}) {
   return { success: true, filename, size: blob.size };
 }
 
-export async function fetchNetworkClusterAnalysisApi(caseId = 'CASE-2026-DELHI-01') {
+export async function fetchNetworkClusterAnalysisApi(caseId = 'CASE-2026-DELHI-01', requestOptions = {}) {
   const params = new URLSearchParams();
   if (caseId) params.set('case_id', caseId);
 
   try {
     const query = params.toString();
     const response = await moneyTrailRequest(
-      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/cluster-analysis${query ? `?${query}` : ''}`
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/cluster-analysis${query ? `?${query}` : ''}`,
+      requestOptions
     );
     return await handle(response);
   } catch (error) {
@@ -1515,14 +1611,15 @@ export async function fetchNetworkClusterAnalysisApi(caseId = 'CASE-2026-DELHI-0
   }
 }
 
-export async function fetchPmlaSection12StrApi(caseId = 'CASE-2026-DELHI-01') {
+export async function fetchPmlaSection12StrApi(caseId = 'CASE-2026-DELHI-01', requestOptions = {}) {
   const params = new URLSearchParams();
   if (caseId) params.set('case_id', caseId);
 
   try {
     const query = params.toString();
     const response = await moneyTrailRequest(
-      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/pmla-str${query ? `?${query}` : ''}`
+      `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/pmla-str${query ? `?${query}` : ''}`,
+      requestOptions
     );
     return await handle(response);
   } catch (error) {
@@ -1531,13 +1628,14 @@ export async function fetchPmlaSection12StrApi(caseId = 'CASE-2026-DELHI-01') {
   }
 }
 
-export async function exportPmlaSection12StrApi(payload = {}) {
+export async function exportPmlaSection12StrApi(payload = {}, requestOptions = {}) {
   const caseId = payload.case_id || 'CASE-2026-DELHI-01';
 
   try {
     const response = await moneyTrailRequest(
       `${BASE_URL.replace(/\/+$/, '')}/api/money-trail/pmla-str/export`,
       {
+        ...requestOptions,
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -1554,10 +1652,11 @@ export async function exportPmlaSection12StrApi(payload = {}) {
 // CRYPTOGRAPHIC EVIDENCE CHAIN-OF-CUSTODY NFC TOKEN & LEDGER APIS
 // ---------------------------------------------------------------------
 
-export async function issueNfcChallengeApi(seizureId, nfcTokenUid, officerBadge = 'OFFICER') {
+export async function issueNfcChallengeApi(seizureId, nfcTokenUid, officerBadge = 'OFFICER', requestOptions = {}) {
   try {
     const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/nfc/challenge`;
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
+      ...requestOptions,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1567,7 +1666,8 @@ export async function issueNfcChallengeApi(seizureId, nfcTokenUid, officerBadge 
       }),
     });
     return await handle(res);
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     const nonce = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
     return {
       seizure_id: seizureId,
@@ -1579,54 +1679,61 @@ export async function issueNfcChallengeApi(seizureId, nfcTokenUid, officerBadge 
   }
 }
 
-export async function sealNfcTokenApi(payload) {
+export async function sealNfcTokenApi(payload, requestOptions = {}) {
   try {
     const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/nfc/seal`;
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
+      ...requestOptions,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
     return await handle(res);
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     return sealNfcHardwareTokenLocally(payload);
   }
 }
 
-export async function verifyNfcTokenApi(payload) {
+export async function verifyNfcTokenApi(payload, requestOptions = {}) {
   try {
     const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/nfc/verify`;
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
+      ...requestOptions,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
     return await handle(res);
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     return verifyNfcHardwareTokenLocally(payload);
   }
 }
 
-export async function recordCustodyHandoverApi(payload) {
+export async function recordCustodyHandoverApi(payload, requestOptions = {}) {
   try {
     const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/custody/handover`;
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
+      ...requestOptions,
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
     return await handle(res);
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     return recordCustodyHandoverLocally(payload);
   }
 }
 
-export async function getCustodyLedgerApi(seizureId) {
+export async function getCustodyLedgerApi(seizureId, requestOptions = {}) {
   try {
     const url = `${BASE_URL.replace(/\/+$/, '')}/api/field-seizure/records/${seizureId}/custody-ledger`;
-    const res = await fetch(url);
+    const res = await fetchWithTimeout(url, requestOptions);
     return await handle(res);
-  } catch {
+  } catch (error) {
+    rethrowRequestInterruption(error);
     return getCustodyLedgerLocally(seizureId);
   }
 }
@@ -1636,8 +1743,9 @@ export async function getCustodyLedgerApi(seizureId) {
 // SMS HEADER VERIFICATION & URL UNSHORTENING
 // ======================================================
 
-export async function verifySmsHeaderApi(payload = {}) {
-  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/sms-verifier/verify`, {
+export async function verifySmsHeaderApi(payload = {}, requestOptions = {}) {
+  const response = await fetchWithTimeout(`${BASE_URL.replace(/\/+$/, '')}/api/sms-verifier/verify`, {
+    ...requestOptions,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -1645,7 +1753,7 @@ export async function verifySmsHeaderApi(payload = {}) {
   return handle(response);
 }
 
-export async function unshortenUrlApi(inputUrl) {
+export async function unshortenUrlApi(inputUrl, requestOptions = {}) {
   const value = String(inputUrl || '').trim();
   let parsed;
   try {
@@ -1657,7 +1765,8 @@ export async function unshortenUrlApi(inputUrl) {
     throw new Error('Only HTTP and HTTPS URLs can be inspected.');
   }
 
-  const response = await fetch(`${BASE_URL.replace(/\/+$/, '')}/api/sms-verifier/unshorten`, {
+  const response = await fetchWithTimeout(`${BASE_URL.replace(/\/+$/, '')}/api/sms-verifier/unshorten`, {
+    ...requestOptions,
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ url: value }),
@@ -1791,9 +1900,10 @@ export async function freezeSyndicateHoneypotMulesApi(sessionId, officer = {}) {
   };
 }
 
-export async function getIncidentActivity(incidentId) {
+export async function getIncidentActivity(incidentId, requestOptions = {}) {
   const response = await authorizedFetch(
-    `${BASE_URL}/api/incidents/${encodeURIComponent(incidentId)}/activity`
+    `${BASE_URL}/api/incidents/${encodeURIComponent(incidentId)}/activity`,
+    requestOptions
   );
   return handle(response);
 }

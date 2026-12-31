@@ -30,6 +30,7 @@ class BulkPreviewItem:
     eligible: bool
     reason: str
     current_assignee: Optional[str]
+    after_assignee: Optional[str] = None
 
 
 def _compute_preview_token(target_responder: str, items: list[BulkPreviewItem]) -> str:
@@ -124,14 +125,22 @@ class BulkAssignmentService:
             raise ValueError(f"Target responder '{target_responder}' is unavailable or unauthorized")
 
         items: list[BulkPreviewItem] = []
+        validation_warnings: list[str] = []
+        seen_ids: set[str] = set()
         for iid in incident_ids:
+            if iid in seen_ids:
+                validation_warnings.append(f"duplicate_incident_id:{iid}")
+                continue
+            seen_ids.add(iid)
             inc = self._incidents.get(iid)
             if not inc or inc["tenant_id"] != tenant_id:
-                items.append(BulkPreviewItem(iid, False, "incident_not_found", None))
+                items.append(BulkPreviewItem(iid, False, "incident_not_found", None, None))
+                validation_warnings.append(f"not_found:{iid}")
             elif inc["status"] in {"closed", "locked"}:
-                items.append(BulkPreviewItem(iid, False, f"status_{inc['status']}", inc["assignee"]))
+                items.append(BulkPreviewItem(iid, False, f"status_{inc['status']}", inc["assignee"], inc["assignee"]))
+                validation_warnings.append(f"status_{inc['status']}:{iid}")
             else:
-                items.append(BulkPreviewItem(iid, True, "eligible", inc["assignee"]))
+                items.append(BulkPreviewItem(iid, True, "eligible", inc["assignee"], target_responder))
 
         token = _compute_preview_token(target_responder, items)
         return {
@@ -139,6 +148,7 @@ class BulkAssignmentService:
             "preview_token": token,
             "eligible_count": sum(1 for i in items if i.eligible),
             "ineligible_count": sum(1 for i in items if not i.eligible),
+            "validation_warnings": validation_warnings,
             "items": [asdict(i) for i in items],
         }
 
@@ -196,50 +206,65 @@ class BulkAssignmentService:
             failed: list[dict[str, str]] = []
             applied_items: list[BulkAssignmentItemRow] = []
 
-            for item in preview_res["items"]:
-                iid = item["incident_id"]
-                if not item["eligible"]:
-                    failed.append({"incident_id": iid, "reason": item["reason"]})
-                    continue
-                prev = self._incidents[iid]["assignee"]
-                self._incidents[iid]["assignee"] = target_responder
-                succeeded.append(iid)
-                applied_items.append(
-                    BulkAssignmentItemRow(
+            # Snapshot prior in-memory state so partial/commit failures roll back atomically.
+            incident_snapshot = {
+                item["incident_id"]: self._incidents[item["incident_id"]]["assignee"]
+                for item in preview_res["items"]
+                if item["eligible"] and item["incident_id"] in self._incidents
+            }
+            audit_len_before = len(self._audit_log)
+
+            try:
+                for item in preview_res["items"]:
+                    iid = item["incident_id"]
+                    if not item["eligible"]:
+                        failed.append({"incident_id": iid, "reason": item["reason"]})
+                        continue
+                    prev = self._incidents[iid]["assignee"]
+                    self._incidents[iid]["assignee"] = target_responder
+                    succeeded.append(iid)
+                    applied_items.append(
+                        BulkAssignmentItemRow(
+                            bulk_operation_id=bulk_op_id,
+                            incident_id=iid,
+                            previous_assignee=prev,
+                            new_assignee=target_responder,
+                            actor_id=actor_id,
+                            created_at=now,
+                        )
+                    )
+                    self._audit_log.append({
+                        "bulk_operation_id": bulk_op_id,
+                        "incident_id": iid,
+                        "previous_assignee": prev,
+                        "new_assignee": target_responder,
+                        "actor_id": actor_id,
+                        "timestamp": now.isoformat(),
+                    })
+
+                session.add(
+                    BulkAssignmentBatchRow(
                         bulk_operation_id=bulk_op_id,
-                        incident_id=iid,
-                        previous_assignee=prev,
-                        new_assignee=target_responder,
+                        tenant_id=tenant_id,
+                        idempotency_key=idempotency_key,
+                        target_responder=target_responder,
+                        mode=normalized_mode,
+                        preview_token=preview_res["preview_token"],
+                        succeeded=succeeded,
+                        failed=failed,
                         actor_id=actor_id,
                         created_at=now,
                     )
                 )
-                self._audit_log.append({
-                    "bulk_operation_id": bulk_op_id,
-                    "incident_id": iid,
-                    "previous_assignee": prev,
-                    "new_assignee": target_responder,
-                    "actor_id": actor_id,
-                    "timestamp": now.isoformat(),
-                })
-
-            session.add(
-                BulkAssignmentBatchRow(
-                    bulk_operation_id=bulk_op_id,
-                    tenant_id=tenant_id,
-                    idempotency_key=idempotency_key,
-                    target_responder=target_responder,
-                    mode=normalized_mode,
-                    preview_token=preview_res["preview_token"],
-                    succeeded=succeeded,
-                    failed=failed,
-                    actor_id=actor_id,
-                    created_at=now,
-                )
-            )
-            for row in applied_items:
-                session.add(row)
-            session.commit()
+                for row in applied_items:
+                    session.add(row)
+                session.commit()
+            except Exception:
+                session.rollback()
+                for iid, prev_assignee in incident_snapshot.items():
+                    self._incidents[iid]["assignee"] = prev_assignee
+                del self._audit_log[audit_len_before:]
+                raise
 
             return {
                 "bulk_operation_id": bulk_op_id,

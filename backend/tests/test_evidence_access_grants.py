@@ -119,3 +119,23 @@ def test_grant_is_persisted():
     assert loaded is not None
     assert loaded["case_id"] == grant["case_id"]
     assert loaded["recipient_id"] == grant["recipient_id"]
+
+def test_revoke_is_idempotent():
+    grant = make_grant()
+
+    assert grants.revoke(grant["grant_id"], "OFF-ADMIN") is True
+    assert grants.revoke(grant["grant_id"], "OFF-ADMIN") is False
+
+
+def test_list_expired_returns_unrevoked_expired_grants():
+    grant = make_grant()
+
+    with grants._lock, grants._connect() as db:
+        db.execute(
+            "UPDATE evidence_access_grants SET expires_at = ? WHERE grant_id = ?",
+            (int(time.time()) - 10, grant["grant_id"]),
+        )
+        db.commit()
+
+    expired = grants.list_expired()
+    assert any(item["grant_id"] == grant["grant_id"] for item in expired)

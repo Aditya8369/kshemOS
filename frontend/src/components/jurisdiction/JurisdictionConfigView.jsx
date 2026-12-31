@@ -44,6 +44,49 @@ export default function JurisdictionConfigView() {
   const [activeProposalForReview, setActiveProposalForReview] = useState(null);
   const [showSnapshotsDrawer, setShowSnapshotsDrawer] = useState(false);
 
+  // Sent Inter-State Mutual Aid Tracker state
+  const [interstateRequests, setInterstateRequests] = useState([
+    {
+      req_id: 'MA-REQ-2026-001',
+      case_id: 'CASE-2026-DELHI-01',
+      recipient_state: 'Jharkhand',
+      nodal_station: 'Cyber Crime PS, Deoghar / Jamtara',
+      nodal_contact: 'sp-cyber-jh@jharkhandpolice.gov.in (+91-651-2490123)',
+      status: 'SENT',
+      sla_hours: 24,
+    },
+    {
+      req_id: 'MA-REQ-2026-002',
+      case_id: 'CASE-2026-PUNE-041',
+      recipient_state: 'Haryana',
+      nodal_station: 'Cyber Crime Nodal Cell, Nuh (Mewat)',
+      nodal_contact: 'nodal.cyber@haryanapolice.gov.in (+91-172-2587901)',
+      status: 'ACKNOWLEDGED',
+      sla_hours: 24,
+    },
+  ]);
+
+  async function handleAckInterstateRequest(reqId) {
+    const base = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+    if (base) {
+      try {
+        const res = await fetch(`${base}/api/mutual-aid/requests/${encodeURIComponent(reqId)}/ack?status=ACKNOWLEDGED`, {
+          method: 'POST',
+        });
+        if (res.ok) {
+          const updated = await res.json();
+          setInterstateRequests((prev) => prev.map((r) => (r.req_id === reqId ? updated : r)));
+          return;
+        }
+      } catch {
+        // Offline fallback
+      }
+    }
+    setInterstateRequests((prev) =>
+      prev.map((r) => (r.req_id === reqId ? { ...r, status: 'ACKNOWLEDGED' } : r))
+    );
+  }
+
   const reloadData = useCallback(async () => {
     try {
       const res = await fetchJurisdictionData();
@@ -206,10 +249,70 @@ export default function JurisdictionConfigView() {
       ) : activeTab === 'zero_fir' ? (
         <ZeroFirDossierView />
       ) : activeTab === 'mutual_aid' ? (
-        <MutualAidRebalanceView
-          serviceAreas={data.serviceAreas}
-          incidents={[]}
-        />
+        <div className="space-y-6">
+          <MutualAidRebalanceView
+            serviceAreas={data.serviceAreas}
+            incidents={[]}
+          />
+
+          {/* Sent Mutual Aid Tracker Table */}
+          <div className="bg-[var(--navy)] border border-[var(--navy-line)] rounded-2xl p-5 text-white space-y-4">
+            <div>
+              <div className="font-mono text-[11px] uppercase tracking-wider text-[var(--saffron)] font-bold">
+                Inter-State Section 78/79 IT Act Sync
+              </div>
+              <h3 className="font-display text-lg font-bold">
+                Sent Mutual Aid Tracker &amp; State-Wise Nodal Contacts
+              </h3>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-[var(--navy-line)] text-[var(--mist)] font-mono uppercase text-[11px]">
+                    <th className="py-2.5 px-3">Req ID</th>
+                    <th className="py-2.5 px-3">Recipient State</th>
+                    <th className="py-2.5 px-3">Nodal Station &amp; Contact</th>
+                    <th className="py-2.5 px-3">SLA</th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3 text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--navy-line)]">
+                  {interstateRequests.map((req) => (
+                    <tr key={req.req_id}>
+                      <td className="py-3 px-3 font-mono font-bold text-white">{req.req_id}</td>
+                      <td className="py-3 px-3 font-semibold text-cyan-300">{req.recipient_state}</td>
+                      <td className="py-3 px-3">
+                        <div className="text-white">{req.nodal_station}</div>
+                        <div className="font-mono text-[10px] text-[var(--mist)]">{req.nodal_contact}</div>
+                      </td>
+                      <td className="py-3 px-3 font-mono text-amber-300">{req.sla_hours}h</td>
+                      <td className="py-3 px-3">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-300">
+                          {req.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-right">
+                        {req.status === 'SENT' ? (
+                          <button
+                            type="button"
+                            onClick={() => handleAckInterstateRequest(req.req_id)}
+                            className="px-3 py-1 rounded-lg bg-[var(--saffron)] text-white text-[11px] font-semibold"
+                          >
+                            Mark Acknowledged
+                          </button>
+                        ) : (
+                          <span className="text-[11px] font-mono text-[var(--mist)]">Synced</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
       ) : activeTab === 'proposals' ? (
         <div className="space-y-4">
           <div className="bg-[var(--navy)] border border-[var(--navy-line)] rounded-2xl p-6 text-white space-y-4">

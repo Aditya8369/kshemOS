@@ -1,4 +1,4 @@
-"""Incident response playbooks and workflow state transitions."""
+﻿"""Incident response playbooks and workflow state transitions."""
 
 from __future__ import annotations
 
@@ -613,9 +613,9 @@ def cancel_execution(principal, execution_id):
 def resume_execution(principal, execution_id):
     with _LOCK:
         execution, plan = _execution_plan(principal, execution_id)
-        if execution["status"] in {"completed", "cancelled", "failed"}:
+        if execution["status"] in {"completed", "cancelled"}:
             raise Conflict("Execution is in a terminal state")
-        if execution["status"] == "paused":
+        if execution["status"] in {"paused", "failed"}:
             _set_execution_status(execution_id, "running")
 
         for step in plan["steps"]:
@@ -631,7 +631,7 @@ def resume_execution(principal, execution_id):
 
             if prior and prior["status"] == "completed":
                 continue
-            if prior and prior["status"] in {"failed", "skipped"}:
+            if prior and prior["status"] == "skipped":
                 continue
             if step["requires_approval"]:
                 if approval is None:
@@ -816,4 +816,5 @@ def export_execution(principal, execution_id):
 
 
 init_db()
+
 

@@ -2,7 +2,9 @@
 FastAPI Router for Automated UPI Mule Account Freeze Dispatch via CFCFRMS / 1930 Protocol.
 """
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from app.security import Principal, require_principal_roles
 
 from app.models import (
     DispatchFreezeRequest,
@@ -16,8 +18,33 @@ from app.models import (
     RevokeFreezeRequest,
 )
 from app.services import mule_freeze
+from app.services.freeze_dispatch_tracker import freeze_dispatch_tracker
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/mule-freeze", tags=["UPI Mule Account Freeze (CFCFRMS / 1930)"])
+
+
+class IdempotentFreezeRequest(BaseModel):
+    idempotency_key: str = Field(..., min_length=1)
+    incident_id: str = Field(..., min_length=1)
+    bank_ifsc: str = Field(..., min_length=4)
+    account_ref: str = Field(..., min_length=3)
+    amount_inr: float = Field(..., gt=0)
+
+
+class DeliveryStatusUpdateRequest(BaseModel):
+    status: str = Field(..., min_length=1)
+    note: str = Field(default="", max_length=200)
+
+_require_freeze_dispatcher = require_principal_roles(
+    "officer", "responder", "supervisor", "commander", "command_officer", "admin"
+)
+_require_freeze_acknowledger = require_principal_roles(
+    "bank", "supervisor", "commander", "command_officer", "admin"
+)
+_require_freeze_revoker = require_principal_roles(
+    "supervisor", "commander", "command_officer", "admin"
+)
 
 
 @router.post("/parse", response_model=ParseFinancialEntitiesResponse)
@@ -56,11 +83,15 @@ def evaluate_freeze(payload: FreezeEvaluationRequest):
 
 
 @router.post("/dispatch", response_model=FreezeRecordResponse)
-def dispatch_freeze(payload: DispatchFreezeRequest):
+def dispatch_freeze(
+    payload: DispatchFreezeRequest,
+    principal: Principal = Depends(_require_freeze_dispatcher),
+):
     """
     Officer-authorized dispatch: Generates statutory Section 91 & 102 CrPC notice
     and CFCFRMS payload, records genesis audit trail, and queues freeze mandate for bank transmission.
     """
+    verified_badge = principal.officer_id or principal.subject or payload.officer_badge_id
     try:
         record = mule_freeze.dispatch_freeze_request(
             incident_id=payload.incident_id,
@@ -72,7 +103,7 @@ def dispatch_freeze(payload: DispatchFreezeRequest):
             transaction_timestamp_iso=payload.transaction_timestamp_iso,
             recent_transactions=payload.recent_transactions,
             officer_name=payload.officer_name,
-            officer_badge_id=payload.officer_badge_id,
+            officer_badge_id=verified_badge,
             police_station=payload.police_station,
             is_digital_arrest=payload.is_digital_arrest,
             victim_details=payload.victim_details,
@@ -116,7 +147,11 @@ def get_freeze(freeze_id: str):
 
 
 @router.post("/requests/{freeze_id}/acknowledge", response_model=FreezeRecordResponse)
-def acknowledge_freeze(freeze_id: str, payload: RecordBankAcknowledgmentRequest):
+def acknowledge_freeze(
+    freeze_id: str,
+    payload: RecordBankAcknowledgmentRequest,
+    principal: Principal = Depends(_require_freeze_acknowledger),
+):
     """
     Record or simulate the bank nodal officer / NPCI automated acknowledgment response.
     Updates freeze status and response latency SLA.
@@ -137,12 +172,17 @@ def acknowledge_freeze(freeze_id: str, payload: RecordBankAcknowledgmentRequest)
 
 
 @router.post("/requests/{freeze_id}/revoke", response_model=FreezeRecordResponse)
-def revoke_freeze(freeze_id: str, payload: RevokeFreezeRequest):
+def revoke_freeze(
+    freeze_id: str,
+    payload: RevokeFreezeRequest,
+    principal: Principal = Depends(_require_freeze_revoker),
+):
     """Officer-initiated revocation / lifting of provisional debit freeze order."""
+    verified_badge = principal.officer_id or principal.subject or payload.revoking_officer_badge_id
     try:
         updated = mule_freeze.revoke_freeze_request(
             freeze_id=freeze_id,
-            revoking_officer_badge_id=payload.revoking_officer_badge_id,
+            revoking_officer_badge_id=verified_badge,
             revocation_reason=payload.revocation_reason,
         )
         return updated
@@ -157,4 +197,46 @@ def revoke_freeze(freeze_id: str, payload: RevokeFreezeRequest):
 def get_stats():
     """Retrieve aggregate statistics for the Mule Account Freeze Dashboard."""
     return mule_freeze.get_freeze_stats()
+
+
+@router.post("/dispatch-idempotent")
+def dispatch_freeze_idempotent(
+    payload: IdempotentFreezeRequest,
+    principal: Principal = Depends(_require_freeze_dispatcher),
+):
+    """Idempotently queue a freeze notice, returning the existing notice ID on duplicate requests."""
+    actor = principal.officer_id or principal.subject
+    try:
+        return freeze_dispatch_tracker.dispatch(
+            **payload.model_dump(),
+            authorized_by=actor,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/delivery-status/{notice_id}")
+def get_freeze_delivery_status(notice_id: str):
+    """Query current delivery status and history for a freeze notice."""
+    try:
+        return freeze_dispatch_tracker.get_status(notice_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/delivery-status/{notice_id}")
+def update_freeze_delivery_status(
+    notice_id: str,
+    payload: DeliveryStatusUpdateRequest,
+    principal: Principal = Depends(_require_freeze_acknowledger),
+):
+    """Advance delivery status (queued -> acknowledged / failed) with audit history."""
+    try:
+        return freeze_dispatch_tracker.update_status(
+            notice_id, new_status=payload.status, note=payload.note
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
