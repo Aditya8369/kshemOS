@@ -27,6 +27,8 @@ import {
   wireAccessibleSwitch,
 } from './accessibility/keyboard-navigation.js';
 
+const extensionMessages = globalThis.KSHEMOS_EXTENSION_MESSAGES;
+
 document.addEventListener('DOMContentLoaded', async () => {
   const currentDomainEl = document.getElementById('current-domain');
   const verdictEl = document.getElementById('tab-security-verdict');
@@ -290,12 +292,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         currentDomainEl.innerText = securityState.hostname || 'Local Tab';
 
         // Query background threat cache + per-tab detected phishing
-        const bgState = await new Promise((resolve) => {
+        const backgroundResponse = await new Promise((resolve) => {
           chrome.runtime.sendMessage(
-            { action: 'GET_TAB_THREAT_STATE', tabId: activeTabId },
-            (res) => resolve(res || null)
+            extensionMessages.createMessage(
+              extensionMessages.MESSAGE_TYPES.GET_TAB_THREAT_STATE,
+              { tabId: activeTabId },
+            ),
+            resolve,
           );
         });
+        const parsedBackgroundResponse = extensionMessages.readResponse(backgroundResponse);
+        const bgState = parsedBackgroundResponse.ok
+          ? parsedBackgroundResponse.payload
+          : null;
 
         if (bgState && bgState.cache) {
           securityState.activeRulesCount = bgState.cache.activeRulesCount || 10;
@@ -316,12 +325,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             try {
               chrome.tabs.sendMessage(
                 activeTabId,
-                { action: 'GET_PAGE_SECURITY_STATE' },
+                extensionMessages.createMessage(
+                  extensionMessages.MESSAGE_TYPES.GET_PAGE_SECURITY_STATE,
+                ),
                 (res) => {
                   if (chrome.runtime.lastError) {
                     resolve(null);
                   } else {
-                    resolve(res || null);
+                    const response = extensionMessages.readResponse(res);
+                    resolve(response.ok ? response.payload : null);
                   }
                 }
               );
@@ -397,16 +409,22 @@ document.addEventListener('DOMContentLoaded', async () => {
   // 3. Dynamic Ruleset Synchronization Button
   syncBtn.addEventListener('click', () => {
     syncBtn.innerText = 'Syncing...';
-    chrome.runtime.sendMessage({ action: 'SYNC_RULES' }, (res) => {
-      syncBtn.innerText = '✓ Synced';
-      if (res && res.data) {
-        securityState.activeRulesCount = res.data.activeRulesCount;
-        ruleCountEl.innerText = `${res.data.activeRulesCount} Active`;
-      }
-      setTimeout(() => {
-        syncBtn.innerText = '🔄 Sync Mesh';
-      }, 1500);
-    });
+    chrome.runtime.sendMessage(
+      extensionMessages.createMessage(extensionMessages.MESSAGE_TYPES.SYNC_RULES),
+      (res) => {
+        const response = extensionMessages.readResponse(res);
+        if (response.ok && response.payload.status === 'SYNCED' && response.payload.data) {
+          syncBtn.innerText = '✓ Synced';
+          securityState.activeRulesCount = response.payload.data.activeRulesCount;
+          ruleCountEl.innerText = `${response.payload.data.activeRulesCount} Active`;
+        } else {
+          syncBtn.innerText = 'Sync failed';
+        }
+        setTimeout(() => {
+          syncBtn.innerText = '🔄 Sync Mesh';
+        }, 1500);
+      },
+    );
   });
 
   // 4. Wire Voice-First Accessibility Controls

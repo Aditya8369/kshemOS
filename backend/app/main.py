@@ -8,6 +8,7 @@ from collections import defaultdict, deque
 
 from fastapi.responses import JSONResponse
 
+from app.routers import notification_delivery
 from app.routers import region_failover
 from app.routers import threat_intelligence
 from fastapi import FastAPI, Request
@@ -16,8 +17,10 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.routers import (
     advisory,
- feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
+    cfcfrms_outbox,
+    extension_guardian,
+    permission_auditor,
+    risk_propagation,
 
     jurisdiction,
     response_teams,
@@ -36,8 +39,6 @@ from app.routers import (
     cli_spoof,
     syndicate_triage,
     mule_freeze,
- feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
 
     webhooks,
 
@@ -150,8 +151,6 @@ from app.routers import (
     voice_fingerprint,
     voice_safety_hotline,
     wallet_inspector,
- feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
 
     job_verify,
     cyberbullying,
@@ -165,7 +164,6 @@ from app.routers import (
     webhook_security,
     ws_pubsub,
 
- feat/726-evidence-integrity-dashboard
 
     multimedia_verification,
 
@@ -295,6 +293,7 @@ app.include_router(training_drills.router)
 app.include_router(multilingual_asr.router)
 app.include_router(live_call_safety.router)
 app.include_router(incident_notifications.router)
+app.include_router(notification_delivery.router)
 app.include_router(official_contacts.router)
 app.include_router(dpdp.router)
 app.include_router(evidence.router)
@@ -539,10 +538,6 @@ async def audit_api_requests(request: Request, call_next):
 # Register centralized audit API.
 app.include_router(audit_router)
 
- feat/726-evidence-integrity-dashboard
-feat/726-evidence-integrity-dashboard
-
-feat/731-webhook-delivery-monitoring
 
 app.include_router(webhooks.router)
 
@@ -609,10 +604,7 @@ async def distributed_trace_middleware(request: Request, call_next):
         finally:
             _tracing.reset_current_trace(token)
 
-feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
 
-feat/731-webhook-delivery-monitoring
 
 
 app.include_router(maintenance.router)

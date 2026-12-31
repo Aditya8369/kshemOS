@@ -1,4 +1,39 @@
 import re
+import unicodedata
+from urllib.parse import unquote
+
+_EMBEDDED_MMI_RE = re.compile(
+    r"(?:\*{1,2}(?:21|67|61|62|004|401|403|405|409)\*[+\d\s\-()]+(?:\*\d{1,3}){0,2}#)"
+)
+
+
+def _normalize_mmi_input(raw_code: str) -> str:
+    text = unicodedata.normalize("NFKC", raw_code or "").strip()
+    text = unquote(text)
+    if text.lower().startswith("tel:"):
+        text = text[4:]
+    return re.sub(r"\s+", "", text)
+
+
+def _classify_target_number(target: str) -> str:
+    digits = re.sub(r"\D", "", target or "")
+    if not digits or len(digits) < 6:
+        return "short_or_malformed"
+    if len(digits) == 10 and digits[0] in "6789":
+        return "indian_mobile"
+    if len(digits) == 12 and digits.startswith("91") and digits[2] in "6789":
+        return "indian_mobile"
+    if target.strip().startswith("+") or len(digits) > 10:
+        return "international"
+    return "domestic_or_other"
+
+
+def extract_embedded_mmi_codes(text: str) -> list[str]:
+    """Extract dangerous MMI/USSD call-forwarding activation strings embedded inside text."""
+    normalized = unicodedata.normalize("NFKC", unquote(text or ""))
+    if normalized.lower().startswith("tel:"):
+        normalized = normalized[4:]
+    return [re.sub(r"\s+", "", m.group(0)) for m in _EMBEDDED_MMI_RE.finditer(normalized)]
 
 MMI_CODE_RULES = [
     {
@@ -42,7 +77,7 @@ MMI_CODE_RULES = [
         "master_reset": "##002#",
     },
     {
-        "pattern": re.compile(r"^\*\*61\*([+\d\s\-()]+)(?:\*\d+)?#$"),
+        "pattern": re.compile(r"^\*\*61\*([+\d\s\-()]+)(?:\*\d{1,3}){0,2}#$"),
         "code_family": "**61*",
         "risk_level": "high",
         "risk_score": 80,
@@ -128,7 +163,7 @@ HIJACK_PREVENTION_CHECKLIST = [
 
 
 def analyze_mmi_dialer_string(raw_code: str, carrier: str = "generic") -> dict:
-    cleaned = re.sub(r"\s+", "", (raw_code or "").strip())
+    cleaned = _normalize_mmi_input(raw_code)
     if not cleaned:
         raise ValueError("Provide a USSD/MMI dialer string to inspect.")
 
@@ -144,31 +179,35 @@ def analyze_mmi_dialer_string(raw_code: str, carrier: str = "generic") -> dict:
             "action_summary": SAFE_INSPECTION_CODES[cleaned],
             "side_effect": "No external diversion activated. This is a read-only check or cancellation code.",
             "extracted_target_number": None,
+            "target_classification": None,
             "recommended_cancel_code": "##002#" if carrier_key != "jio" else "*413",
             "checklist": HIJACK_PREVENTION_CHECKLIST,
         }
 
-    for rule in MMI_CODE_RULES:
-        match = rule["pattern"].match(cleaned)
-        if match:
-            target = match.group(1)
-            cancel_code = rule["cancel_code"]
-            if carrier_key == "jio" and rule["code_family"] in {"**21*", "*21*"}:
-                cancel_code = "*413 (or ##002#)"
+    candidates = [cleaned] + [c for c in extract_embedded_mmi_codes(cleaned) if c != cleaned]
+    for candidate in candidates:
+        for rule in MMI_CODE_RULES:
+            match = rule["pattern"].match(candidate)
+            if match:
+                target = match.group(1)
+                cancel_code = rule["cancel_code"]
+                if carrier_key == "jio" and rule["code_family"] in {"**21*", "*21*"}:
+                    cancel_code = "*413 (or ##002#)"
 
-            return {
-                "raw_input": raw_code.strip(),
-                "normalized_code": cleaned,
-                "risk_score": rule["risk_score"],
-                "risk_level": rule["risk_level"],
-                "verdict": "dangerous_call_forwarding_hijack",
-                "action_summary": rule["action"],
-                "side_effect": rule["effect"],
-                "extracted_target_number": target,
-                "recommended_cancel_code": cancel_code,
-                "master_reset_code": rule["master_reset"],
-                "checklist": HIJACK_PREVENTION_CHECKLIST,
-            }
+                return {
+                    "raw_input": raw_code.strip(),
+                    "normalized_code": candidate,
+                    "risk_score": rule["risk_score"],
+                    "risk_level": rule["risk_level"],
+                    "verdict": "dangerous_call_forwarding_hijack",
+                    "action_summary": rule["action"],
+                    "side_effect": rule["effect"],
+                    "extracted_target_number": target,
+                    "target_classification": _classify_target_number(target),
+                    "recommended_cancel_code": cancel_code,
+                    "master_reset_code": rule["master_reset"],
+                    "checklist": HIJACK_PREVENTION_CHECKLIST,
+                }
 
     if cleaned.startswith("*") and cleaned.endswith("#"):
         return {

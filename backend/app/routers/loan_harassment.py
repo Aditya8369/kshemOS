@@ -44,3 +44,9 @@ def triage_loan_harassment_endpoint(body: LoanShieldTriageRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/classify")
+def classify_loan_harassment_endpoint(body: LoanClassifyRequest):
+    """Classify extortion threats, contact-scraping signals, and attach RBI/IT Act grievance guidance."""
+    return classify_loan_harassment_evidence(**body.model_dump())
