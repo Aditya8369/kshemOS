@@ -677,5 +677,4 @@ async def distributed_trace_middleware(request: Request, call_next):
         finally:
             _tracing.reset_current_trace(token)
 
-
 app.include_router(maintenance.router)

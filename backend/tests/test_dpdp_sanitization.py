@@ -226,6 +226,47 @@ def test_unmask_workflow_dual_authorization_and_lease():
 
 def test_list_unmask_requests_endpoint():
     """Verify listing unmask requests with case and status filtering."""
+ feat/728-backup-validation
+    requests = dpdp_router.list_unmask_requests_endpoint()
+    assert len(requests) >= 1
+    assert requests[0]["request_id"].startswith("UNMASK-REQ-")
+
+
+def test_erasure_eligibility_respects_retention_and_legal_hold():
+    """Erasure checks must respect retention rules and create audit entries."""
+    legal_hold_result = dpdp_service.check_erasure_eligibility(
+        record_id="CASE-ERASURE-001",
+        requester_badge_id="CITIZEN-001",
+        legal_hold=True,
+        now=1000,
+    )
+    assert legal_hold_result["eligible_for_erasure"] is False
+    assert legal_hold_result["reason"] == "LEGAL_HOLD_ACTIVE"
+
+    retention_result = dpdp_service.check_erasure_eligibility(
+        record_id="CASE-ERASURE-002",
+        requester_badge_id="CITIZEN-001",
+        retention_until=2000,
+        now=1000,
+    )
+    assert retention_result["eligible_for_erasure"] is False
+    assert retention_result["reason"] == "STATUTORY_RETENTION_ACTIVE"
+
+    eligible_result = dpdp_service.check_erasure_eligibility(
+        record_id="CASE-ERASURE-003",
+        requester_badge_id="CITIZEN-001",
+        retention_until=500,
+        now=1000,
+    )
+    assert eligible_result["eligible_for_erasure"] is True
+    assert eligible_result["reason"] == "ELIGIBLE_FOR_ERASURE"
+
+    audit_entries = [
+        entry for entry in dpdp_service.get_dpdp_audit_trail()
+        if entry["action"] == "ERASURE_ELIGIBILITY_CHECKED"
+    ]
+    assert len(audit_entries) == 3
+
     principal = Principal(
         subject="ADMIN-TEST",
         role="admin",
@@ -238,3 +279,4 @@ def test_list_unmask_requests_endpoint():
     )
 
     assert isinstance(requests, list)
+

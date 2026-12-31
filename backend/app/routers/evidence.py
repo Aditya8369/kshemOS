@@ -1,40 +1,43 @@
-
 """
 FastAPI router for the digital evidence vault and secure upload links.
 """
 from __future__ import annotations
 
+import csv as _csv
+import io as _io
+import time
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse as _StreamingResponse
 
 from app.models import (
+    CreateUploadLinkRequest,
     CustodialActionRequest,
     EvidenceIngestRequest,
     EvidenceItem,
     ForensicExportBundle,
     LegalHoldToggleRequest,
-    CreateUploadLinkRequest,
     RevokeUploadLinkRequest,
-    UploadEvidenceViaLinkRequest,
     SecureUploadLink,
+    UploadEvidenceViaLinkRequest,
     UploadLinkValidationResponse,
 )
 from app.security import (
     Principal,
     get_current_principal,
     require_incident_scope,
-    require_roles,
     require_region_access,
+    require_roles,
 )
-from app.services import incidents, incident_notifications
+from app.services import audit, incident_notifications, incidents
+from app.services import audit as _evidence_audit
 from app.services import evidence as evidence_service
-from app.services import evidence_upload_link as upload_link_service
 from app.services import evidence_access_grants as grant_service
-from app.services import audit
-import time
+from app.services import evidence_upload_link as upload_link_service
 
 router = APIRouter(prefix="/api/evidence", tags=["Digital Evidence Vault & Custody"])
+
 
 def _lookup_incident(incident_id: str) -> Optional[dict]:
     incident = incidents._get_incident(incident_id)
@@ -106,7 +109,6 @@ def list_evidence(
         except HTTPException:
             continue
     return allowed
-
 
 
 def _grant_actor(principal: Principal) -> str:
@@ -183,9 +185,13 @@ def create_evidence_access_grant(
         action="EVIDENCE_GRANT_CREATED",
         resource_type="evidence_access_grant",
         resource_id=grant["grant_id"],
-        metadata={"case_id": case_id, "recipient_id": recipient_id,
-                  "expires_at": grant["expires_at"], "can_read": grant["can_read"],
-                  "can_download": grant["can_download"]},
+        metadata={
+            "case_id": case_id,
+            "recipient_id": recipient_id,
+            "expires_at": grant["expires_at"],
+            "can_read": grant["can_read"],
+            "can_download": grant["can_download"],
+        },
     )
     return grant
 
@@ -392,6 +398,7 @@ def get_verification_history(
     _get_authorized_evidence(evidence_id, principal)
     return evidence_service.get_evidence_verification_history(evidence_id)
 
+
 @router.post("/cases/{case_id}/revalidate")
 def revalidate_case_evidence(
     case_id: str,
@@ -530,7 +537,7 @@ def validate_upload_token(token: str, passcode: Optional[str] = None):
 @router.post("/upload/fulfill")
 def fulfill_evidence_upload(payload: UploadEvidenceViaLinkRequest):
     try:
-        return upload_link_service.upload_evidence_via_link(
+        result = upload_link_service.upload_evidence_via_link(
             token=payload.token,
             upload_data=payload.model_dump(),
         )
@@ -540,12 +547,8 @@ def fulfill_evidence_upload(payload: UploadEvidenceViaLinkRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-# ---------- Evidence Integrity Dashboard API (Issue #726) ----------
 
-import csv as _csv
-import io as _io
-from fastapi.responses import StreamingResponse as _StreamingResponse
-from app.services import audit as _evidence_audit
+# ---------- Evidence Integrity Dashboard API (Issue #726) ----------
 
 
 @router.get("/integrity-dashboard")
@@ -610,6 +613,7 @@ def export_integrity_dashboard():
         },
     )
 
+
 @router.post("/{evidence_id}/verify-tsa")
 def verify_tsa_certificate_endpoint(
     evidence_id: str,
@@ -672,5 +676,3 @@ def download_case_court_bundle_endpoint(
             "Content-Disposition": f'attachment; filename="Court_Bundle_{case_id}.zip"',
         },
     )
-
-
