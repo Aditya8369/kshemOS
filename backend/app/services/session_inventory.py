@@ -278,6 +278,7 @@ class SessionInventoryService:
             }
 
     def list_sessions(self, *, principal_id: str, current_session_id: Optional[str] = None) -> list[dict[str, Any]]:
+        """List active sessions with concurrent-session anomaly indicators."""
         now = datetime.now(timezone.utc)
         with self._lock, self._open_session() as session:
             epoch = self._current_epoch(session, principal_id)
@@ -290,11 +291,35 @@ class SessionInventoryService:
                     )
                 )
             ).scalars().all()
-            return [
-                self._public_view(s, current_session_id=current_session_id)
-                for s in rows
-                if _ensure_utc(s.expires_at) > now
+
+            active_rows = [
+                row for row in rows
+                if _ensure_utc(row.expires_at) > now
             ]
+            concurrent_count = len(active_rows)
+
+            if concurrent_count >= 5:
+                risk_level = "HIGH"
+                risk_reason = "Unusually high number of concurrent sessions"
+            elif concurrent_count >= 3:
+                risk_level = "MEDIUM"
+                risk_reason = "Multiple concurrent sessions detected"
+            else:
+                risk_level = "LOW"
+                risk_reason = None
+
+            results = []
+            for row in active_rows:
+                item = self._public_view(
+                    row,
+                    current_session_id=current_session_id,
+                )
+                item["risk_level"] = risk_level
+                item["risk_reason"] = risk_reason
+                item["concurrent_session_count"] = concurrent_count
+                results.append(item)
+
+            return results
 
     def is_token_active(self, *, raw_token: str) -> bool:
         th = self._hash_token(raw_token)
