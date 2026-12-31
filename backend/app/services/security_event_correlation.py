@@ -468,7 +468,7 @@ def list_campaigns() -> list[dict]:
             for campaign in result:
                 campaign["timeline"] = sorted(
                     campaign["timeline"],
-                    key=lambda item: item["occurred_at"],
+                    key=lambda item: (item["occurred_at"], item["event_id"]),
                 )
             return result
         finally:
@@ -481,7 +481,7 @@ def list_campaigns() -> list[dict]:
                 **{k: v for k, v in campaign.items() if not k.startswith("_")},
                 "timeline": sorted(
                     campaign["timeline"],
-                    key=lambda item: item["occurred_at"],
+                    key=lambda item: (item["occurred_at"], item["event_id"]),
                 ),
             })
         return result
