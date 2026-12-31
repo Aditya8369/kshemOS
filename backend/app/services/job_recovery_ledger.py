@@ -107,3 +107,130 @@ def save_checkpoint(job_id, worker_id, fencing_token, checkpoint):
         job.updated_at = datetime.now(timezone.utc)
         session.commit()
         return True
+from sqlalchemy import update
+from sqlalchemy.exc import IntegrityError
+
+
+class ScheduledTaskLockRecord(Base):
+    """Persist distributed leases for scheduled background tasks."""
+
+    __tablename__ = "scheduled_task_locks"
+
+    task_name = Column(String(200), primary_key=True)
+    worker_id = Column(String(128), nullable=False)
+    owner_token = Column(String(64), nullable=False)
+    fencing_token = Column(Integer, nullable=False, default=1)
+    lease_expires_at = Column(DateTime(timezone=True), nullable=False)
+    updated_at = Column(DateTime(timezone=True), nullable=False)
+
+
+def _lock_payload(lock):
+    return {
+        "task_name": lock.task_name,
+        "worker_id": lock.worker_id,
+        "owner_token": lock.owner_token,
+        "fencing_token": lock.fencing_token,
+        "lease_expires_at": lock.lease_expires_at,
+    }
+
+
+def acquire_task_lock(task_name, worker_id, lease_seconds=60):
+    """Atomically acquire a task lease or recover an expired lease."""
+    if not task_name or not worker_id or lease_seconds <= 0:
+        raise ValueError("Task name, worker ID and positive lease duration are required")
+
+    init_db()
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(seconds=lease_seconds)
+    owner_token = uuid4().hex
+
+    with get_session() as session:
+        result = session.execute(
+            update(ScheduledTaskLockRecord)
+            .where(
+                ScheduledTaskLockRecord.task_name == task_name,
+                ScheduledTaskLockRecord.lease_expires_at <= now,
+            )
+            .values(
+                worker_id=worker_id,
+                owner_token=owner_token,
+                fencing_token=ScheduledTaskLockRecord.fencing_token + 1,
+                lease_expires_at=expires_at,
+                updated_at=now,
+            )
+        )
+
+        if result.rowcount == 1:
+            session.commit()
+            lock = session.get(ScheduledTaskLockRecord, task_name)
+            return _lock_payload(lock)
+
+        if session.get(ScheduledTaskLockRecord, task_name) is not None:
+            return None
+
+        lock = ScheduledTaskLockRecord(
+            task_name=task_name,
+            worker_id=worker_id,
+            owner_token=owner_token,
+            fencing_token=1,
+            lease_expires_at=expires_at,
+            updated_at=now,
+        )
+        session.add(lock)
+
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            return None
+
+        return _lock_payload(lock)
+
+
+def verify_task_lock(task_name, worker_id, owner_token, fencing_token):
+    """Verify that the caller still owns an unexpired task lease."""
+    init_db()
+    now = datetime.now(timezone.utc)
+
+    with get_session() as session:
+        lock = session.get(ScheduledTaskLockRecord, task_name)
+
+        return bool(
+            lock is not None
+            and lock.worker_id == worker_id
+            and lock.owner_token == owner_token
+            and lock.fencing_token == fencing_token
+            and lock.lease_expires_at is not None
+            and lock.lease_expires_at > now
+        )
+
+
+def release_task_lock(task_name, worker_id, owner_token, fencing_token):
+    """Release a lease only when all ownership credentials match."""
+    init_db()
+
+    with get_session() as session:
+        result = session.execute(
+            update(ScheduledTaskLockRecord)
+            .where(
+                ScheduledTaskLockRecord.task_name == task_name,
+                ScheduledTaskLockRecord.worker_id == worker_id,
+                ScheduledTaskLockRecord.owner_token == owner_token,
+                ScheduledTaskLockRecord.fencing_token == fencing_token,
+            )
+            .values(
+                lease_expires_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
+            )
+        )
+        session.commit()
+        return result.rowcount == 1
+
+
+def get_task_lock(task_name):
+    """Return the current persisted lease details, if present."""
+    init_db()
+
+    with get_session() as session:
+        lock = session.get(ScheduledTaskLockRecord, task_name)
+        return _lock_payload(lock) if lock is not None else None
