@@ -108,18 +108,18 @@ def graph_state_scope():
                 patch.setattr(seed_graph, name, fresh)
                 patch.setattr(fraud_graph, name, fresh)
             patch.setattr(fraud_graph, "HARVESTED_HONEYPOT_ACCOUNTS", set())
-            graph = fraud_graph.get_graph()
+            graph = fraud_graph.get_graph_snapshot()
             expected_nodes = set(seed_graph.ACCOUNTS)
             expected_edges = {frozenset((e["source"], e["target"])) for e in seed_graph.EDGES}
             expected_graph = deepcopy(graph)
 
             def assert_clean():
-                for current in (fraud_graph.get_graph(), store.load_graph()):
+                for current in (fraud_graph.get_graph_snapshot(), store.load_graph()):
                     assert set(current.nodes) == expected_nodes, "fraud graph nodes leaked"
                     assert {frozenset(edge) for edge in current.edges} == expected_edges, (
                         "fraud graph edges leaked"
                     )
-                assert dict(fraud_graph.get_graph().nodes(data=True)) == dict(
+                assert dict(fraud_graph.get_graph_snapshot().nodes(data=True)) == dict(
                     expected_graph.nodes(data=True)
                 ), "fraud graph attributes leaked"
                 assert fraud_graph.FLAGGED_ACCOUNTS == flagged, "fraud flags leaked"

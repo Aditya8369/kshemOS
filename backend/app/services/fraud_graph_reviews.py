@@ -17,7 +17,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Any
 
-from app.services.fraud_graph import get_graph
+from app.services.fraud_graph import get_graph_snapshot
 
 
 GENESIS_HASH = "0" * 64
@@ -70,7 +70,7 @@ def _validate_analyst_id(analyst_id: str) -> str:
 
 def _get_edge_metadata(edge_id: str) -> dict[str, Any]:
     """Find a graph edge using its stable edge ID."""
-    graph = get_graph()
+    graph = get_graph_snapshot()
 
     matches = [
         dict(data)
@@ -310,7 +310,7 @@ def export_evaluation_records() -> dict[str, Any]:
     Synthetic relationships are retained for transparency but are
     excluded from binary evaluation eligibility.
     """
-    graph = get_graph()
+    graph = get_graph_snapshot()
 
     edges_by_id = {
         data["edge_id"]: dict(data)
