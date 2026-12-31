@@ -955,6 +955,32 @@ class OfficerAvailabilityRecord(Base):
         DateTime(timezone=True), nullable=False
     )
 
+ feat/1138-data-lineage-registry
+class InvestigationLineageRecord(Base):
+    """Persist source and derived investigation artifact provenance."""
+
+    __tablename__ = "investigation_lineage"
+    __table_args__ = (
+        Index("ix_investigation_lineage_source", "source_reference"),
+        Index("ix_investigation_lineage_created_at", "created_at"),
+    )
+
+    artifact_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    artifact_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_reference: Mapped[Optional[str]] = mapped_column(
+        String(256), nullable=True
+    )
+    transformation_operation: Mapped[Optional[str]] = mapped_column(
+        String(128), nullable=True
+    )
+    transformation_version: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    integrity_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    metadata_json: Mapped[dict] = mapped_column(
+        "metadata", JSON, nullable=False, default=dict
+
 
 class RegionHealthSignalRecord(Base):
     """Persist health observations for service deployment regions."""
@@ -1043,12 +1069,41 @@ class MigrationExecutionRecord(Base):
     )
     completed_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
+
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
+ feat/1138-data-lineage-registry
+
+
+class InvestigationLineageEdgeRecord(Base):
+    """Persist parent-child dependencies between investigation artifacts."""
+
+    __tablename__ = "investigation_lineage_edges"
+    __table_args__ = (
+        UniqueConstraint(
+            "parent_artifact_id",
+            "child_artifact_id",
+            name="uq_investigation_lineage_edge",
+        ),
+        Index("ix_investigation_lineage_child", "child_artifact_id"),
+    )
+
+    edge_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    parent_artifact_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("investigation_lineage.artifact_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    child_artifact_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("investigation_lineage.artifact_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -1138,11 +1193,15 @@ class WorkflowExecutionRecord(Base):
         Integer, nullable=False, default=0
     )
     failure_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
+ feat/1138-data-lineage-registry
+
+
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -1213,3 +1272,4 @@ class WorkflowStepExecutionRecord(Base):
         onupdate=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
+
