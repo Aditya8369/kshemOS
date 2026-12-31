@@ -453,6 +453,42 @@ export default function CyberComplaintPacketView() {
                             </div>
                         ))}
                     </div>
+
+                    {/* Completeness Checklist Bar & Download 1930 Complaint Packet */}
+                    <div className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-4 space-y-3 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <div className="font-mono text-[11px] font-bold uppercase text-emerald-300">
+                                    I4C / NCRB 1930 Completeness Checklist
+                                </div>
+                                <div className="mt-1 flex flex-wrap gap-2 text-[11px] text-slate-200">
+                                    <span className="rounded bg-slate-900 px-2 py-0.5 border border-slate-700">
+                                        {narrative.trim() ? "✓" : "○"} Incident Narrative
+                                    </span>
+                                    <span className="rounded bg-slate-900 px-2 py-0.5 border border-slate-700">
+                                        {transfers.some((t) => t.utr) ? "✓" : "○"} Transaction UTRs
+                                    </span>
+                                    <span className="rounded bg-slate-900 px-2 py-0.5 border border-slate-700">
+                                        {suspectContact.trim() ? "✓" : "○"} Suspect Handle / VPA
+                                    </span>
+                                </div>
+                            </div>
+
+                            <button
+                                type="button"
+                                onClick={() =>
+                                    downloadBlob(
+                                        JSON.stringify(compiledResult.packet, null, 2),
+                                        `I4C_1930_Complaint_Packet_${compiledResult.packet.packet_id || "DRAFT"}.json`,
+                                        "application/json"
+                                    )
+                                }
+                                className="rounded-xl bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 transition"
+                            >
+                                Download 1930 Complaint Packet
+                            </button>
+                        </div>
+                    </div>
                 </div>
             )}
         </section>

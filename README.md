@@ -23,7 +23,7 @@ KshemOS is proud to be part of the Winter of Code Social initiative, supporting 
 
 **KshemOS** (Sanskrit: *kṣema* — welfare, safety, protection) is an AI operating system that sits between citizens, banks, telecom operators, and law enforcement — **catching digital arrest scams, counterfeit currency, and fraud rings in the moment they happen**, not after the FIR is filed.
 
-> 📖 See [`KshemOS_Project_Blueprint.md`](./KshemOS_Project_Blueprint.md) for the full product vision, pitch deck outline, architecture diagrams, and hackathon development plan. This repository contains the actual buildable code.
+> 📖 See [`DETAILS.md`](./DETAILS.md) for the full product vision, pitch deck outline, architecture diagrams, and hackathon development plan. This repository contains the actual buildable code.
 
 </div>
 
@@ -194,9 +194,8 @@ kshemos/
 │           ├── SafetyTipsPage.jsx    # Safety best practices
 │           └── ThreatLibraryPage.jsx # Threat pattern library
 │
-├── KshemOS_Project_Blueprint.md      # Full vision, architecture, pitch deck, dev plan
+├── DETAILS.md      # Full vision, architecture, pitch deck, dev plan
 ├── README.md                         # This file
-├── TODO.md                           # Current task tracking
 └── .gitignore                        # Git ignore rules
 ```
 

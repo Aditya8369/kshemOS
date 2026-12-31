@@ -1,40 +1,43 @@
-
 """
 FastAPI router for the digital evidence vault and secure upload links.
 """
 from __future__ import annotations
 
+import csv as _csv
+import io as _io
+import time
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi.responses import StreamingResponse as _StreamingResponse
 
 from app.models import (
+    CreateUploadLinkRequest,
     CustodialActionRequest,
     EvidenceIngestRequest,
     EvidenceItem,
     ForensicExportBundle,
     LegalHoldToggleRequest,
-    CreateUploadLinkRequest,
     RevokeUploadLinkRequest,
-    UploadEvidenceViaLinkRequest,
     SecureUploadLink,
+    UploadEvidenceViaLinkRequest,
     UploadLinkValidationResponse,
 )
 from app.security import (
     Principal,
     get_current_principal,
     require_incident_scope,
-    require_roles,
     require_region_access,
+    require_roles,
 )
-from app.services import incidents, incident_notifications
+from app.services import audit, incident_notifications, incidents
+from app.services import audit as _evidence_audit
 from app.services import evidence as evidence_service
-from app.services import evidence_upload_link as upload_link_service
 from app.services import evidence_access_grants as grant_service
-from app.services import audit
-import time
+from app.services import evidence_upload_link as upload_link_service
 
 router = APIRouter(prefix="/api/evidence", tags=["Digital Evidence Vault & Custody"])
+
 
 def _lookup_incident(incident_id: str) -> Optional[dict]:
     incident = incidents._get_incident(incident_id)
@@ -106,7 +109,6 @@ def list_evidence(
         except HTTPException:
             continue
     return allowed
-
 
 
 def _grant_actor(principal: Principal) -> str:
@@ -183,9 +185,13 @@ def create_evidence_access_grant(
         action="EVIDENCE_GRANT_CREATED",
         resource_type="evidence_access_grant",
         resource_id=grant["grant_id"],
-        metadata={"case_id": case_id, "recipient_id": recipient_id,
-                  "expires_at": grant["expires_at"], "can_read": grant["can_read"],
-                  "can_download": grant["can_download"]},
+        metadata={
+            "case_id": case_id,
+            "recipient_id": recipient_id,
+            "expires_at": grant["expires_at"],
+            "can_read": grant["can_read"],
+            "can_download": grant["can_download"],
+        },
     )
     return grant
 
@@ -384,11 +390,12 @@ def verify_integrity(
 
 
 @router.get("/items/{evidence_id}/verification-history")
-def get_verification_history(evidence_id: str):
-    """Return previous integrity verification results for an evidence item."""
-    item = evidence_service.get_evidence(evidence_id)
-    if not item:
-        raise HTTPException(status_code=404, detail="Evidence item not found")
+def get_verification_history(
+    evidence_id: str,
+    principal: Principal = Depends(get_current_principal),
+):
+    """Return verification history only to authorized users."""
+    _get_authorized_evidence(evidence_id, principal)
     return evidence_service.get_evidence_verification_history(evidence_id)
 
 
@@ -530,17 +537,81 @@ def validate_upload_token(token: str, passcode: Optional[str] = None):
 @router.post("/upload/fulfill")
 def fulfill_evidence_upload(payload: UploadEvidenceViaLinkRequest):
     try:
-        return upload_link_service.upload_evidence_via_link(
+        result = upload_link_service.upload_evidence_via_link(
             token=payload.token,
             upload_data=payload.model_dump(),
         )
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except evidence_service.EvidenceStorageError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Evidence storage failed during upload fulfillment",
-        ) from exc
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ---------- Evidence Integrity Dashboard API (Issue #726) ----------
+
+
+@router.get("/integrity-dashboard")
+def integrity_dashboard():
+    results = evidence_service.get_integrity_dashboard()
+
+    _evidence_audit.record_event(
+        actor_id="SYSTEM",
+        actor_role="system",
+        action="EVIDENCE_INTEGRITY_DASHBOARD_VERIFIED",
+        resource_type="evidence",
+        metadata={"items_checked": len(results)},
+    )
+
+    return {
+        "total": len(results),
+        "verified": sum(r["status"] == "VERIFIED" for r in results),
+        "modified": sum(r["status"] == "MODIFIED" for r in results),
+        "missing": sum(r["status"] == "MISSING" for r in results),
+        "results": results,
+    }
+
+
+@router.get("/integrity-dashboard/history")
+def integrity_verification_history():
+    return {"history": evidence_service.get_verification_history()}
+
+
+@router.get("/integrity-dashboard/export")
+def export_integrity_dashboard():
+    results = evidence_service.get_integrity_dashboard()
+
+    output = _io.StringIO()
+    writer = _csv.DictWriter(
+        output,
+        fieldnames=[
+            "evidence_id",
+            "status",
+            "verified",
+            "verified_at",
+            "stored_sha256",
+            "calculated_sha256",
+        ],
+    )
+    writer.writeheader()
+    writer.writerows(results)
+
+    _evidence_audit.record_event(
+        actor_id="SYSTEM",
+        actor_role="system",
+        action="EVIDENCE_INTEGRITY_REPORT_EXPORTED",
+        resource_type="evidence",
+        metadata={"items_exported": len(results)},
+    )
+
+    output.seek(0)
+    return _StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": "attachment; filename=evidence-integrity.csv"
+        },
+    )
 
 
 @router.post("/{evidence_id}/verify-tsa")
@@ -605,4 +676,3 @@ def download_case_court_bundle_endpoint(
             "Content-Disposition": f'attachment; filename="Court_Bundle_{case_id}.zip"',
         },
     )
-

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from copy import deepcopy
+import hashlib
 import json
 import threading
 import uuid
@@ -64,6 +66,8 @@ class PolicyEngine:
         }
         allowed_fields = {"resource", "action", "roles", "priority"} | flags
 
+        seen_operations = set()
+
         for rule in rules:
             if not isinstance(rule, dict):
                 raise PolicyValidationError("Invalid rule")
@@ -77,6 +81,13 @@ class PolicyEngine:
             resource = rule["resource"]
             action = rule["action"]
             roles = rule["roles"]
+
+            operation = (resource, action)
+            if operation in seen_operations:
+                raise PolicyValidationError(
+                    f"Duplicate policy rule: {resource}.{action}"
+                )
+            seen_operations.add(operation)
 
             if (
                 not isinstance(resource, str)
@@ -127,6 +138,23 @@ class PolicyEngine:
     def version(self):
         with self.lock:
             return self.active["version"]
+
+    @staticmethod
+    def _explain_reason(reason: str) -> str:
+        explanations = {
+            "allowed": "The subject satisfies all applicable policy conditions.",
+            "role_not_allowed": "The subject's role is not permitted for this operation.",
+            "tenant_mismatch": "The resource does not belong to the subject's tenant.",
+            "not_resource_owner": "The subject is not the owner of this resource.",
+            "jurisdiction_mismatch": "The resource is outside the subject's jurisdiction.",
+            "case_scope_mismatch": "The subject does not have access to this case.",
+            "independent_reviewer_required": "A different reviewer is required.",
+            "no_matching_policy": "No applicable policy rule was found.",
+        }
+        return explanations.get(
+            reason,
+            "The request was denied by the policy engine.",
+        )
 
     def evaluate(
         self,
@@ -229,6 +257,7 @@ class PolicyEngine:
             "resource_type": resource_type,
             "decision": "allow" if allowed else "deny",
             "reason_code": reason,
+            "explanation": self._explain_reason(reason),
             "rules_evaluated": rule_traces,
         }
 
@@ -301,6 +330,7 @@ def authorize_policy(principal, action, resource_type, resource=None, context=No
         subject, action, resource_type, resource, context
     )
 
+
 def enforce_policy(principal, action, resource_type, resource=None, context=None):
     from fastapi import HTTPException
 
@@ -319,3 +349,53 @@ def enforce_policy(principal, action, resource_type, resource=None, context=None
         )
 
     return decision
+
+
+def create_decision_replay_snapshot(
+    *,
+    artifact_id: str,
+    artifact_version: str,
+    decision_input: dict[str, Any],
+) -> dict[str, Any]:
+    """Create a deterministic snapshot for reproducible decision replay."""
+    if not artifact_id.strip() or not artifact_version.strip():
+        raise ValueError("Artifact ID and version are required")
+
+    normalized = json.dumps(
+        decision_input,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+
+    return {
+        "artifact_id": artifact_id,
+        "artifact_version": artifact_version,
+        "input_snapshot": normalized,
+        "input_hash": hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
+    }
+
+
+def compare_replay_outputs(
+    original_output: dict[str, Any],
+    replayed_output: dict[str, Any],
+) -> dict[str, Any]:
+    """Compare two decision outputs and report deterministic field drift."""
+    original = deepcopy(original_output)
+    replayed = deepcopy(replayed_output)
+
+    original_json = json.dumps(original, sort_keys=True, separators=(",", ":"))
+    replayed_json = json.dumps(replayed, sort_keys=True, separators=(",", ":"))
+
+    changed_fields = sorted(
+        key for key in set(original) | set(replayed)
+        if original.get(key) != replayed.get(key)
+        or (key in original) != (key in replayed)
+    )
+
+    return {
+        "drift_detected": original_json != replayed_json,
+        "changed_fields": changed_fields,
+        "original_hash": hashlib.sha256(original_json.encode()).hexdigest(),
+        "replayed_hash": hashlib.sha256(replayed_json.encode()).hexdigest(),
+    }

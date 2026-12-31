@@ -732,3 +732,67 @@ def reset():
 # Initialize on module import
 init_defaults()
 
+
+# ---------------------------------------------------------------------------
+# Inter-State Mutual Aid Request SLA & Nodal Station Directory Sync
+# ---------------------------------------------------------------------------
+
+_INTERSTATE_MUTUAL_AID_REQUESTS: dict[str, dict] = {
+    "MA-REQ-2026-001": {
+        "req_id": "MA-REQ-2026-001",
+        "case_id": "CASE-2026-DELHI-01",
+        "recipient_state": "Jharkhand",
+        "nodal_station": "Cyber Crime PS, Deoghar / Jamtara",
+        "nodal_contact": "sp-cyber-jh@jharkhandpolice.gov.in (+91-651-2490123)",
+        "status": "SENT",
+        "sla_hours": 24,
+        "sent_at": "2026-12-28T06:00:00Z",
+        "acknowledged_at": None,
+    },
+    "MA-REQ-2026-002": {
+        "req_id": "MA-REQ-2026-002",
+        "case_id": "CASE-2026-PUNE-041",
+        "recipient_state": "Haryana",
+        "nodal_station": "Cyber Crime Nodal Cell, Nuh (Mewat)",
+        "nodal_contact": "nodal.cyber@haryanapolice.gov.in (+91-172-2587901)",
+        "status": "ACKNOWLEDGED",
+        "sla_hours": 24,
+        "sent_at": "2026-12-27T14:00:00Z",
+        "acknowledged_at": "2026-12-27T16:15:00Z",
+    },
+    "MA-REQ-2026-003": {
+        "req_id": "MA-REQ-2026-003",
+        "case_id": "CASE-2026-MUM-112",
+        "recipient_state": "West Bengal",
+        "nodal_station": "CID Cyber Crime Wing, Malda",
+        "nodal_contact": "cidcyber@wbpolice.gov.in (+91-33-24791022)",
+        "status": "EVIDENCE_SHARED",
+        "sla_hours": 48,
+        "sent_at": "2026-12-26T10:00:00Z",
+        "acknowledged_at": "2026-12-26T12:30:00Z",
+    },
+}
+
+
+def list_interstate_requests() -> list[dict]:
+    """Return all inter-state mutual aid requests with SLA and nodal contacts."""
+    return list(_INTERSTATE_MUTUAL_AID_REQUESTS.values())
+
+
+def acknowledge_interstate_request(req_id: str, next_status: str = "ACKNOWLEDGED") -> dict:
+    """Transition an inter-state mutual aid request (SENT -> ACKNOWLEDGED -> EVIDENCE_SHARED -> CLOSED)."""
+    from datetime import datetime, timezone
+
+    req = _INTERSTATE_MUTUAL_AID_REQUESTS.get(req_id)
+    if not req:
+        raise ValueError(f"Mutual aid request '{req_id}' not found")
+    allowed = {"SENT", "ACKNOWLEDGED", "EVIDENCE_SHARED", "CLOSED"}
+    clean_status = (next_status or "ACKNOWLEDGED").upper()
+    if clean_status not in allowed:
+        raise ValueError(f"Invalid status '{clean_status}'. Must be one of {sorted(allowed)}")
+
+    req["status"] = clean_status
+    if clean_status in ("ACKNOWLEDGED", "EVIDENCE_SHARED", "CLOSED") and not req.get("acknowledged_at"):
+        req["acknowledged_at"] = datetime.now(timezone.utc).isoformat()
+    return req
+

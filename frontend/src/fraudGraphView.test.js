@@ -192,3 +192,29 @@ test('FraudGraphView: Explains empty-filter results and synthetic-data notices c
     'Evidence cards must clearly label synthetic items with a Synthetic Demo badge'
   );
 });
+
+test('FraudGraphView: provides bounded keyboard-accessible graph and list exploration', () => {
+  const code = readComponent('components/FraudGraphView.jsx');
+  assert.match(code, /Visible node budget/);
+  assert.match(code, /projection\.visibleEdges\.map/);
+  assert.match(code, /aria-label="Accessible account list"/);
+  assert.match(code, /aria-label="Accessible connection list"/);
+  assert.match(code, /Find a known account/);
+  assert.match(code, /List only/);
+  assert.match(code, /An undisplayed or unreturned relationship is not evidence that an account is safe/);
+  assert.match(code, /directWindow\.items\.map/);
+  assert.match(code, /pathWindow\.items\.map/);
+});
+
+test('FraudGraphView: Filters relationships by supplied confidence strength', () => {
+  const code = readComponent('components/FraudGraphView.jsx');
+
+  assert.match(code, /const \[strengthFilter, setStrengthFilter\] = useState\('all'\)/);
+  assert.match(code, /strengthFilter === 'high' && confidence >= 0\.8/);
+  assert.match(code, /strengthFilter === 'medium' && confidence >= 0\.5 && confidence < 0\.8/);
+  assert.match(code, /strengthFilter === 'low' && confidence < 0\.5/);
+  assert.match(code, /value=\{strengthFilter\}/);
+  assert.match(code, /Relationship strength/);
+  assert.match(code, /setStrengthFilter\('all'\)/);
+  assert.match(code, /Number\.isFinite\(confidence\)/);
+});

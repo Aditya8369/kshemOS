@@ -1,4 +1,4 @@
-"""
+﻿"""
 Centralized audit logging service for KshemOS.
 
 Features:
@@ -164,36 +164,56 @@ def _classify_event(
     outcome: Outcome,
     metadata: dict[str, Any],
 ) -> dict[str, Any]:
-    """Determine whether an event is sensitive or unusual."""
+    """Classify access events and explain their risk scores."""
     action_lower = action.lower()
     resource_lower = resource_type.lower()
 
-    is_sensitive = (
-        resource_lower in _SENSITIVE_RESOURCE_TYPES
-        or any(marker in action_lower for marker in _SENSITIVE_ACTION_MARKERS)
+    risk_factors: list[str] = []
+    risk_score = 0
+
+    sensitive_resource = resource_lower in _SENSITIVE_RESOURCE_TYPES
+    sensitive_action = any(
+        marker in action_lower for marker in _SENSITIVE_ACTION_MARKERS
     )
 
-    is_unusual = (
-        outcome == "denied"
-        or any(marker in action_lower for marker in _UNUSUAL_ACTION_MARKERS)
-    )
+    if sensitive_resource:
+        risk_factors.append("sensitive_resource")
+        risk_score += 30
+
+    if sensitive_action:
+        risk_factors.append("sensitive_action")
+        risk_score += 20
+
+    if outcome == "denied":
+        risk_factors.append("denied_access")
+        risk_score += 40
+
+    if any(marker in action_lower for marker in _UNUSUAL_ACTION_MARKERS):
+        risk_factors.append("unusual_action")
+        risk_score += 25
 
     http_status = metadata.get("http_status", 0)
-
     try:
         http_status = int(http_status)
     except (TypeError, ValueError):
         http_status = 0
 
-    is_unusual = (
-        is_unusual
+    if http_status in (401, 403, 429) or http_status >= 500:
+        risk_factors.append("unusual_http_status")
+        risk_score += 30
+
+    is_sensitive = sensitive_resource or sensitive_action
+    is_unusual = bool(
+        outcome == "denied"
+        or any(marker in action_lower for marker in _UNUSUAL_ACTION_MARKERS)
         or http_status in (401, 403, 429)
         or http_status >= 500
     )
 
+    risk_score = min(risk_score, 100)
     risk_level = (
-        "high" if is_unusual
-        else "medium" if is_sensitive
+        "high" if risk_score >= 60
+        else "medium" if risk_score >= 30
         else "low"
     )
 
@@ -201,6 +221,8 @@ def _classify_event(
         "is_sensitive": is_sensitive,
         "is_unusual": is_unusual,
         "risk_level": risk_level,
+        "risk_score": risk_score,
+        "risk_factors": risk_factors,
     }
 
 
@@ -279,6 +301,69 @@ def record_event(
         return copy.deepcopy(event)
 
 
+
+def record_ai_decision(
+    *,
+    actor_id: str,
+    resource_id: str,
+    model_name: str,
+    model_version: str,
+    prediction: str,
+    confidence: float,
+    explanation: dict[str, Any],
+    actor_role: str = "system",
+    human_override: Optional[dict[str, str]] = None,
+    verified_outcome: Optional[str] = None,
+) -> dict[str, Any]:
+    """Record an explainable AI decision in the centralized audit chain."""
+    if not isinstance(model_name, str) or not model_name.strip():
+        raise ValueError("Model name is required.")
+    if not isinstance(model_version, str) or not model_version.strip():
+        raise ValueError("Model version is required.")
+    if not isinstance(prediction, str) or not prediction.strip():
+        raise ValueError("Prediction must be a non-empty string.")
+    if (
+        isinstance(confidence, bool)
+        or not isinstance(confidence, (int, float))
+        or not math.isfinite(confidence)
+        or not 0 <= confidence <= 1
+    ):
+        raise ValueError("Confidence must be a finite number between 0 and 1.")
+    if not isinstance(explanation, dict) or not explanation:
+        raise ValueError("A structured explanation is required.")
+
+    if human_override is not None:
+        if not isinstance(human_override, dict):
+            raise ValueError("Human override must be an object.")
+        if not str(human_override.get("actor_id", "")).strip():
+            raise ValueError("Human override actor is required.")
+        if not str(human_override.get("reason", "")).strip():
+            raise ValueError("Human override reason is required.")
+        if not str(human_override.get("prediction", "")).strip():
+            raise ValueError("Human override prediction is required.")
+
+    if verified_outcome is not None and (
+        not isinstance(verified_outcome, str) or not verified_outcome.strip()
+    ):
+        raise ValueError("Verified outcome must be a non-empty string.")
+
+    return record_event(
+        actor_id=actor_id,
+        actor_role=actor_role,
+        action="AI_DECISION_RECORDED",
+        resource_type="ai_decision",
+        resource_id=resource_id,
+        metadata={
+            "model_name": model_name.strip(),
+            "model_version": model_version.strip(),
+            "prediction": prediction.strip(),
+            "confidence": float(confidence),
+            "explanation": explanation,
+            "human_override": human_override,
+            "verified_outcome": verified_outcome,
+        },
+        source="ai",
+    )
 def list_events(
     *,
     actor_id: Optional[str] = None,

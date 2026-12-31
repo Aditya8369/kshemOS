@@ -22,7 +22,7 @@ from app.models import (
     UnmaskReviewAction,
     UnmaskedValueResponse,
 )
-from app.security import Principal, require_permission
+from app.security import Principal, require_permission, require_roles
 from app.services import dpdp_sanitization as dpdp_service
 
 router = APIRouter(
@@ -260,3 +260,24 @@ def get_dpdp_audit_trail_endpoint(
         for record in records
         if record.get("record_id") in principal.case_ids
     ]
+
+
+@router.post("/detokenize")
+def detokenize_pii_endpoint(
+    payload: dict,
+    principal: Principal = Depends(require_roles("commander", "supervisor")),
+):
+    """
+    Reversibly detokenize deterministic PII tokens ([AADHAAR_TOK_8F2A]) for
+    authorized commander/supervisor roles with mandatory audit logging.
+    """
+    tokenized_text = str(payload.get("tokenized_text", ""))
+    reason = str(payload.get("reason", "Authorized senior officer investigation"))
+    record_id = str(payload.get("record_id", "DPDP-VAULT-DETOKENIZE"))
+    return dpdp_service.detokenize_pii_text(
+        tokenized_text=tokenized_text,
+        actor_id=principal.subject,
+        actor_role=principal.role,
+        reason=reason,
+        record_id=record_id,
+    )

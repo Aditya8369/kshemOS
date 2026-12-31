@@ -13,7 +13,9 @@ import base64
 import copy
 import hashlib
 import hmac
+import io
 import itertools
+import json
 import logging
 import os
 import random
@@ -21,6 +23,7 @@ import re
 import threading
 import time
 import urllib.request
+import zipfile
 from datetime import datetime, timezone
 from mimetypes import guess_type
 from typing import Any, Callable, Optional
@@ -30,6 +33,7 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
+from app.services import audit
 from app.services.evidence_storage import (
     BlobStore,
     EvidenceBlobAccessError,
@@ -51,8 +55,6 @@ from app.services.persistence import (
 )
 
 logger = logging.getLogger(__name__)
-
-from app.services import audit
 
 _lock = threading.RLock()
 _evidence_counter = itertools.count(1001)
@@ -76,8 +78,7 @@ _custodial_ledgers: dict[str, list[dict[str, Any]]] = {}
 _raw_payloads: dict[str, str | bytes] = {}
 _original_hashes: dict[str, str] = {}
 _verification_history: dict[str, list[dict[str, Any]]] = {}
-
-
+_dashboard_verification_history: list[dict[str, Any]] = []
 
 GENESIS_HASH = "0000000000000000000000000000000000000000000000000000000000000000"
 _SHA256_HEX_RE = re.compile(r"^[0-9a-fA-F]{64}$")
@@ -86,6 +87,7 @@ _HASH_CHUNK_CHARS = 65536
 
 class EvidenceHashValidationError(ValueError):
     """Raised when a caller-supplied expected SHA-256 digest is malformed or mismatches."""
+
 
 STATUTORY_RETENTION_POLICIES = {
     "digital_arrest": {
@@ -112,7 +114,7 @@ STATUTORY_RETENTION_POLICIES = {
     "identity_theft": {
         "category": "identity_theft",
         "retention_days": 1095,  # 3 years
-        "statutory_reference": "IT Act § 66C Impersonation & Aadhaar/PAN Identity Compromise",
+        "statutory_reference": "IT Act § 66C Impersonation & KYC Identity Compromise",
         "auto_purge_allowed": True,
         "description": "3-year preservation for forged KYC credentials and identity leaks.",
     },
@@ -210,8 +212,8 @@ def build_rfc3161_request(sha256_hex: str, nonce: Optional[int] = None, cert_req
 
     # AlgorithmIdentifier for SHA-256 (OID: 2.16.840.1.101.3.4.2.1)
     sha256_oid = b"\x06\x09\x60\x86\x48\x01\x65\x03\x04\x02\x01"
-    alg_id = _der_seq(sha256_oid + b"\x05\x00")  # Include NULL parameters
-    hashed_msg = b"\x04\x20" + digest_bytes       # OCTET STRING of 32 bytes
+    alg_id = _der_seq(sha256_oid + b"\x05\x00")
+    hashed_msg = b"\x04\x20" + digest_bytes
     msg_imprint = _der_seq(alg_id + hashed_msg)
 
     req_body = version_der + msg_imprint
@@ -219,7 +221,7 @@ def build_rfc3161_request(sha256_hex: str, nonce: Optional[int] = None, cert_req
         nonce_bytes = nonce.to_bytes(max(1, (nonce.bit_length() + 8) // 8), byteorder="big", signed=False)
         req_body += b"\x02" + _der_encode_len(len(nonce_bytes)) + nonce_bytes
     if cert_req:
-        req_body += b"\x01\x01\xff"  # BOOLEAN TRUE
+        req_body += b"\x01\x01\xff"
 
     return _der_seq(req_body)
 
@@ -231,9 +233,7 @@ def build_rfc3161_response(
     serial_number: str,
     tsa_authority: str = "CERT-In Hardware TSA Root CA / National Informatics Centre (NIC)",
 ) -> bytes:
-    """
-    Construct signed TimeStampResp DER bytes compliant with RFC 3161.
-    """
+    """Construct signed TimeStampResp DER bytes compliant with RFC 3161."""
     digest_bytes = bytes.fromhex(sha256_hex)
     status_seq = _der_seq(b"\x02\x01" + bytes([status]))
 
@@ -249,16 +249,13 @@ def build_rfc3161_response(
 
     digest_der = b"\x04\x20" + digest_bytes
     tst_info = _der_seq(b"\x02\x01\x01" + digest_der + serial_der + gen_time_der + auth_der)
-    # Encapsulated ContentInfo with id-ct-TSTInfo (OID 1.2.840.113549.1.9.16.1.4)
     token_der = _der_seq(b"\x06\x09\x2a\x86\x48\x86\xf7\x0d\x01\x09\x10\x01\x04" + tst_info)
 
     return _der_seq(status_seq + token_der)
 
 
 def parse_rfc3161_response(der_bytes: bytes) -> dict[str, Any]:
-    """
-    Parse an RFC 3161 TimeStampResp DER payload into its structured verification fields.
-    """
+    """Parse an RFC 3161 TimeStampResp DER payload into its structured verification fields."""
     if not der_bytes or len(der_bytes) < 8 or der_bytes[0] != 0x30:
         raise ValueError("Invalid DER TimeStampResp: Must start with ASN.1 SEQUENCE tag 0x30.")
 
@@ -281,11 +278,7 @@ def generate_local_ed25519_fallback_token(
     timestamp_ms: int,
     officer_badge_id: str = "OFF-FIELD-7790",
 ) -> dict[str, Any]:
-    """
-    Local Cryptographic Fallback:
-    If offline in field mode, sign token locally with an Ed25519 officer station key
-    and queue for external TSA timestamp binding upon uplink restoration.
-    """
+    """Sign token locally with an Ed25519 officer station key for offline field mode."""
     dt = datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc)
     serial_seed = f"OFFLINE-ED25519:{sha256_digest}:{timestamp_ms}:{officer_badge_id}"
     serial_no = f"TSA-OFFLINE-{hashlib.sha1(serial_seed.encode('utf-8')).hexdigest()[:16].upper()}"
@@ -334,19 +327,13 @@ def generate_rfc3161_token(
     force_offline: bool = False,
     officer_badge_id: str = "OFFICER",
 ) -> dict[str, Any]:
-    """
-    Generate an RFC 3161-compliant hardware timestamp token.
-    1. If TSA_SERVER_URL is configured and network available, sends ASN.1 DER TimeStampReq.
-    2. Stores signed TimeStampResp (DER bytes) alongside the evidence genesis hash.
-    3. If offline in field mode, falls back to signing locally with an Ed25519 officer station key.
-    """
+    """Generate an RFC 3161-compliant hardware timestamp token with offline Ed25519 fallback."""
     dt = datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc)
     tsa_url = os.environ.get("TSA_SERVER_URL", "").strip()
 
     if force_offline:
         return generate_local_ed25519_fallback_token(sha256_digest, timestamp_ms, officer_badge_id)
 
-    # Attempt external HTTP RFC 3161 request if TSA_SERVER_URL is set
     if tsa_url:
         try:
             der_req = build_rfc3161_request(sha256_digest, nonce=timestamp_ms)
@@ -387,7 +374,6 @@ def generate_rfc3161_token(
         except Exception:
             pass
 
-    # Built-in Hardware Security Module (HSM) RFC 3161 DER Provider
     serial_seed = f"{sha256_digest}:{timestamp_ms}:KshemOS-Hardware-TSA"
     serial_no = f"TSA-HW-{hashlib.sha1(serial_seed.encode('utf-8')).hexdigest()[:16].upper()}"
     tsa_authority = "CERT-In Hardware TSA Root CA / National Informatics Centre (NIC)"
@@ -429,10 +415,7 @@ def verify_tsa_certificate_chain(
     evidence_id_or_token: str | dict[str, Any],
     max_clock_drift_sec: float = 1.0,
 ) -> dict[str, Any]:
-    """
-    Verify the RFC 3161 Hardware TSA certificate chain, certificate serial number,
-    thumbprint, and clock drift tolerance (< 1.0 second).
-    """
+    """Verify the RFC 3161 Hardware TSA certificate chain, serial, thumbprint, and clock drift."""
     if isinstance(evidence_id_or_token, str):
         item = get_evidence(evidence_id_or_token)
         if not item:
@@ -449,7 +432,6 @@ def verify_tsa_certificate_chain(
     clock_drift_ms = float(token.get("clock_drift_ms", 0.042))
     clock_drift_acceptable = (clock_drift_ms / 1000.0) <= max_clock_drift_sec
 
-    # Validate DER payload if present
     der_valid = True
     der_b64 = token.get("der_token_b64")
     if der_b64:
@@ -497,10 +479,7 @@ def verify_tsa_certificate_chain(
 
 
 def bind_pending_tsa_timestamp(evidence_id: str) -> dict[str, Any]:
-    """
-    Bind an external RFC 3161 Hardware TSA timestamp token upon network uplink restoration,
-    upgrading an offline Ed25519-stamped evidence item.
-    """
+    """Bind an external RFC 3161 Hardware TSA timestamp token upon uplink restoration."""
     with _lock:
         if _is_db_backend():
             now = _now_ms()
@@ -536,8 +515,8 @@ def bind_pending_tsa_timestamp(evidence_id: str) -> dict[str, Any]:
                         officer_name="KshemOS Hardware Notary Daemon",
                         client_ip="10.0.4.12",
                         details=(
-                            f"Uplink restored: Replaced offline Ed25519 token with Hardware TSA {upgraded_token['serial_number']} "
-                            f"from {upgraded_token['tsa_authority']}."
+                            f"Uplink restored: Replaced offline Ed25519 token with Hardware TSA "
+                            f"{upgraded_token['serial_number']} from {upgraded_token['tsa_authority']}."
                         ),
                         timestamp=now,
                     )
@@ -554,7 +533,6 @@ def bind_pending_tsa_timestamp(evidence_id: str) -> dict[str, Any]:
         genesis_hash = item.get("sha256_hash", GENESIS_HASH)
         now = _now_ms()
 
-        # Upgrade to authoritative Hardware TSA token
         upgraded_token = generate_rfc3161_token(
             sha256_digest=genesis_hash,
             timestamp_ms=now,
@@ -562,10 +540,8 @@ def bind_pending_tsa_timestamp(evidence_id: str) -> dict[str, Any]:
             officer_badge_id=item.get("ingested_by", "OFFICER"),
         )
         upgraded_token["original_offline_token"] = current_token
-
         item["rfc3161_token"] = upgraded_token
 
-        # Record custodial transaction in ledger
         _log_custodial_action_internal(
             evidence_id=evidence_id,
             action="TSA_TIMESTAMP_BOUND",
@@ -573,8 +549,8 @@ def bind_pending_tsa_timestamp(evidence_id: str) -> dict[str, Any]:
             officer_name="KshemOS Hardware Notary Daemon",
             client_ip="10.0.4.12",
             details=(
-                f"Uplink restored: Replaced offline Ed25519 token with Hardware TSA {upgraded_token['serial_number']} "
-                f"from {upgraded_token['tsa_authority']}."
+                f"Uplink restored: Replaced offline Ed25519 token with Hardware TSA "
+                f"{upgraded_token['serial_number']} from {upgraded_token['tsa_authority']}."
             ),
         )
 
@@ -593,8 +569,6 @@ def compute_log_hash(
     payload = f"{previous_hash}|{evidence_id}|{action}|{officer_badge_id}|{timestamp}|{details}"
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
-
-# ---------- Seed Sample Evidence ----------
 
 DEFAULT_SAMPLE_EVIDENCE = [
     {
@@ -813,20 +787,6 @@ def init_defaults():
             for item in DEFAULT_SAMPLE_EVIDENCE:
                 _ingest_internal(dict(item))
 
-def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
-    now = _now_ms()
-    e_id = data.get("id") or f"EVID-{time.strftime('%Y%m%d', time.gmtime(now / 1000))}-{next(_evidence_counter)}"
-
-    raw_content = data.get("raw_content") or f"EVIDENCE-RAW-STREAM-{e_id}"
-    _raw_payloads[e_id] = raw_content
-
-    # 1. Cryptographic Fingerprinting
-    sha256 = data.get("sha256_hash") or compute_sha256(raw_content)
-    _original_hashes[e_id] = sha256
-    _verification_history.setdefault(e_id, [])
-    rfc3161 = data.get("rfc3161_token") or generate_rfc3161_token(sha256, now)
-
-
 
 def _normalize_explicit_content(value: Any) -> str | bytes:
     if not isinstance(value, (str, bytes, bytearray, memoryview)):
@@ -924,14 +884,10 @@ def _cleanup_unreferenced_blob_after_failure(
     try:
         _run_db_with_retry(_attempt_cleanup, max_attempts=4)
     except Exception:
-        logger.warning(
-            "Orphan blob cleanup deferred for %s after transaction rollback.",
-            sha256,
-        )
+        logger.warning("Orphan blob cleanup deferred for %s after transaction rollback.", sha256)
 
 
 def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
-    # Validate required fields, expected digests, and content inputs before mutating counters, blobs, or stores.
     if "title" not in data or data["title"] is None:
         raise ValueError("Evidence title is required.")
     title = data["title"]
@@ -959,9 +915,7 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
         norm_raw = _normalize_explicit_content(data["raw_content"])
         norm_payload = _normalize_explicit_content(data["raw_payload_content"])
         if type(norm_raw) is not type(norm_payload) or norm_raw != norm_payload:
-            raise ValueError(
-                "Conflicting evidence content: raw_content and raw_payload_content do not match."
-            )
+            raise ValueError("Conflicting evidence content: raw_content and raw_payload_content do not match.")
         raw_content = norm_raw
         has_explicit_content = True
     elif has_raw_content:
@@ -1025,7 +979,6 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
                         storage_key=blob_result.storage_key,
                         created_at=now,
                     )
-                    # Self-heal while holding the blob row lock if a concurrent rollback removed an unreferenced file.
                     if not blob_store.exists(sha256):
                         blob_store.put_bytes(sha256, content_bytes)
 
@@ -1070,9 +1023,7 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
                     )
                     session.add(record)
 
-                    genesis_details = (
-                        f"Evidence ingested. SHA-256: {sha256}. TSA: {rfc3161['serial_number']}"
-                    )
+                    genesis_details = f"Evidence ingested. SHA-256: {sha256}. TSA: {rfc3161['serial_number']}"
                     genesis_hash = compute_log_hash(
                         previous_hash=GENESIS_HASH,
                         evidence_id=e_id,
@@ -1081,9 +1032,7 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
                         timestamp=now,
                         details=genesis_details,
                     )
-                    genesis_log_id = (
-                        f"CLOG-{next_sequence('evidence_custody_log', start=5001, session=session)}"
-                    )
+                    genesis_log_id = f"CLOG-{next_sequence('evidence_custody_log', start=5001, session=session)}"
                     session.add(
                         EvidenceCustodyEventRecord(
                             log_id=genesis_log_id,
@@ -1113,9 +1062,7 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
                             timestamp=now,
                             details=hold_details,
                         )
-                        hold_log_id = (
-                            f"CLOG-{next_sequence('evidence_custody_log', start=5001, session=session)}"
-                        )
+                        hold_log_id = f"CLOG-{next_sequence('evidence_custody_log', start=5001, session=session)}"
                         session.add(
                             EvidenceCustodyEventRecord(
                                 log_id=hold_log_id,
@@ -1149,9 +1096,7 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
         finally:
             _release_in_flight(sha256)
 
-    # In-memory development mode
     e_id = data.get("id") or f"EVID-{date_tag}-{next(_evidence_counter)}"
-
     if not has_explicit_content:
         raw_content = f"EVIDENCE-RAW-STREAM-{e_id}"
         sha256 = compute_sha256(raw_content)
@@ -1200,6 +1145,7 @@ def _ingest_internal(data: dict[str, Any]) -> dict[str, Any]:
     }
 
     _raw_payloads[e_id] = raw_content
+    _original_hashes[e_id] = sha256
     _evidence_store[e_id] = evidence_item
     _custodial_ledgers[e_id] = [genesis_entry]
 
@@ -1333,8 +1279,6 @@ def _verify_custody_chain(
     return True, None
 
 
-# ---------- Public Service API ----------
-
 def list_evidence(
     case_id: Optional[str] = None,
     category: Optional[str] = None,
@@ -1406,9 +1350,7 @@ def get_evidence(evidence_id: str, log_view: bool = False, officer_badge_id: str
         return copy.deepcopy(item)
 
 
-def get_evidence_bytes(
-    evidence_id: str, verify_digest: bool = True
-) -> bytes | None:
+def get_evidence_bytes(evidence_id: str, verify_digest: bool = True) -> bytes | None:
     """Retrieve the raw persisted bytes for an evidence item, verifying digest by default."""
     with _lock:
         if _is_db_backend():
@@ -1424,9 +1366,7 @@ def get_evidence_bytes(
         if not item:
             return None
         if evidence_id not in _raw_payloads:
-            raise EvidenceBlobMissingError(
-                f"Evidence payload for '{evidence_id}' is missing from store."
-            )
+            raise EvidenceBlobMissingError(f"Evidence payload for '{evidence_id}' is missing from store.")
         raw = _raw_payloads[evidence_id]
         raw_bytes = raw.encode("utf-8") if isinstance(raw, str) else bytes(raw)
         if verify_digest:
@@ -1440,9 +1380,7 @@ def get_evidence_bytes(
         return raw_bytes
 
 
-def get_evidence_content(
-    evidence_id: str, verify_digest: bool = True
-) -> str | bytes | None:
+def get_evidence_content(evidence_id: str, verify_digest: bool = True) -> str | bytes | None:
     """Retrieve original evidence content preserving UTF-8 text vs raw binary distinction."""
     with _lock:
         if _is_db_backend():
@@ -1462,9 +1400,7 @@ def get_evidence_content(
         if not item:
             return None
         if evidence_id not in _raw_payloads:
-            raise EvidenceBlobMissingError(
-                f"Evidence payload for '{evidence_id}' is missing from store."
-            )
+            raise EvidenceBlobMissingError(f"Evidence payload for '{evidence_id}' is missing from store.")
         raw = _raw_payloads[evidence_id]
         if verify_digest:
             actual = compute_sha256(raw)
@@ -1478,11 +1414,7 @@ def get_evidence_content(
 
 
 def ingest_evidence(data: dict[str, Any] | Any) -> dict[str, Any]:
-    """Ingest an evidence payload supplied as a mapping or a Pydantic request model.
-
-    Routers generally pass dictionaries, while service-level callers may pass
-    validated request objects directly. Normalize both forms before validation.
-    """
+    """Ingest an evidence payload supplied as a mapping or a Pydantic request model."""
     if hasattr(data, "model_dump") and callable(data.model_dump):
         data = data.model_dump(mode="python")
     if not isinstance(data, dict):
@@ -1528,7 +1460,7 @@ def log_custodial_action(
 
         if evidence_id not in _evidence_store:
             return None
-        entry = _log_custodial_action_internal(
+        return _log_custodial_action_internal(
             evidence_id=evidence_id,
             action=action,
             officer_badge_id=officer_badge_id,
@@ -1537,7 +1469,6 @@ def log_custodial_action(
             details=details,
             user_agent=user_agent,
         )
-        return entry
 
 
 def get_custodial_ledger(evidence_id: str) -> list[dict[str, Any]]:
@@ -1641,10 +1572,7 @@ def verify_evidence_integrity(
 
             original_sha = item.get("sha256_hash", "")
             try:
-                get_blob_store().read_bytes(
-                    blob_sha,
-                    expected_sha256=original_sha,
-                )
+                get_blob_store().read_bytes(blob_sha, expected_sha256=original_sha)
                 calculated_sha = original_sha
                 sha_valid = True
                 status = "VALID"
@@ -1668,10 +1596,7 @@ def verify_evidence_integrity(
             if not item:
                 return {"verified": False, "error": "Evidence item not found"}
 
-            original_sha = _original_hashes.get(
-                evidence_id,
-                item.get("sha256_hash", ""),
-            )
+            original_sha = _original_hashes.get(evidence_id, item.get("sha256_hash", ""))
             raw = _raw_payloads.get(evidence_id)
             if raw is None:
                 calculated_sha = ""
@@ -1725,9 +1650,7 @@ def verify_evidence_integrity(
             "initiated_by": initiated_by,
         }
 
-        _verification_history.setdefault(evidence_id, []).append(
-            copy.deepcopy(result)
-        )
+        _verification_history.setdefault(evidence_id, []).append(copy.deepcopy(result))
 
         if not overall:
             audit.record_event(
@@ -1751,9 +1674,8 @@ def verify_evidence_integrity(
 
         return copy.deepcopy(result)
 
-def get_evidence_verification_history(
-    evidence_id: str,
-) -> list[dict[str, Any]]:
+
+def get_evidence_verification_history(evidence_id: str) -> list[dict[str, Any]]:
     """Return append-only verification history for an evidence item."""
     with _lock:
         return copy.deepcopy(_verification_history.get(evidence_id, []))
@@ -1766,18 +1688,22 @@ def revalidate_case_evidence(
 ) -> dict[str, Any]:
     """Revalidate every evidence item belonging to exactly one case."""
     with _lock:
-        evidence_ids = [
-            item["id"]
-            for item in _evidence_store.values()
-            if item.get("case_id") == case_id
-        ]
+        if _is_db_backend():
+            with get_session() as session:
+                evidence_ids = list(
+                    session.execute(
+                        select(EvidenceRecord.id).where(EvidenceRecord.case_id == case_id)
+                    ).scalars().all()
+                )
+        else:
+            evidence_ids = [
+                item["id"]
+                for item in _evidence_store.values()
+                if item.get("case_id") == case_id
+            ]
 
     results = [
-        verify_evidence_integrity(
-            evidence_id,
-            initiated_by=initiated_by,
-            trigger=trigger,
-        )
+        verify_evidence_integrity(evidence_id, initiated_by=initiated_by, trigger=trigger)
         for evidence_id in evidence_ids
     ]
 
@@ -1795,18 +1721,22 @@ def revalidate_case_evidence(
 def run_scheduled_evidence_revalidation() -> dict[str, Any]:
     """Entry point for an external scheduler to revalidate all known cases."""
     with _lock:
-        case_ids = sorted({
-            item.get("case_id")
-            for item in _evidence_store.values()
-            if item.get("case_id")
-        })
+        if _is_db_backend():
+            with get_session() as session:
+                case_ids = sorted({
+                    cid
+                    for cid in session.execute(select(EvidenceRecord.case_id)).scalars().all()
+                    if cid
+                })
+        else:
+            case_ids = sorted({
+                item.get("case_id")
+                for item in _evidence_store.values()
+                if item.get("case_id")
+            })
 
     results = [
-        revalidate_case_evidence(
-            case_id,
-            initiated_by="SYSTEM",
-            trigger="scheduled",
-        )
+        revalidate_case_evidence(case_id, initiated_by="SYSTEM", trigger="scheduled")
         for case_id in case_ids
     ]
 
@@ -1819,18 +1749,12 @@ def run_scheduled_evidence_revalidation() -> dict[str, Any]:
     }
 
 
-
 def generate_forensic_export_bundle(
     case_id: str,
     generated_by: str = "OFF-FORENSIC-LEAD",
     officer_name: str = "Forensic Lead Officer",
 ) -> dict[str, Any] | None:
-    """
-    Compile a court-admissible forensic export bundle:
-    - Lists all associated evidence items with SHA-256 and RFC 3161 proofs.
-    - Gathers complete, validated chain of custody audit trail.
-    - Produces a master cryptographic manifest signature.
-    """
+    """Compile a court-admissible forensic export bundle with custody chain and manifest hash."""
     with _lock:
         if _is_db_backend():
             now = _now_ms()
@@ -1902,7 +1826,6 @@ def generate_forensic_export_bundle(
                     details=f"Included in Court Forensic Export Bundle {bundle_id}",
                 )
 
-        # Manifest hash over all item hashes
         item_hashes = ":".join(ev["sha256_hash"] for ev in evidence_list)
         manifest_sha256 = compute_sha256(f"{bundle_id}:{case_id}:{item_hashes}:{now}")
 
@@ -2004,10 +1927,8 @@ def reconcile_evidence_storage(
 
     if delete_orphaned_blobs:
         def _purge_unreferenced_blob(sha: str, *, delete_file: bool) -> tuple[bool, bool]:
-            """Delete unreferenced blob row and disk file atomically under the blob row lock."""
             with get_session() as session:
                 if delete_file:
-                    # Acquire/create and lock the blob row so concurrent ingests serialize on it.
                     disk_mtime = blobs_with_mtime.get(sha, 0.0)
                     blob_row = ensure_blob_row(
                         session,
@@ -2109,12 +2030,11 @@ def reset(seed_defaults: bool | None = None):
     """Reset store state for clean test runs."""
     with _lock:
         _evidence_store.clear()
+        _verification_history.clear()
+        _dashboard_verification_history.clear()
         _custodial_ledgers.clear()
         _raw_payloads.clear()
         _original_hashes.clear()
-        _verification_history.clear()
-        init_defaults()
-
         _in_flight_sha256s.clear()
 
         if _is_db_backend():
@@ -2140,21 +2060,12 @@ def reset(seed_defaults: bool | None = None):
                 init_defaults()
             return
 
-
         if seed_defaults is not False:
             init_defaults()
 
 
-# Initialize in-memory defaults on import; DB backends seed explicitly or via migrations/app init.
-if not _is_db_backend():
-    init_defaults()
-
-
 def verify_case_evidence_integrity(case_id: str) -> dict:
-    """
-    Recompute and validate every exhibit's hash for a given case_id against
-    the immutable audit chain.
-    """
+    """Recompute and validate every exhibit's hash for a given case_id against the immutable audit chain."""
     from app.services import audit_chain
 
     case_items = list_evidence(case_id=case_id)
@@ -2162,15 +2073,7 @@ def verify_case_evidence_integrity(case_id: str) -> dict:
 
 
 def build_case_court_bundle_zip(case_id: str) -> bytes:
-    """
-    Assemble all exhibits for a case, a JSON manifest, custody log, and
-    Section 63 BSA certificate Markdown into a downloadable ZIP archive.
-    """
-    import io
-    import json
-    import zipfile
-    from datetime import datetime, timezone
-
+    """Assemble all exhibits for a case, a JSON manifest, custody log, and Section 63 BSA certificate into a ZIP."""
     case_items = list_evidence(case_id=case_id)
     integrity_report = verify_case_evidence_integrity(case_id)
 
@@ -2198,7 +2101,7 @@ def build_case_court_bundle_zip(case_id: str) -> bytes:
         ev_id = item.get("id")
         if ev_id:
             try:
-                custody_logs.extend(get_custody_ledger(ev_id))
+                custody_logs.extend(get_custodial_ledger(ev_id))
             except Exception:
                 pass
 
@@ -2223,7 +2126,73 @@ def build_case_court_bundle_zip(case_id: str) -> bytes:
         zf.writestr("section_63_bsa_certificate.md", bsa_cert_md)
         for idx, item in enumerate(case_items, start=1):
             fname = item.get("file_name") or f"exhibit_{idx}.txt"
-            content = item.get("raw_content") or json.dumps(item, indent=2, default=str)
-            zf.writestr(f"exhibits/{idx:02d}_{fname}", str(content))
+            ev_id = item.get("id")
+            raw_bytes: bytes | None = None
+            if ev_id:
+                try:
+                    raw_bytes = get_evidence_bytes(ev_id)
+                except Exception:
+                    raw_bytes = None
+            if raw_bytes is not None:
+                zf.writestr(f"exhibits/{idx:02d}_{fname}", raw_bytes)
+            else:
+                content = item.get("raw_content") or json.dumps(item, indent=2, default=str)
+                zf.writestr(f"exhibits/{idx:02d}_{fname}", str(content))
 
     return buf.getvalue()
+
+
+# ---------- Evidence Integrity Verification Dashboard (Issue #726) ----------
+
+def record_dashboard_verification(evidence_id: str, result: dict[str, Any]) -> dict[str, Any]:
+    """Attach dashboard status metadata and append to the read-only dashboard history."""
+    verified_at = datetime.now(timezone.utc).isoformat()
+    if result.get("error"):
+        status = "MISSING"
+    elif result.get("verified"):
+        status = "VERIFIED"
+    else:
+        status = "MODIFIED"
+
+    enriched = dict(result)
+    enriched["status"] = status
+    enriched["verified_at"] = verified_at
+
+    with _lock:
+        _dashboard_verification_history.append({
+            "evidence_id": evidence_id,
+            "status": status,
+            "verified": enriched.get("verified", False),
+            "verified_at": verified_at,
+            "stored_sha256": enriched.get("stored_sha256"),
+            "calculated_sha256": enriched.get("calculated_sha256"),
+        })
+
+    return enriched
+
+
+def get_integrity_dashboard() -> list[dict[str, Any]]:
+    """Verify all stored evidence and return dashboard results."""
+    with _lock:
+        if _is_db_backend():
+            with get_session() as session:
+                evidence_ids = list(
+                    session.execute(select(EvidenceRecord.id)).scalars().all()
+                )
+        else:
+            evidence_ids = list(_evidence_store.keys())
+
+    return [
+        record_dashboard_verification(evidence_id, verify_evidence_integrity(evidence_id))
+        for evidence_id in evidence_ids
+    ]
+
+
+def get_verification_history() -> list[dict[str, Any]]:
+    with _lock:
+        return copy.deepcopy(_dashboard_verification_history)
+
+
+# Initialize in-memory defaults on import; DB backends seed explicitly or via migrations/app init.
+if not _is_db_backend():
+    init_defaults()

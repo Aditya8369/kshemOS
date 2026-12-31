@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from collections import deque
 from dataclasses import dataclass, field
@@ -18,6 +19,22 @@ class SubscriberQueue:
     max_size: int = 32
     queue: deque[dict[str, Any]] = field(default_factory=deque)
     evicted: bool = False
+    _notify_loop: asyncio.AbstractEventLoop | None = field(default=None, repr=False, compare=False)
+    _notify_event: asyncio.Event | None = field(default=None, repr=False, compare=False)
+
+    def set_notifier(self, loop: asyncio.AbstractEventLoop, event: asyncio.Event) -> None:
+        """Register an asyncio loop/event pair to wake up async consumers on push."""
+        self._notify_loop = loop
+        self._notify_event = event
+        if self.queue or self.evicted:
+            self._notify()
+
+    def _notify(self) -> None:
+        if self._notify_loop is not None and self._notify_event is not None:
+            try:
+                self._notify_loop.call_soon_threadsafe(self._notify_event.set)
+            except RuntimeError:
+                pass
 
     def push(self, event: dict[str, Any]) -> bool:
         if self.evicted:
@@ -25,8 +42,10 @@ class SubscriberQueue:
         if len(self.queue) >= self.max_size:
             self.evicted = True
             self.queue.clear()
+            self._notify()
             return False
         self.queue.append(event)
+        self._notify()
         return True
 
     def drain(self) -> list[dict[str, Any]]:
@@ -136,3 +155,21 @@ class EventBroker:
 
 shared_cluster_bus = ClusterPubSubBus()
 default_event_broker = EventBroker(bus=shared_cluster_bus)
+
+
+def broadcast_new_incident(region: str, incident: dict[str, Any]) -> dict[str, Any]:
+    """Broadcast a NEW_INCIDENT event to region-subscribed WebSocket clients."""
+    channel = f"officer-feed:{(region or 'national').strip().lower()}"
+    return shared_cluster_bus.publish(
+        channel,
+        {"event_type": "NEW_INCIDENT", "region": region, "incident": incident},
+    )
+
+
+def broadcast_freeze_ack(region: str, ack_payload: dict[str, Any]) -> dict[str, Any]:
+    """Broadcast a FREEZE_ACK event to region-subscribed WebSocket clients."""
+    channel = f"officer-feed:{(region or 'national').strip().lower()}"
+    return shared_cluster_bus.publish(
+        channel,
+        {"event_type": "FREEZE_ACK", "region": region, "ack": ack_payload},
+    )

@@ -56,3 +56,39 @@ test('recalculates counts when incident priorities change', () => {
     low: 0,
   });
 });
+
+import {
+  calculateIncidentPriority,
+  DEFAULT_PRIORITY_MATRIX,
+} from './incidentPriorityStats.js';
+
+test('calculates priority from severity and urgency', () => {
+  assert.equal(calculateIncidentPriority('critical', 'low'), 'critical');
+  assert.equal(calculateIncidentPriority('high', 'medium'), 'high');
+  assert.equal(calculateIncidentPriority('medium', 'critical'), 'critical');
+  assert.equal(calculateIncidentPriority('low', 'low'), 'low');
+});
+
+test('supports a configurable priority matrix', () => {
+  const customMatrix = {
+    ...DEFAULT_PRIORITY_MATRIX,
+    low: {
+      ...DEFAULT_PRIORITY_MATRIX.low,
+      low: 'medium',
+    },
+  };
+
+  assert.equal(
+    calculateIncidentPriority('low', 'low', customMatrix),
+    'medium',
+  );
+});
+
+test('normalizes severity and urgency values', () => {
+  assert.equal(calculateIncidentPriority('HIGH', 'MEDIUM'), 'high');
+});
+
+test('returns null for invalid severity or urgency', () => {
+  assert.equal(calculateIncidentPriority('unknown', 'high'), null);
+  assert.equal(calculateIncidentPriority('high', 'unknown'), null);
+});

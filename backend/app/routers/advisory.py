@@ -12,6 +12,7 @@ from app.models import (
 )
 from app.services.emergency_broadcast import (
     default_broadcast_engine,
+    generate_vernacular_alert_card,
     TEMPLATES,
     SERVICE_AREAS_REGISTRY,
 )
@@ -88,6 +89,15 @@ def dispatch_advisory(advisory_id: str):
         return default_broadcast_engine.dispatch_broadcast(advisory_id)
     except PermissionError as e:
         raise HTTPException(status_code=403, detail=str(e))
+
+
+@router.post("/vernacular-card")
+def generate_vernacular_card_endpoint(payload: Dict[str, Any]):
+    """Generate a localized vernacular scam alert card with helpline 1930 and printable SVG."""
+    return generate_vernacular_alert_card(
+        scam_category=str(payload.get("scam_category", "digital_arrest")),
+        language_code=str(payload.get("language_code", "hi")),
+    )
 
 
 @router.patch("/{advisory_id}/status", response_model=AdvisoryResponse)

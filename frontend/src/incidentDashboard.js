@@ -20,6 +20,39 @@ export const SEVERITIES = ['critical', 'high', 'medium', 'low'];
 export const ACTIVE_STATUSES = ['new', 'triaged', 'in_progress', 'escalated'];
 export const STATUSES = [...ACTIVE_STATUSES, 'resolved'];
 
+export const INCIDENT_STATUS_TRANSITIONS = {
+  new: ['triaged', 'in_progress', 'escalated', 'resolved'],
+  triaged: ['in_progress', 'escalated', 'resolved'],
+  in_progress: ['triaged', 'escalated', 'resolved'],
+  escalated: ['in_progress', 'resolved'],
+  resolved: ['triaged', 'in_progress'],
+};
+
+export function validateIncidentStatusTransition(incident, changes = {}) {
+  if (!Object.hasOwn(changes, 'status')) return;
+
+  const current = incident.status;
+  const next = changes.status;
+
+  if (!STATUSES.includes(next)) {
+    throw new Error(`Invalid incident status: ${next}`);
+  }
+
+  if (next === current) return;
+
+  if (!INCIDENT_STATUS_TRANSITIONS[current]?.includes(next)) {
+    throw new Error(`Invalid status transition: ${current} -> ${next}`);
+  }
+
+  if (next === 'resolved' && !String(changes.resolution_notes || '').trim()) {
+    throw new Error('Resolution notes are required before resolving an incident.');
+  }
+
+  if (current === 'resolved' && !String(changes.reopen_reason || '').trim()) {
+    throw new Error('A reopening reason is required.');
+  }
+}
+
 export const REGIONS = ['North Zone', 'South Zone', 'East Zone', 'West Zone', 'Central Zone'];
 export const UNSPECIFIED_REGION = 'Unspecified';
 
@@ -78,6 +111,9 @@ export function createIncident({ category, description, region, report_id, linke
     updated_at: now,
     version: 1,
     notes: [],
+    sla_pause: null,
+    sla_history: [],
+    status_history: [],
   };
 }
 
@@ -87,6 +123,8 @@ export function createIncident({ category, description, region, report_id, linke
  * Empty strings clear `assigned_to` / `linked_account`.
  */
 export function applyIncidentUpdate(incident, changes, now) {
+  validateIncidentStatusTransition(incident, changes);
+
   const updated = { ...incident };
 
   if (changes.severity && changes.severity !== incident.severity) {
@@ -99,9 +137,26 @@ export function applyIncidentUpdate(incident, changes, now) {
   if (changes.linked_account != null) {
     updated.linked_account = changes.linked_account.trim().toUpperCase() || null;
   }
-  if (changes.status) {
+  if (changes.status && changes.status !== incident.status) {
+    const previousStatus = incident.status;
     updated.status = changes.status;
-    updated.resolved_at = changes.status === 'resolved' ? incident.resolved_at || now : null;
+    updated.resolved_at = changes.status === 'resolved'
+      ? incident.resolved_at || now
+      : null;
+
+    updated.status_history = [
+      ...(incident.status_history || []),
+      {
+        from: previousStatus,
+        to: changes.status,
+        timestamp: now,
+        reason: changes.status === 'resolved'
+          ? String(changes.resolution_notes).trim()
+          : previousStatus === 'resolved'
+            ? String(changes.reopen_reason).trim()
+            : '',
+      },
+    ];
   }
   if (changes.notes) {
     const note = String(changes.notes).trim();
@@ -214,6 +269,145 @@ export function computeCoverage(incidents, staffing) {
   });
 }
 
+// Total approved SLA pause time, including an ongoing pause.
+export function getIncidentSlaPausedDuration(incident, now) {
+  const history = incident.sla_history || [];
+  let pausedAt = null;
+  let total = 0;
+
+  for (const event of history) {
+    if (event.action === 'paused' && pausedAt == null) {
+      pausedAt = event.timestamp;
+    } else if (event.action === 'resumed' && pausedAt != null) {
+      total += Math.max(0, event.timestamp - pausedAt);
+      pausedAt = null;
+    }
+  }
+
+  if (pausedAt != null) {
+    total += Math.max(0, now - pausedAt);
+  }
+
+  return total;
+}
+
+export function pauseIncidentSla(incident, reason, now) {
+  const normalizedReason = String(reason || '').trim();
+
+  if (!normalizedReason) {
+    throw new Error('A reason is required to pause the incident SLA.');
+  }
+  if (!isActive(incident)) {
+    throw new Error('Only active incidents can have their SLA paused.');
+  }
+  if (incident.sla_pause) {
+    throw new Error('The incident SLA is already paused.');
+  }
+
+  return {
+    ...incident,
+    sla_pause: { started_at: now, reason: normalizedReason },
+    sla_history: [
+      ...(incident.sla_history || []),
+      { action: 'paused', timestamp: now, reason: normalizedReason },
+    ],
+  };
+}
+
+export function resumeIncidentSla(incident, now) {
+  if (!incident.sla_pause) {
+    throw new Error('The incident SLA is not currently paused.');
+  }
+
+  return {
+    ...incident,
+    sla_pause: null,
+    sla_history: [
+      ...(incident.sla_history || []),
+      {
+        action: 'resumed',
+        timestamp: now,
+        reason: incident.sla_pause.reason,
+      },
+    ],
+  };
+}
+
+export function summarizeOfficerWorkloads(incidents, officers, filters = {}) {
+  const { region, department } = filters;
+
+  return officers
+    .filter((officer) => {
+      if (region && officer.region !== region) return false;
+      if (department && officer.department !== department) return false;
+      return true;
+    })
+    .map((officer) => {
+      const officerId = officer.officer_id ?? officer.id ?? officer.uid;
+      const assigned = incidents.filter(
+        (incident) => incident.assigned_to === officerId
+      );
+
+      const pending = assigned.filter(
+        (incident) => ['new', 'triaged'].includes(incident.status)
+      );
+      const active = assigned.filter(
+        (incident) => ['in_progress', 'escalated'].includes(incident.status)
+      );
+      const resolved = assigned.filter(
+        (incident) => incident.status === 'resolved'
+      );
+
+      const workloadIncidents = assigned.filter(isActive);
+      const load = weightedLoad(workloadIncidents);
+      const capacity = CASE_CAPACITY_PER_OFFICER;
+      const loadRatio = load / capacity;
+
+      return {
+        ...officer,
+        officer_id: officerId,
+        assigned_count: assigned.length,
+        pending_count: pending.length,
+        active_count: active.length,
+        resolved_count: resolved.length,
+        weighted_load: load,
+        capacity,
+        load_ratio: loadRatio,
+        workload_status: coverageStatus(loadRatio),
+        is_high_workload: loadRatio >= LOAD_STRETCHED,
+      };
+    })
+    .sort((a, b) => b.load_ratio - a.load_ratio);
+}
+
+// Default time window for identifying reports that may describe the same incident.
+export const DUPLICATE_WINDOW_MINUTES = 60;
+
+/**
+ * Find reports that may describe the same incident.
+ * Matching requires the same category and region within the configured time window.
+ * Original incidents are never modified.
+ */
+export function findPotentialDuplicates(candidate, incidents, windowMinutes = DUPLICATE_WINDOW_MINUTES) {
+  if (!candidate || !Array.isArray(incidents)) return [];
+  if (!Number.isFinite(candidate.opened_at) || windowMinutes < 0) return [];
+
+  const windowMs = windowMinutes * MINUTE;
+
+  return incidents.filter((existing) => {
+    if (!existing || existing.id === candidate.id) return false;
+    if (existing.category !== candidate.category) return false;
+    if (existing.region !== candidate.region) return false;
+    if (!Number.isFinite(existing.opened_at)) return false;
+
+    return Math.abs(existing.opened_at - candidate.opened_at) <= windowMs;
+  }).map((existing) => ({
+    incident: existing,
+    time_difference_minutes: Math.abs(existing.opened_at - candidate.opened_at) / MINUTE,
+    match_reasons: ['category', 'region', 'reporting_time'],
+  }));
+}
+
 export function escalationReasons(incident, now) {
   if (!isActive(incident)) return [];
   const reasons = [];
@@ -227,7 +421,11 @@ export function escalationReasons(incident, now) {
 
   const target = RESPONSE_TARGET_MINUTES[incident.severity];
   if (target != null && incident.first_response_at == null) {
-    const waited = Math.floor((now - incident.opened_at) / MINUTE);
+    const elapsed = Math.max(
+      0,
+      now - incident.opened_at - getIncidentSlaPausedDuration(incident, now)
+    );
+    const waited = Math.floor(elapsed / MINUTE);
     if (waited > target) {
       reasons.push(`No response for ${formatDuration(waited)} (target ${formatDuration(target)})`);
     }
@@ -291,6 +489,68 @@ export function computeDemandTrend(incidents, regions, now, windowHours = 6) {
   });
 }
 
+/**
+ * Forecasts next-window incident demand using four completed historical windows.
+ * This is a lightweight baseline, not an automatic incident classifier.
+ */
+export function forecastIncidentDemand(incidents, regions, now, windowHours = 6) {
+  const windowMs = windowHours * HOUR;
+
+  return regions.map((region) => {
+    const historical = Array.from({ length: 4 }, (_, index) => {
+      const end = now - index * windowMs;
+      const start = end - windowMs;
+
+      return incidents.filter((incident) =>
+        incident.region === region &&
+        Number.isFinite(Number(incident.opened_at)) &&
+        incident.opened_at > start &&
+        incident.opened_at <= end
+      );
+    }).reverse();
+
+    const counts = historical.map((window) => window.length);
+    const total = counts.reduce((sum, count) => sum + count, 0);
+
+    const categoryTotals = {};
+    historical.flat().forEach((incident) => {
+      const category = incident.category || 'Uncategorized';
+      categoryTotals[category] = (categoryTotals[category] || 0) + 1;
+    });
+
+    if (total < 3) {
+      return {
+        region,
+        predicted: null,
+        confidence: 'insufficient_data',
+        historical_counts: counts,
+        category_totals: categoryTotals,
+        limitation: 'At least three historical incidents are required.',
+      };
+    }
+
+    const average = total / counts.length;
+    const variance = counts.reduce(
+      (sum, count) => sum + (count - average) ** 2, 0
+    ) / counts.length;
+    const coefficientOfVariation = average > 0
+      ? Math.sqrt(variance) / average
+      : 0;
+
+    return {
+      region,
+      predicted: Math.round(average * 10) / 10,
+      confidence: coefficientOfVariation <= 0.25
+        ? 'high'
+        : coefficientOfVariation <= 0.75
+          ? 'moderate'
+          : 'low',
+      historical_counts: counts,
+      category_totals: categoryTotals,
+      limitation: 'Estimate uses a four-window historical average; sudden changes may not be captured.',
+    };
+  });
+}
 export function filterIncidents(incidents, filters = {}, now = Date.now()) {
   const {
     region, severity, status, category, department,
@@ -342,6 +602,9 @@ export function getDashboardSnapshot(incidents, staffing, now) {
     generated_at: now,
     headline: {
       active: active.length,
+      pending: active.filter((i) => i.status === 'new').length,
+      escalated: active.filter((i) => i.status === 'escalated').length,
+      resolved: incidents.filter((i) => i.status === 'resolved' || i.resolved_at != null).length,
       critical: active.filter((i) => i.severity === 'critical').length,
       escalating: escalations.length,
       unassigned: active.filter((i) => !i.assigned_to).length,

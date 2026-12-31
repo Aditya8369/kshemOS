@@ -6,6 +6,8 @@ from __future__ import annotations
 import sys
 import unittest
 
+import pytest
+
 from app.services.scam_detection import (
     analyze_transcript,
     get_model_config,
@@ -16,6 +18,7 @@ from app.services.scam_detection import (
 from app.services.incidents import create_incident, reset
 
 
+@pytest.mark.usefixtures("isolated_incident_state")
 class TestCalibratedRiskModel(unittest.TestCase):
     def setUp(self):
         # Reset model config to default before each test

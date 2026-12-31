@@ -30,7 +30,7 @@ export default function UpiPayloadInspector() {
         if (API_BASE) {
             setLoading(true);
             try {
-                const res = await fetch(`${API_BASE}/api/upi/inspect`, {
+                const res = await fetch(`${API_BASE}/api/upi/inspect-intent`, {
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ payload: payloadInput }),
@@ -233,6 +233,57 @@ export default function UpiPayloadInspector() {
                                 ))}
                             </ul>
                         )}
+                    </div>
+
+                    {/* Red Warning Banner for Locked Amount or Personal Phone VPA */}
+                    {(result.is_amount_locked ||
+                        (result.fields?.am && Number(result.fields.am) > 0) ||
+                        result.is_personal_phone_vpa ||
+                        /^[6-9]\d{9}@/.test(String(result.fields?.pa || ""))) && (
+                        <div className="rounded-xl border-2 border-red-500/60 bg-red-950/40 p-4 text-xs text-red-200 space-y-1">
+                            <div className="font-bold uppercase tracking-wider text-red-300">
+                                ⚠ HIGH-RISK INTENT PARAMETER ALERT
+                            </div>
+                            {(result.is_amount_locked || (result.fields?.am && Number(result.fields.am) > 0)) && (
+                                <p>
+                                    <strong>Locked Pre-Filled Amount (am=₹{result.fields.am}):</strong> Approving this QR/deep-link will immediately debit ₹{result.fields.am} from your account.
+                                </p>
+                            )}
+                            {(result.is_personal_phone_vpa || /^[6-9]\d{9}@/.test(String(result.fields?.pa || ""))) && (
+                                <p>
+                                    <strong>Personal Phone VPA Detected ({result.fields?.pa}):</strong> Funds are routed to an unverified personal mobile number rather than a registered merchant.
+                                </p>
+                            )}
+                        </div>
+                    )}
+
+                    {/* Live UPI Intent Parameter Breakdown Table */}
+                    <div className="overflow-x-auto rounded-xl border border-slate-800">
+                        <table className="w-full border-collapse text-left text-xs">
+                            <thead>
+                                <tr className="border-b border-slate-800 bg-slate-950 text-[11px] uppercase text-slate-400">
+                                    <th className="p-2.5">Param</th>
+                                    <th className="p-2.5">Meaning</th>
+                                    <th className="p-2.5">Extracted Value</th>
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-800/80 bg-slate-950/60 font-mono">
+                                {[
+                                    ["pa", "Payee VPA Address", result.fields?.pa || "—"],
+                                    ["pn", "Payee Name", result.fields?.pn || "Not Provided"],
+                                    ["am", "Locked Amount", result.fields?.am ? `₹${result.fields.am}` : "Unlocked"],
+                                    ["cu", "Currency", result.fields?.cu || "INR"],
+                                    ["tn", "Transaction Note", result.fields?.tn || "None"],
+                                    ["mode", "Initiation Mode", result.fields?.mode || "Default"],
+                                ].map(([k, label, val]) => (
+                                    <tr key={k}>
+                                        <td className="p-2.5 font-bold text-cyan-300">{k}</td>
+                                        <td className="p-2.5 font-sans text-slate-400">{label}</td>
+                                        <td className="p-2.5 text-white">{val}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
                     </div>
                 </div>
             )}

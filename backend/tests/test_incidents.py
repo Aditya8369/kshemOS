@@ -16,7 +16,7 @@ DIGITAL_ARREST = (
 
 
 @pytest.fixture(autouse=True)
-def clean_store(monkeypatch):
+def clean_store(monkeypatch, isolated_incident_state):
     monkeypatch.setenv(
         "KSHEMOS_API_TOKENS",
         f'{{"{TOKEN}": "OFF-CMD-METRO"}}',
@@ -31,9 +31,7 @@ def clean_store(monkeypatch):
             "regions": ["North Zone", "East Zone", "Central Zone", "Unspecified"],
         } if officer_id == "OFF-CMD-METRO" else None,
     )
-    incidents.reset()
     yield
-    incidents.reset()
 
 def test_feed_starts_empty_with_zero_staffing():
     body = client.get("/api/incidents").json()
@@ -55,6 +53,14 @@ def test_created_incident_appears_in_feed_with_scored_severity():
     assert created["region"] == "East Zone"
     assert created["severity"] in ("high", "critical")
     assert created["first_response_at"] is None
+    assert created["response_target_ms"] > 0
+    assert created["resolution_target_ms"] > created["response_target_ms"]
+    assert created["response_due_at"] == (
+        created["opened_at"] + created["response_target_ms"]
+    )
+    assert created["resolution_due_at"] == (
+        created["opened_at"] + created["resolution_target_ms"]
+    )
 
     feed = client.get("/api/incidents").json()
     assert [i["id"] for i in feed["incidents"]] == [created["id"]]

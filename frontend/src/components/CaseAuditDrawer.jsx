@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import {
     appendLocalAuditEvent,
     buildLocalDossierExport,
     getLocalAuditBundle,
     verifyAuditChainLocally,
 } from "../auditVerifier";
+import { recordAuditEvent } from "../recordAuditEvent";
 
 const API_BASE = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
 
@@ -49,14 +50,21 @@ export default function CaseAuditDrawer({
         "Verified mule chain ACC-1002 -> ACC-1004; bank lien notice dispatched."
     );
     const [busy, setBusy] = useState(false);
+    const [actorFilter, setActorFilter] = useState("");
+    const [actionFilter, setActionFilter] = useState("");
+    const [resourceFilter, setResourceFilter] = useState("");
+    const [startDate, setStartDate] = useState("");
+    const [endDate, setEndDate] = useState("");
+    const [sortOrder, setSortOrder] = useState("newest");
+
+    const [saveError, setSaveError] = useState("");
     const [auditSearch, setAuditSearch] = useState("");
-    const [actionFilter, setActionFilter] = useState("all");
     const [roleFilter, setRoleFilter] = useState("all");
     const [dateFrom, setDateFrom] = useState("");
     const [dateTo, setDateTo] = useState("");
-    const [sortOrder, setSortOrder] = useState("newest");
     const [auditPage, setAuditPage] = useState(1);
     const AUDIT_PAGE_SIZE = 10;
+
 
     useEffect(() => {
         let active = true;
@@ -100,49 +108,26 @@ export default function CaseAuditDrawer({
         const lastState =
             bundle.entries[bundle.entries.length - 1]?.to_state || "open";
 
-        if (API_BASE) {
-            try {
-                const res = await fetch(
-                    `${API_BASE}/api/audit/${encodeURIComponent(cleanId)}/events`,
-                    {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            actor,
-                            actor_role: "officer",
-                            action,
-                            from_state: lastState,
-                            to_state: toState,
-                            metadata: { target_agency: targetAgency },
-                        }),
-                    }
-                );
-                if (res.ok) {
-                    const refreshed = await fetch(
-                        `${API_BASE}/api/audit/${encodeURIComponent(cleanId)}`
-                    );
-                    if (refreshed.ok) {
-                        setBundle(await refreshed.json());
-                        setEngineMode("backend");
-                        setBusy(false);
-                        return;
-                    }
-                }
-            } catch {
-                setEngineMode("local");
-            }
-        }
-
-        const updatedLocal = await appendLocalAuditEvent(cleanId, {
-            actor,
-            actor_role: "officer",
-            action,
-            from_state: lastState,
-            to_state: toState,
-            metadata: { target_agency: targetAgency },
+        setSaveError("");
+        const result = await recordAuditEvent({
+            apiBase: API_BASE,
+            incidentId: cleanId,
+            event: {
+                actor,
+                actor_role: "officer",
+                action,
+                from_state: lastState,
+                to_state: toState,
+                metadata: { target_agency: targetAgency },
+            },
+            appendLocal: appendLocalAuditEvent,
         });
-        setBundle(updatedLocal);
-        setEngineMode("local");
+        if (result.error) {
+            setSaveError(result.error);
+        } else {
+            setBundle(result.bundle);
+            setEngineMode(result.engineMode);
+        }
         setBusy(false);
     }
 
@@ -231,6 +216,52 @@ export default function CaseAuditDrawer({
         }
     }
 
+
+    function handleExportCSV() {
+        const columns = [
+            "sequence", "incident_id", "timestamp", "actor",
+            "actor_id", "actor_role", "action", "resource_type",
+            "from_state", "to_state", "metadata",
+            "previous_hash", "entry_hash",
+        ];
+
+        const escapeCSV = (value) => {
+            const text = typeof value === "object" && value !== null
+                ? JSON.stringify(value)
+                : String(value ?? "");
+            return `"${text.replace(/"/g, '""')}"`;
+        };
+
+        const rows = [
+            columns.join(","),
+            ...filteredEntries.map((entry) =>
+                columns.map((column) => {
+                    if (column === "resource_type") {
+                        return escapeCSV(
+                            entry.resource_type ??
+                            entry.resourceType ??
+                            entry.metadata?.resource_type ??
+                            entry.metadata?.resourceType ??
+                            entry.metadata?.resource ??
+                            entry.metadata?.entity_type ??
+                            ""
+                        );
+                    }
+                    return escapeCSV(entry[column]);
+                }).join(",")
+            ),
+        ];
+
+        const cleanId = String(incidentId || "INC-4082")
+            .trim().toUpperCase();
+
+        triggerDownload(
+            "\uFEFF" + rows.join("\r\n"),
+            `${cleanId}-filtered-audit-logs.csv`,
+            "text/csv;charset=utf-8;"
+        );
+    }
+
     const isValid = bundle.verification?.is_valid;
 
     const actionTypes = [...new Set(bundle.entries.map((entry) => entry.action).filter(Boolean))];
@@ -308,7 +339,10 @@ export default function CaseAuditDrawer({
                         <input
                             type="text"
                             value={incidentId}
-                            onChange={(e) => setIncidentId(e.target.value)}
+                            onChange={(e) => {
+                                setIncidentId(e.target.value);
+                                setSaveError("");
+                            }}
                             className="w-32 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 font-mono text-xs text-white"
                         />
                     </div>
@@ -356,7 +390,86 @@ export default function CaseAuditDrawer({
                         )}
                     </div>
 
-                    <div className="mb-3 space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                                        <div className="grid grid-cols-1 gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3 sm:grid-cols-2">
+                        <input
+                            type="text"
+                            value={actorFilter}
+                            onChange={(e) => setActorFilter(e.target.value)}
+                            placeholder="Filter by actor ID"
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                        />
+
+                        <select
+                            value={actionFilter}
+                            onChange={(e) => setActionFilter(e.target.value)}
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                        >
+                            <option value="">All action types</option>
+                            {[...new Set(bundle.entries.map((entry) => entry.action).filter(Boolean))]
+                                .sort()
+                                .map((value) => (
+                                    <option key={value} value={value}>{value}</option>
+                                ))}
+                        </select>
+
+                        <input
+                            type="text"
+                            value={resourceFilter}
+                            onChange={(e) => setResourceFilter(e.target.value)}
+                            placeholder="Filter by resource type"
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                        />
+
+                        <select
+                            value={sortOrder}
+                            onChange={(e) => setSortOrder(e.target.value)}
+                            className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                        >
+                            <option value="newest">Newest first</option>
+                            <option value="oldest">Oldest first</option>
+                        </select>
+
+                        <label className="text-[11px] text-slate-400">
+                            Start date
+                            <input type="date" value={startDate}
+                                onChange={(e) => setStartDate(e.target.value)}
+                                className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                        </label>
+
+                        <label className="text-[11px] text-slate-400">
+                            End date
+                            <input type="date" value={endDate}
+                                onChange={(e) => setEndDate(e.target.value)}
+                                className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white" />
+                        </label>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 sm:col-span-2">
+                            <span className="text-xs text-slate-400">
+                                Showing {filteredEntries.length} of {bundle.entries.length} entries
+                            </span>
+                            <div className="flex gap-2">
+                                <button type="button"
+                                    onClick={() => {
+                                        setActorFilter("");
+                                        setActionFilter("");
+                                        setResourceFilter("");
+                                        setStartDate("");
+                                        setEndDate("");
+                                        setSortOrder("newest");
+                                    }}
+                                    className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 hover:bg-slate-800">
+                                    Clear filters
+                                </button>
+                                <button type="button"
+                                    onClick={handleExportCSV}
+                                    disabled={filteredEntries.length === 0}
+                                    className="rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-40">
+                                    Export filtered CSV
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+<div className="mb-3 space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
                         <input
                             type="search"
                             value={auditSearch}
@@ -450,6 +563,7 @@ export default function CaseAuditDrawer({
 
                     <ol className="space-y-2.5">
                         {paginatedEntries.map((entry) => (
+
                             <li
                                 key={entry.sequence}
                                 className="rounded-xl border border-slate-800 bg-slate-950/90 p-3.5 text-xs"
@@ -465,10 +579,15 @@ export default function CaseAuditDrawer({
                                 <div className="mt-1 text-slate-200">
                                     <strong>{entry.actor}</strong> ({entry.actor_role}) •{" "}
                                     <span className="font-mono text-slate-300">
-                                        {entry.from_state} → {entry.to_state}
+                                        {entry.from_state} â†’ {entry.to_state}
                                     </span>
                                 </div>
-                                {entry.metadata && Object.keys(entry.metadata).length > 0 && (
+                                {entry.metadata?.target_agency && (
+                                    <div className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-1 text-[11px] text-cyan-200">
+                                        <span className="font-semibold">Receiving Agency:</span>
+                                        <span>{entry.metadata.target_agency}</span>
+                                    </div>
+                                )}                                {entry.metadata && Object.keys(entry.metadata).length > 0 && (
                                     <div className="mt-1.5 rounded bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-300">
                                         {JSON.stringify(entry.metadata)}
                                     </div>
@@ -482,6 +601,12 @@ export default function CaseAuditDrawer({
                             </li>
                         ))}
                     </ol>
+                    {filteredEntries.length === 0 && (
+                        <p className="rounded-lg border border-slate-800 bg-slate-950 p-4 text-center text-xs text-slate-400">
+                            No audit entries match the selected filters.
+                        </p>
+                    )}
+
 
                     {filteredEntries.length === 0 && (
                         <p className="rounded-lg border border-slate-800 p-4 text-center text-xs text-slate-400">
@@ -508,6 +633,7 @@ export default function CaseAuditDrawer({
                             Next
                         </button>
                     </div>
+
                 </div>
 
                 <form
@@ -540,6 +666,27 @@ export default function CaseAuditDrawer({
                             className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 font-mono text-xs text-white"
                         />
                     </div>
+                    <div>
+                        <label className="mb-1 block text-xs font-semibold text-slate-400">
+                            Receiving Agency
+                        </label>
+                        <input
+                            type="text"
+                            value={targetAgency}
+                            onChange={(e) => setTargetAgency(e.target.value)}
+                            placeholder="Receiving Agency / Nodal Unit"
+                            required
+                            aria-label="Receiving agency"
+                            className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
+                        />
+                    </div>
+
+                    {saveError && (
+                        <p role="alert" className="text-xs text-red-300">
+                            {saveError}
+                        </p>
+                    )}
+
                     <div className="flex justify-end">
                         <button
                             type="submit"
@@ -555,13 +702,7 @@ export default function CaseAuditDrawer({
                     <div className="text-xs font-bold uppercase tracking-wider text-slate-300">
                         Export Verifiable Inter-Agency Dossier
                     </div>
-                    <input
-                        type="text"
-                        value={targetAgency}
-                        onChange={(e) => setTargetAgency(e.target.value)}
-                        placeholder="Receiving Agency / Nodal Unit"
-                        className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white"
-                    />
+                    
                     <textarea
                         rows={2}
                         value={caseNotes}

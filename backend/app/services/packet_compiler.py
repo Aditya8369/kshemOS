@@ -288,3 +288,39 @@ def compile_1930_complaint_packet(
         "packet": packet,
         "html": _render_packet_html(packet),
     }
+
+
+def compile_i4c_packet_with_evidence(
+    complainant_name: str,
+    mobile: str,
+    state: str,
+    district: str,
+    scam_category: str,
+    suspect_contact: str,
+    narrative: str,
+    transfers: list[dict],
+    evidence_hashes: list[str] | None = None,
+) -> dict:
+    """
+    Aggregate incident narrative, transaction UTRs, and linked evidence SHA-256
+    hashes into a structured I4C / NCRB 1930 complaint schema with downloadable
+    JSON and printable HTML/PDF.
+    """
+    base = compile_1930_complaint_packet(
+        complainant_name=complainant_name,
+        mobile=mobile,
+        state=state,
+        district=district,
+        scam_category=scam_category,
+        suspect_contact=suspect_contact,
+        narrative=narrative,
+        transfers=transfers,
+    )
+    packet = base["packet"]
+    packet["i4c_schema_version"] = "I4C-NCRB-1930-v2.0"
+    packet["linked_evidence_hashes"] = evidence_hashes or []
+    packet["completeness_score_pct"] = 100 if (narrative and transfers and evidence_hashes) else 80 if (narrative and transfers) else 50
+    return {
+        "packet": packet,
+        "html": base["html"],
+    }

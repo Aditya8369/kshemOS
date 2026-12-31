@@ -3,9 +3,18 @@ import { Loader2, CheckCircle2 } from 'lucide-react';
 
 import RiskGauge from './RiskGauge';
 import { validateCitizenReport } from '../citizenReportValidation.js';
+import {
+  formatReportReceiptText,
+  getReportReceiptFilename,
+} from '../reportReceiptFormatter.js';
+import {
+  clearScamCheckHistory,
+  loadScamCheckHistory,
+  recordScamCheckSummary,
+} from '../scamCheckHistory.js';
 
 import { REGIONS } from '../incidentDashboard';
-import { loadJson, saveJson } from '../secureDraftStore.js';
+import { loadJson, saveJson, deleteJson } from '../secureDraftStore.js';
 
 import {
   analyzeScamTranscript,
@@ -79,6 +88,7 @@ function ScamCheck() {
   const [transcript, setTranscript] = useState(SAMPLE_TRANSCRIPT);
   const [claim, setClaim] = useState('CBI officer');
   const [result, setResult] = useState(null);
+  const [checkHistory, setCheckHistory] = useState(() => loadScamCheckHistory());
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
@@ -107,6 +117,8 @@ function ScamCheck() {
       });
 
       setResult(res);
+      setCheckHistory((prev) => recordScamCheckSummary(prev, res, claim));
+      await deleteJson(INCIDENT_DRAFT_KEY);
     } catch (e) {
       setError(e.message || 'Unable to analyze this call.');
     } finally {
@@ -253,6 +265,45 @@ function ScamCheck() {
           </div>
         </div>
       )}
+
+      {checkHistory.length > 0 && (
+        <details className="mt-4 rounded-xl border border-[var(--paper-line)] bg-[var(--paper)] p-3 text-xs">
+          <summary className="cursor-pointer font-semibold text-[var(--ink)]">
+            Recent checks ({checkHistory.length})
+          </summary>
+          <div className="mt-2 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[var(--ink-text)]/70">
+              <span>Stored locally in this browser (scores only — never transcripts or personal details).</span>
+              <button
+                type="button"
+                onClick={() => setCheckHistory(clearScamCheckHistory())}
+                className="rounded-lg border border-[var(--paper-line)] bg-white px-2.5 py-1 font-semibold text-[var(--alert)] hover:bg-red-50"
+              >
+                Clear history
+              </button>
+            </div>
+            <ul className="space-y-1.5">
+              {checkHistory.map((entry) => (
+                <li
+                  key={entry.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--paper-line)] bg-white px-3 py-2"
+                >
+                  <span className="font-semibold text-[var(--ink)]">{entry.claimLabel}</span>
+                  <span className="font-mono uppercase text-[var(--saffron)]">
+                    {entry.riskScore}/100 ({entry.riskBand})
+                  </span>
+                  <span className="text-[var(--ink-text)]/60">
+                    {entry.matchedCount} signals
+                  </span>
+                  <span className="text-[var(--ink-text)]/50">
+                    {new Date(entry.checkedAt).toLocaleString()}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
+      )}
     </SectionCard>
   );
 }
@@ -285,6 +336,7 @@ function CurrencyScanner() {
     setPreview(URL.createObjectURL(f));
     setResult(null);
     setError(null);
+    e.target.value = "";
   }
 
   async function run() {
@@ -296,6 +348,7 @@ function CurrencyScanner() {
     try {
       const res = await scanCurrencyImage(file);
       setResult(res);
+      await deleteJson(INCIDENT_DRAFT_KEY);
     } catch (e) {
       setError(e.message || 'Unable to scan this image.');
     } finally {
@@ -329,7 +382,7 @@ function CurrencyScanner() {
 
           <input
             type="file"
-            accept="image/*"
+            accept="image/jpeg,image/png,image/webp"
             aria-label="Upload currency note image to scan"
             className="hidden"
             onChange={onFile}
@@ -373,6 +426,21 @@ function CurrencyScanner() {
                 {(result.verdict || 'unknown').replace(/_/g, ' ')}
               </div>
 
+              {(result.analysis_status === 'insufficient_image_quality' || result.quality_status === 'needs_retake') && (
+                <div role="alert" className="rounded-lg border border-[var(--caution)] p-3 space-y-2">
+                  <p className="font-semibold">Image quality insufficient — please recapture</p>
+                  <p>This image cannot support a reliable assessment. No authenticity determination was made.</p>
+                  <ol className="list-decimal pl-5 space-y-1">
+                    {(result.recapture_guidance?.length ? result.recapture_guidance : [
+                      'Use even lighting, keep the camera steady, and include the entire note.',
+                    ]).map((step) => <li key={step}>{step}</li>)}
+                  </ol>
+                  <label className="inline-flex cursor-pointer rounded-lg bg-[var(--ink)] px-4 py-2 text-white font-semibold focus-within:ring-2 focus-within:ring-[var(--saffron)]">
+                    Take or choose another photo
+                    <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" className="sr-only" aria-label="Recapture currency note image" onChange={onFile} />
+                  </label>
+                </div>
+              )}
               <div>
                 <p className="font-semibold text-[var(--ink)]">
                   Image quality:{' '}
@@ -516,6 +584,8 @@ function Assistant() {
   );
 }
 
+const INCIDENT_DRAFT_KEY = 'kshemos.citizen-incident-draft.v1';
+
 function ReportForm({ addReport }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -530,8 +600,68 @@ function ReportForm({ addReport }) {
   const [emailStatus, setEmailStatus] = useState(null);
   const [referenceStatus, setReferenceStatus] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
+  const [draftReady, setDraftReady] = useState(false);
 
+  useEffect(() => {
+    let active = true;
+
+    loadJson(INCIDENT_DRAFT_KEY, null).then((draft) => {
+      if (!active) return;
+
+      if (draft && typeof draft === 'object' && !Array.isArray(draft)) {
+        const valid = typeof draft.name === 'string'
+          && typeof draft.email === 'string'
+          && typeof draft.description === 'string'
+          && typeof draft.region === 'string'
+          && ['scam_call', 'counterfeit', 'fraud_tx', 'other'].includes(draft.category);
+
+        if (valid) {
+          setName(draft.name.slice(0, 100));
+          setEmail(draft.email.slice(0, 254));
+          setEmailConsent(draft.emailConsent === true);
+          setCategory(draft.category);
+          setDescription(draft.description.slice(0, 2000));
+          setRegion(REGIONS.includes(draft.region) ? draft.region : '');
+        } else {
+          deleteJson(INCIDENT_DRAFT_KEY);
+        }
+      }
+
+      setDraftReady(true);
+    }).catch(() => {
+      if (active) setDraftReady(true);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!draftReady || result) return undefined;
+
+    const hasContent = name || email || description || region;
+
+    const timer = setTimeout(() => {
+      if (hasContent) {
+        saveJson(INCIDENT_DRAFT_KEY, {
+          name,
+          email,
+          emailConsent,
+          category,
+          description,
+          region,
+          updatedAt: Date.now(),
+        });
+      } else {
+        deleteJson(INCIDENT_DRAFT_KEY);
+      }
+    }, 500);
+
+    return () => clearTimeout(timer);
+  }, [draftReady, name, email, emailConsent, category, description, region, result]);
   function resetForm() {
+    deleteJson(INCIDENT_DRAFT_KEY);
     setName('');
     setEmail('');
     setEmailConsent(false);
@@ -568,6 +698,7 @@ function ReportForm({ addReport }) {
     try {
       const res = await submitCitizenReport({ reporter_name: name, language, category, description, region });
       setResult(res);
+      await deleteJson(INCIDENT_DRAFT_KEY);
       const receipt = {
         trackingToken: res.trackingToken,
         report_id: res.report_id,
@@ -630,6 +761,29 @@ function ReportForm({ addReport }) {
     URL.revokeObjectURL(url);
   }
 
+  async function copyReportSummary() {
+    const summary = formatReportReceiptText(result, { region, category });
+    if (!summary) return;
+    try {
+      await navigator.clipboard.writeText(summary);
+      setReferenceStatus('Copied!');
+    } catch {
+      setReferenceStatus('Unable to copy summary. Please select and copy it manually.');
+    }
+  }
+
+  function downloadReportSummary() {
+    const summary = formatReportReceiptText(result, { region, category });
+    if (!summary) return;
+    const file = new Blob([summary], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = getReportReceiptFilename(result?.report_id);
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
   return (
     <SectionCard eyebrow="Zero-Click Reporting" title="File a report">
       <div className="grid sm:grid-cols-2 gap-3 mb-2">
@@ -660,6 +814,17 @@ function ReportForm({ addReport }) {
       <textarea disabled={loading} className="w-full h-20 rounded-lg border border-[var(--paper-line)] p-3 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] disabled:opacity-50 disabled:cursor-not-allowed" placeholder="What happened?" aria-label="Describe what happened" aria-invalid={Boolean(fieldErrors.description)} minLength={20} maxLength={2000} value={description} onChange={(e) => { setDescription(e.target.value); setFieldErrors((prev) => ({ ...prev, description: "" })); }} />{fieldErrors.description && <p role="alert" className="text-xs text-red-600 mt-1">{fieldErrors.description}</p>}
 
       
+      <button
+        type="button"
+        onClick={() => {
+          deleteJson(INCIDENT_DRAFT_KEY);
+          resetForm();
+        }}
+        disabled={loading}
+        className="mt-2 ml-2 text-xs font-semibold text-[var(--alert)] hover:underline disabled:opacity-50"
+      >
+        Discard saved draft
+      </button>
      <button type="button" onClick={submit} disabled={loading} aria-busy={loading} aria-label={loading ? 'Submitting citizen report...' : 'Submit citizen report'} className="mt-2 bg-[var(--saffron)] hover:opacity-90 text-white rounded-full px-5 py-2.5 text-sm font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer min-h-[44px] inline-flex items-center justify-center gap-2 focus-visible:ring-2 focus-visible:ring-[var(--ink)] transition-all">
         {loading ? <><Loader2 className="w-4 h-4 animate-spin text-white" aria-hidden="true" /><span>Submitting…</span></> : <span>Submit report</span>}
       </button>
@@ -684,6 +849,8 @@ function ReportForm({ addReport }) {
           {result.report_id && <div className="flex flex-wrap gap-2">
             <button type="button" onClick={copyReportReference} className="rounded-lg border border-green-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-green-100">Copy reference</button>
             <button type="button" onClick={downloadReportReference} className="rounded-lg border border-green-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-green-100">Download reference</button>
+            <button type="button" onClick={copyReportSummary} className="rounded-lg border border-green-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-green-100">Copy summary</button>
+            <button type="button" onClick={downloadReportSummary} className="rounded-lg border border-green-300 bg-white px-3 py-1.5 text-xs font-semibold hover:bg-green-100">Download .txt</button>
           </div>}
           {referenceStatus && <p className="text-xs text-[var(--safe)] font-semibold">{referenceStatus}</p>}
           <p className="text-sm">{result.acknowledgement}</p>

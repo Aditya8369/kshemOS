@@ -143,3 +143,18 @@ def get_joint_taskforce_workspace(taskforce_id: str):
 def evaluate_dynamic_rebalancing():
     return mutual_aid_service.evaluate_dynamic_rebalancing()
 
+
+@router.get("/requests")
+def list_interstate_mutual_aid_requests():
+    """List inter-state mutual aid requests with SLA tracking and state-wise nodal contacts."""
+    return mutual_aid_service.list_interstate_requests()
+
+
+@router.post("/requests/{req_id}/ack")
+def acknowledge_interstate_mutual_aid_request(req_id: str, status: str = Query("ACKNOWLEDGED")):
+    """Transition an inter-state mutual aid request status (ACKNOWLEDGED, EVIDENCE_SHARED, CLOSED)."""
+    try:
+        return mutual_aid_service.acknowledge_interstate_request(req_id=req_id, next_status=status)
+    except ValueError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+

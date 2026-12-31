@@ -2,7 +2,14 @@
 
 from __future__ import annotations
 
+import copy
+from collections import deque
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import wraps
+import hashlib
+from threading import RLock
+from typing import Any, Callable, Iterator, ParamSpec, TypeVar
 
 import networkx as nx
 
@@ -16,6 +23,10 @@ from app.services.graph_store import create_graph_store
 
 _graph: nx.Graph | None = None
 _graph_store = None
+_graph_lock = RLock()
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 HARVESTED_HONEYPOT_ACCOUNTS: set[str] = set()
 
@@ -23,11 +34,28 @@ HARVESTED_HONEYPOT_ACCOUNTS: set[str] = set()
 def _get_store():
     """Return the configured graph adapter."""
     global _graph_store
-
     if _graph_store is None:
         _graph_store = create_graph_store()
-
     return _graph_store
+
+
+def graph_mutation(operation: Callable[_P, _R]) -> Callable[_P, _R]:
+    """Serialize an intentional shared-graph mutation with snapshot creation."""
+
+    @wraps(operation)
+    def synchronized_operation(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with _graph_lock:
+            return operation(*args, **kwargs)
+
+    return synchronized_operation
+
+
+@contextmanager
+def mutate_graph() -> Iterator[nx.Graph]:
+    """Yield the live graph while holding its mutation lock."""
+
+    with _graph_lock:
+        yield get_mutable_graph()
 
 
 def _build_graph() -> nx.Graph:
@@ -45,34 +73,252 @@ def _build_graph() -> nx.Graph:
     return store.load_graph()
 
 
-def get_graph() -> nx.Graph:
-    """Return a NetworkX-compatible graph snapshot."""
+def get_mutable_graph() -> nx.Graph:
+    """Return the shared graph for code already inside a mutation boundary."""
 
     global _graph
 
-    if _graph is None:
-        _graph = _build_graph()
+    with _graph_lock:
+        if _graph is None:
+            _graph = _build_graph()
 
-        for account in _graph.nodes:
-            node = _graph.nodes[account]
+            for account in _graph.nodes:
+                node = _graph.nodes[account]
 
-            if node.get("harvested"):
-                HARVESTED_HONEYPOT_ACCOUNTS.add(account)
+                if node.get("harvested"):
+                    HARVESTED_HONEYPOT_ACCOUNTS.add(account)
 
-            if node.get("flagged"):
-                FLAGGED_ACCOUNTS.add(account)
+                if node.get("flagged"):
+                    FLAGGED_ACCOUNTS.add(account)
 
-            if node.get("known_mule"):
-                KNOWN_MULE_ACCOUNTS.add(account)
+                if node.get("known_mule"):
+                    KNOWN_MULE_ACCOUNTS.add(account)
 
-    return _graph
+        return _graph
 
 
+def get_graph_snapshot() -> nx.Graph:
+    """Return an isolated deep copy for read-only graph queries."""
+
+    with _graph_lock:
+        return copy.deepcopy(get_mutable_graph())
+
+
+def get_graph() -> nx.Graph:
+    """Return an isolated graph copy; use mutate_graph() for shared mutations."""
+
+    return get_graph_snapshot()
+
+
+def get_neighborhood_subgraph(
+    graph: nx.Graph,
+    account_id: str,
+    max_depth: int = 2,
+    max_nodes: int = 100,
+) -> tuple[nx.Graph, bool]:
+    """Extract a bounded BFS neighborhood subgraph around account_id."""
+    if account_id not in graph or max_depth < 0 or max_nodes < 1:
+        return nx.Graph(), False
+
+    visited: set[str] = {account_id}
+    queue: deque[tuple[str, int]] = deque([(account_id, 0)])
+    truncated = False
+
+    while queue:
+        current, depth = queue.popleft()
+        if depth >= max_depth:
+            continue
+        for neighbor in sorted(graph.neighbors(current)):
+            if neighbor not in visited:
+                if len(visited) >= max_nodes:
+                    truncated = True
+                    break
+                visited.add(neighbor)
+                queue.append((neighbor, depth + 1))
+        if truncated:
+            break
+
+    return graph.subgraph(visited).copy(), truncated
+
+
+def _canonicalize_cycle(cycle: list[str]) -> tuple[str, ...]:
+    """Rotate and orient an undirected cycle to its lexicographically smallest form."""
+    if len(cycle) <= 1:
+        return tuple(cycle)
+    min_idx = min(range(len(cycle)), key=lambda i: cycle[i])
+    fwd = cycle[min_idx:] + cycle[:min_idx]
+    rev = [fwd[0]] + list(reversed(fwd[1:]))
+    return tuple(fwd if fwd <= rev else rev)
+
+
+def detect_bounded_cycles(
+    subgraph: nx.Graph,
+    max_depth: int = 4,
+    max_cycles: int = 50,
+) -> tuple[list[dict], bool]:
+    """Detect bounded simple cycles in an undirected subgraph using cycle_basis."""
+    if subgraph.number_of_nodes() == 0:
+        return [], False
+
+    seen: set[tuple[str, ...]] = set()
+    raw_cycles: list[tuple[str, ...]] = []
+
+    for node in sorted(subgraph.nodes):
+        if subgraph.has_edge(node, node):
+            seen.add((node,))
+            raw_cycles.append((node,))
+
+    for basis_cycle in nx.cycle_basis(subgraph):
+        if len(basis_cycle) <= max_depth:
+            canon = _canonicalize_cycle(basis_cycle)
+            if canon not in seen:
+                seen.add(canon)
+                raw_cycles.append(canon)
+
+    raw_cycles.sort(key=lambda c: (len(c), c))
+    truncated = len(raw_cycles) > max_cycles
+    bounded = raw_cycles[:max_cycles]
+
+    results: list[dict] = []
+    for canon in bounded:
+        accounts = list(canon)
+        relationships: list[dict] = []
+        for idx, u in enumerate(accounts):
+            v = accounts[(idx + 1) % len(accounts)]
+            edge_data = subgraph.get_edge_data(u, v) or {}
+            relationships.append(
+                {
+                    "source": u,
+                    "target": v,
+                    "relationship_type": edge_data.get("relationship_type", "connected"),
+                    "edge_id": edge_data.get("edge_id", ""),
+                }
+            )
+        cycle_id = "CYC-" + hashlib.sha256("|".join(accounts).encode("utf-8")).hexdigest()[:12]
+        results.append(
+            {
+                "cycle_id": cycle_id,
+                "accounts": accounts,
+                "relationships": relationships,
+                "length": len(accounts),
+                "within_depth": True,
+                "classification": "structural_cycle",
+            }
+        )
+
+    return results, truncated
+
+
+def compute_hub_centrality(subgraph: nx.Graph) -> list[dict]:
+    """Compute bounded normalized degree centrality with deterministic tie-breaking."""
+    n = subgraph.number_of_nodes()
+    if n == 0:
+        return []
+    centrality_map = nx.degree_centrality(subgraph) if n > 1 else {next(iter(subgraph.nodes)): 0.0}
+    entries = [
+        {
+            "account_id": node,
+            "degree": int(subgraph.degree(node)),
+            "normalized_centrality": round(float(centrality_map.get(node, 0.0)), 6),
+        }
+        for node in subgraph.nodes
+    ]
+    entries.sort(key=lambda item: (-item["normalized_centrality"], -item["degree"], item["account_id"]))
+    return entries
+
+
+def get_neighborhood_diagnostics(
+    account_id: str,
+    max_depth: int = 2,
+    max_nodes: int = 100,
+    max_cycles: int = 50,
+    graph: nx.Graph | None = None,
+) -> dict:
+    """Return bounded cycle-detection and hub-centrality diagnostics for an account neighborhood."""
+    target_graph = graph if graph is not None else get_graph_snapshot()
+    account_found = account_id in target_graph
+    subgraph, graph_truncated = get_neighborhood_subgraph(
+        target_graph, account_id, max_depth=max_depth, max_nodes=max_nodes
+    )
+    cycles, cycles_truncated = detect_bounded_cycles(
+        subgraph, max_depth=max(3, max_depth + 2), max_cycles=max_cycles
+    )
+    hub_centrality = compute_hub_centrality(subgraph)
+    return {
+        "root_account": account_id,
+        "account_found": account_found,
+        "max_depth": max_depth,
+        "node_count": subgraph.number_of_nodes(),
+        "edge_count": subgraph.number_of_edges(),
+        "truncated": graph_truncated or cycles_truncated,
+        "cycles": cycles,
+        "cycles_truncated": cycles_truncated,
+        "hub_centrality": hub_centrality,
+    }
+
+
+def export_deterministic_subgraph(
+    account_id: str,
+    max_depth: int = 2,
+    max_nodes: int = 100,
+    max_cycles: int = 50,
+    graph: nx.Graph | None = None,
+) -> dict:
+    """Export a canonically sorted, deterministic JSON-ready subgraph with diagnostics."""
+    target_graph = graph if graph is not None else get_graph_snapshot()
+    account_found = account_id in target_graph
+    subgraph, graph_truncated = get_neighborhood_subgraph(
+        target_graph, account_id, max_depth=max_depth, max_nodes=max_nodes
+    )
+    cycles, cycles_truncated = detect_bounded_cycles(
+        subgraph, max_depth=max(3, max_depth + 2), max_cycles=max_cycles
+    )
+    hub_centrality = compute_hub_centrality(subgraph)
+
+    nodes = [
+        {
+            "id": node_id,
+            "flagged": bool(subgraph.nodes[node_id].get("flagged", False)),
+            "known_mule": bool(subgraph.nodes[node_id].get("known_mule", False)),
+        }
+        for node_id in sorted(subgraph.nodes)
+    ]
+
+    edges = []
+    for u, v, data in subgraph.edges(data=True):
+        src, dst = (u, v) if u <= v else (v, u)
+        edges.append(
+            {
+                "source": src,
+                "target": dst,
+                "relationship_type": data.get("relationship_type", "connected"),
+                "edge_id": data.get("edge_id", ""),
+            }
+        )
+    edges.sort(key=lambda e: (e["source"], e["target"], e["relationship_type"], e["edge_id"]))
+
+    return {
+        "schema_version": "1.0",
+        "root_account": account_id,
+        "account_found": account_found,
+        "max_depth": max_depth,
+        "truncated": graph_truncated or cycles_truncated,
+        "nodes": nodes,
+        "edges": edges,
+        "diagnostics": {
+            "cycles": cycles,
+            "cycles_truncated": cycles_truncated,
+            "hub_centrality": hub_centrality,
+        },
+    }
+
+
+@graph_mutation
 def seed_default_graph() -> nx.Graph:
     """Reset and re-seed the default fraud graph."""
     global _graph
     _graph = None
-    return get_graph()
+    return get_graph_snapshot()
 
 
 def _public_provenance(value: Any) -> str:
@@ -157,6 +403,7 @@ def _get_explainable_paths(
     )
 
 
+@graph_mutation
 def inject_harvested_mule_account(
     account_id: str,
     connected_to: str = "ACC-1002",
@@ -164,7 +411,7 @@ def inject_harvested_mule_account(
 ) -> dict:
     """Persist an account harvested by the AI Telephony Honeypot."""
 
-    graph = get_graph()
+    graph = get_mutable_graph()
     store = _get_store()
 
     HARVESTED_HONEYPOT_ACCOUNTS.add(account_id)
@@ -233,7 +480,10 @@ def inject_harvested_mule_account(
 def get_ring_info(account_id: str) -> dict:
     """Return fraud-ring information with explainable relationships."""
 
-    graph = get_graph()
+    with _graph_lock:
+        graph = copy.deepcopy(get_mutable_graph())
+        is_known_mule = account_id in KNOWN_MULE_ACCOUNTS
+        harvested_by_honeypot = account_id in HARVESTED_HONEYPOT_ACCOUNTS
 
     if account_id not in graph:
         return {
@@ -280,10 +530,10 @@ def get_ring_info(account_id: str) -> dict:
     if flagged_neighbor:
         base += 0.3
 
-    if account_id in KNOWN_MULE_ACCOUNTS:
+    if is_known_mule:
         base += 0.2
 
-    if account_id in HARVESTED_HONEYPOT_ACCOUNTS:
+    if harvested_by_honeypot:
         base = max(base, 0.96)
 
     mule_probability = round(min(1.0, base), 2)
@@ -308,12 +558,11 @@ def get_ring_info(account_id: str) -> dict:
         "shared_signals": shared_signals,
         "edges": edges,
         "paths": paths,
-        "harvested_by_honeypot": (
-            account_id in HARVESTED_HONEYPOT_ACCOUNTS
-        ),
+        "harvested_by_honeypot": harvested_by_honeypot,
     }
 
 
+@graph_mutation
 def link_voiceprint_cluster_to_fraud_graph(
     cluster_id: str,
     speaker_alias: str,
@@ -328,7 +577,7 @@ def link_voiceprint_cluster_to_fraud_graph(
     linking disparate phone numbers, bank accounts, and geographic locations
     associated with a confirmed SAME_CALLER_SYNDICATE_OPERATOR.
     """
-    graph = get_graph()
+    graph = get_mutable_graph()
     store = _get_store()
     now_iso = datetime.now(timezone.utc).isoformat()
 

@@ -686,6 +686,14 @@ export default function MoneyTrailVisualizerView() {
                           Resting
                         </span>
                       )}
+                                {node.detected_archetypes?.includes('SMURFING_BURST') && (
+  <span
+    title="Smurfing Burst: 5+ micro-deposits (< ₹50,000) within 15m before outward sweep"
+    className="inline-block mb-1 mr-1 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40"
+  >
+    ⚡ BURST
+  </span>
+)}
                       <div className="text-xs font-semibold text-white truncate">{node.account_id}</div>
                       <div className="text-[11px] text-[var(--mist)]">{node.bank_name}</div>
                       <div className="flex items-center justify-between mt-1 text-[11px] font-mono">
@@ -721,6 +729,14 @@ export default function MoneyTrailVisualizerView() {
                           HUB BOTTLENECK ({node.mule_hub_score}%)
                         </div>
                       )}
+                                {node.detected_archetypes?.includes('SMURFING_BURST') && (
+  <span
+    title="Smurfing Burst: 5+ micro-deposits (< ₹50,000) within 15m before outward sweep"
+    className="inline-block mb-1 mr-1 px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40"
+  >
+    ⚡ BURST
+  </span>
+)}
                       <div className="text-xs font-semibold text-white truncate">{node.account_id}</div>
                       <div className="text-[11px] text-[var(--mist)]">{node.bank_name}</div>
                       <div className="text-xs font-mono font-bold text-emerald-300 mt-1">

@@ -167,3 +167,17 @@ def reset_store():
     service.reset_field_seizure_store()
     return {"status": "reset_successful"}
 
+
+sync_crdt_router = APIRouter(prefix="/api/sync", tags=["Offline-First CRDT Sync"])
+
+
+@sync_crdt_router.post("/crdt-merge")
+def crdt_merge_seizure_batch(payload: dict):
+    """
+    Reconcile offline field seizure batches using Last-Write-Wins (LWW)
+    element sets keyed by (device_id, timestamp_ms).
+    """
+    from app.services.crdt_sync_engine import merge_seizure_lww_batch
+    items = payload.get("items") or []
+    return merge_seizure_lww_batch(items)
+

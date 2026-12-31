@@ -8,12 +8,19 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.security import Principal, get_current_principal
 from app.services.handover_digest import _OPEN_SHIFT_INCIDENTS
 
 
 @pytest.fixture
 def client():
-    return TestClient(app)
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        role="officer", subject="OFF-1", officer_id="OFF-1"
+    )
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.clear()
 
 
 def test_handover_briefing_routes(client):

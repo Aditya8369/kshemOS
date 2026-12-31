@@ -1,4 +1,24 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import {
+  buildGraphIndex, DEFAULT_NODE_BUDGET, edgeKey, expandNeighborhood,
+  expandableNeighbors, graphLayout, NODE_BUDGETS, pageWindow, projectGraph,
+} from '../fraudGraphProjection.js';
+
+const EMPTY = [];
+const noop = () => {};
+
+function PageControls({ label, window, onPage }) {
+  if (window.pages <= 1) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--mist)]" role="group" aria-label={label}>
+      <button type="button" disabled={window.page === 0} onClick={() => onPage(window.page - 1)}
+        className="rounded border border-[var(--navy-line)] px-2 py-1 disabled:opacity-40">Previous</button>
+      <span aria-live="polite">Page {window.page + 1} of {window.pages}</span>
+      <button type="button" disabled={window.page + 1 >= window.pages} onClick={() => onPage(window.page + 1)}
+        className="rounded border border-[var(--navy-line)] px-2 py-1 disabled:opacity-40">Next</button>
+    </div>
+  );
+}
 
 const EDGE_CONFIG = {
   HARVESTED_HONEYPOT_BENEFICIARY: {
@@ -45,69 +65,117 @@ function formatLabel(value) {
   return String(value || 'Unknown').replaceAll('_', ' ');
 }
 
-export default function FraudGraphView({
+export default function FraudGraphView(props) {
+  // Reset the exploration session only when the investigation center changes.
+  return <FraudGraphExplorer key={props.centerId ?? ''} {...props} />;
+}
+
+function FraudGraphExplorer({
   centerId,
-  edges = [],
-  paths = [],
+  edges = EMPTY,
+  paths = EMPTY,
   flagged = false,
   selectedEdgeId,
   onSelectEdge,
-  harvestedAccounts = [],
+  harvestedAccounts = EMPTY,
   harvestedByHoneypot = false,
-  onSelectNode = () => {},
-  neighbors: suppliedNeighbors = [],
-  relationships = [],
+  onSelectNode = noop,
+  neighbors: suppliedNeighbors = EMPTY,
+  relationships = EMPTY,
 }) {
   const [relationshipFilter, setRelationshipFilter] = useState('all');
   const [provenanceFilter, setProvenanceFilter] = useState('all');
+  const [strengthFilter, setStrengthFilter] = useState('all');
   const [hoveredNode, setHoveredNode] = useState(null);
   const [inspectedNode, setInspectedNode] = useState(null);
 
-  useEffect(() => {
-    setRelationshipFilter('all');
-    setProvenanceFilter('all');
-    setHoveredNode(null);
-    setInspectedNode(null);
-  }, [centerId]);
+  const [budget, setBudget] = useState(DEFAULT_NODE_BUDGET);
+  const [requestedNodes, setRequestedNodes] = useState(null);
+  const [nodePage, setNodePage] = useState(0);
+  const [accountQuery, setAccountQuery] = useState('');
+  const [edgePage, setEdgePage] = useState(0);
+  const [pathPage, setPathPage] = useState(0);
+  const [renderedEdgePage, setRenderedEdgePage] = useState(0);
+  const [listOnly, setListOnly] = useState(false);
 
-  const allEdges = useMemo(
-    () => [
-      ...edges,
-      ...paths.flatMap((path) => path.edge_explanations || []),
-    ],
-    [edges, paths]
-  );
-
-  const matchesFilters = (edge) =>
-    (relationshipFilter === 'all' ||
-      edge.relationship_type === relationshipFilter) &&
-    (provenanceFilter === 'all' ||
-      edge.provenance === provenanceFilter);
+  const index = useMemo(() => buildGraphIndex({
+    centerId, edges, paths, neighbors: suppliedNeighbors, relationships,
+  }), [centerId, edges, paths, suppliedNeighbors, relationships]);
+  const allEdges = index.records;
 
   const relationshipTypes = useMemo(
-    () => [
-      ...new Set(
-        allEdges.map((edge) => edge.relationship_type)
-      ),
-    ].sort(),
-    [allEdges]
+    () => [...new Set(allEdges.map((edge) => edge.relationship_type).filter(Boolean))].sort(),
+    [allEdges],
   );
-
   const provenanceTypes = useMemo(
-    () => [
-      ...new Set(allEdges.map((edge) => edge.provenance)),
-    ].sort(),
-    [allEdges]
+    () => [...new Set(allEdges.map((edge) => edge.provenance).filter(Boolean))].sort(),
+    [allEdges],
   );
 
-  const visibleEdges = edges.filter(matchesFilters);
+  const { visibleEdges, visiblePaths } = useMemo(() => {
+    const matchesFilters = (edge) => {
+      const confidence = Number(edge.confidence);
+      const hasConfidence =
+        edge.confidence !== null &&
+        edge.confidence !== undefined &&
+        Number.isFinite(confidence);
 
-  const visiblePaths = paths.filter((path) =>
-    (path.edge_explanations || []).some(matchesFilters)
-  );
+      const matchesStrength =
+        strengthFilter === 'all' ||
+        (hasConfidence &&
+          ((strengthFilter === 'high' && confidence >= 0.8) ||
+            (strengthFilter === 'medium' && confidence >= 0.5 && confidence < 0.8) ||
+            (strengthFilter === 'low' && confidence < 0.5)));
 
+      return (
+        (relationshipFilter === 'all' || edge.relationship_type === relationshipFilter) &&
+        (provenanceFilter === 'all' || edge.provenance === provenanceFilter) &&
+        matchesStrength
+      );
+    };
+
+    return {
+      visibleEdges: edges.filter(matchesFilters),
+      visiblePaths: paths.filter((path) => (path.edge_explanations || []).some(matchesFilters)),
+    };
+  }, [edges, paths, relationshipFilter, provenanceFilter, strengthFilter]);
+
+  const projection = useMemo(() => projectGraph(index, {
+    budget, requested: requestedNodes, inspectedId: inspectedNode?.id,
+    selectedEdgeId, relationship: relationshipFilter, provenance: provenanceFilter,
+  }), [index, budget, requestedNodes, inspectedNode?.id, selectedEdgeId, relationshipFilter, provenanceFilter]);
+  const layout = useMemo(() => graphLayout(projection.nodeIds), [projection.nodeIds]);
+  const { cx, cy } = layout;
+  const points = layout.points.slice(1);
+  const pointById = new Map(layout.points.map((point) => [point.id, point]));
+  const visibleNodeSet = new Set(projection.nodeIds);
+  const matchingAccounts = useMemo(() => {
+    const query = accountQuery.trim().toLowerCase();
+    return query ? index.nodeIds.filter((id) => id.toLowerCase().includes(query)) : index.nodeIds;
+  }, [index.nodeIds, accountQuery]);
+  const accountWindow = pageWindow(matchingAccounts, nodePage);
+  const directWindow = pageWindow(visibleEdges, edgePage);
+  const pathWindow = pageWindow(visiblePaths, pathPage);
+  const renderedEdgeWindow = pageWindow(projection.visibleEdges, renderedEdgePage);
   const hasActiveFilters =
-    relationshipFilter !== 'all' || provenanceFilter !== 'all';
+    relationshipFilter !== 'all' ||
+    provenanceFilter !== 'all' ||
+    strengthFilter !== 'all';
+  const expansionTarget = inspectedNode?.id || centerId;
+  const expansionCount = expandableNeighbors(index, projection.nodeIds, expansionTarget,
+    relationshipFilter, provenanceFilter).length;
+
+  function expand() {
+    setRequestedNodes(expandNeighborhood(index, projection.nodeIds, expansionTarget,
+      budget, relationshipFilter, provenanceFilter));
+  }
+
+  function resetNeighborhood() {
+    setRequestedNodes(null);
+    setInspectedNode(null);
+    setHoveredNode(null);
+    setRenderedEdgePage(0);
+  }
 
   if (!centerId) {
     return (
@@ -116,38 +184,6 @@ export default function FraudGraphView({
       </div>
     );
   }
-
-  const neighbors = edges.length > 0
-    ? [
-        ...new Set(
-          edges.map((edge) =>
-            edge.source === centerId
-              ? edge.target
-              : edge.source
-          )
-        ),
-      ]
-    : suppliedNeighbors;
-
-  const cx = 160;
-  const cy = 140;
-  const radius = 100;
-
-  const points = neighbors.map((id, index) => {
-    const angle =
-      (index / Math.max(neighbors.length, 1)) * 2 * Math.PI -
-      Math.PI / 2;
-
-    return {
-      id,
-      x: cx + radius * Math.cos(angle),
-      y: cy + radius * Math.sin(angle),
-    };
-  });
-
-  const pointById = new Map(
-    points.map((point) => [point.id, point])
-  );
 
   const isCenterHarvested =
     harvestedByHoneypot ||
@@ -159,18 +195,17 @@ export default function FraudGraphView({
     (edge) => edge.provenance === 'synthetic'
   );
 
-  const getRelationshipForNode = (nodeId, index) => {
-    const edge = edges.find(
-      (item) =>
-        item.source === nodeId || item.target === nodeId
-    );
-
-    return (
-      edge?.relationship_type ||
-      relationships[index % Math.max(relationships.length, 1)] ||
-      'CONNECTED'
-    );
+  const getRelationshipForNode = (nodeId) => {
+    const adjacent = index.adjacency.get(nodeId) || EMPTY;
+    const direct = adjacent.find(({ edge }) => edge.source === centerId || edge.target === centerId);
+    return (direct || adjacent[0])?.edge.relationship_type;
   };
+  const nodeDetails = (id) => ({
+    id, isCenter: id === centerId,
+    isHarvested: id === centerId ? isCenterHarvested :
+      harvestedAccounts.includes(id) || id.includes('919876543210') || id.includes('309100201948'),
+    rel: id === centerId ? undefined : getRelationshipForNode(id),
+  });
 
   const activeNode = inspectedNode || hoveredNode;
 
@@ -220,9 +255,12 @@ export default function FraudGraphView({
           Relationship type
           <select
             value={relationshipFilter}
-            onChange={(event) =>
-              setRelationshipFilter(event.target.value)
-            }
+            onChange={(event) => {
+              setRelationshipFilter(event.target.value);
+              setEdgePage(0);
+              setPathPage(0);
+              setRenderedEdgePage(0);
+            }}
             className="block w-full mt-1 rounded-lg bg-[var(--ink)] border border-[var(--navy-line)] text-white p-2 text-xs truncate"
           >
             <option value="all">All relationships</option>
@@ -238,9 +276,12 @@ export default function FraudGraphView({
           Provenance
           <select
             value={provenanceFilter}
-            onChange={(event) =>
-              setProvenanceFilter(event.target.value)
-            }
+            onChange={(event) => {
+              setProvenanceFilter(event.target.value);
+              setEdgePage(0);
+              setPathPage(0);
+              setRenderedEdgePage(0);
+            }}
             className="block w-full mt-1 rounded-lg bg-[var(--ink)] border border-[var(--navy-line)] text-white p-2 text-xs truncate"
           >
             <option value="all">All provenance types</option>
@@ -251,14 +292,82 @@ export default function FraudGraphView({
             ))}
           </select>
         </label>
+        <label className="text-xs text-[var(--mist)] min-w-0">
+          Relationship strength
+          <select
+            value={strengthFilter}
+            onChange={(event) => {
+              setStrengthFilter(event.target.value);
+              setEdgePage(0);
+              setPathPage(0);
+            }}
+            className="block w-full mt-1 rounded-lg bg-[var(--ink)] border border-[var(--navy-line)] text-white p-2 text-xs truncate"
+          >
+            <option value="all">All strengths</option>
+            <option value="high">High (80%+)</option>
+            <option value="medium">Medium (50–79%)</option>
+            <option value="low">Low (below 50%)</option>
+          </select>
+        </label>
       </div>
 
+      <section className="rounded-xl border border-[var(--navy-line)] bg-[var(--ink)] p-3 space-y-3" aria-label="Graph exploration controls">
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="text-xs text-[var(--mist)]">
+            Visible node budget
+            <select value={budget} onChange={(event) => setBudget(Number(event.target.value))}
+              className="block mt-1 rounded-lg bg-[var(--navy)] border border-[var(--navy-line)] text-white p-2">
+              {NODE_BUDGETS.map((size) => <option key={size} value={size}>{size} nodes</option>)}
+            </select>
+          </label>
+          <button type="button" onClick={expand}
+            disabled={!expansionCount || projection.nodeIds.length >= budget}
+            className="rounded-lg bg-[var(--saffron)] text-white px-3 py-2 text-xs font-semibold disabled:opacity-40">
+            Expand {expansionTarget} ({expansionCount} known neighbors)
+          </button>
+          {inspectedNode && !inspectedNode.isCenter && (
+            <button type="button" onClick={() => setRequestedNodes([centerId, inspectedNode.id])}
+              className="rounded-lg border border-[var(--navy-line)] px-3 py-2 text-xs text-white">
+              Focus inspected neighborhood
+            </button>
+          )}
+          <button type="button" onClick={resetNeighborhood}
+            className="rounded-lg border border-[var(--navy-line)] px-3 py-2 text-xs text-white">
+            Reset neighborhood
+          </button>
+          <button type="button" aria-pressed={listOnly} onClick={() => setListOnly((value) => !value)}
+            className="rounded-lg border border-[var(--navy-line)] px-3 py-2 text-xs text-white">
+            {listOnly ? 'Show graph' : 'List only'}
+          </button>
+        </div>
+        <p role="status" className="text-xs text-[var(--mist)] leading-relaxed">
+          Showing {projection.nodeIds.length} of {index.nodeIds.length} known accounts and{' '}
+          {projection.visibleEdges.length} of {index.edgeCount} known connections.
+          {projection.hiddenNodeCount > 0 && ` ${projection.hiddenNodeCount} accounts are outside the current view.`}
+          {projection.hiddenEdgeCount > 0 && ` ${projection.hiddenEdgeCount} connections are not drawn (budget, filters or unexpanded accounts).`}
+          {projection.hiddenEligibleEdgeCount > 0 && ' The visible-edge limit has been reached.'}
+        </p>
+        <p className="text-xs text-amber-200">
+          An undisplayed or unreturned relationship is not evidence that an account is safe.
+          Expand known neighborhoods or trace an account to request its ring; this view does not change risk scores or review decisions.
+        </p>
+        {projection.nodeIds.length >= budget && expansionCount > 0 && (
+          <p className="text-xs text-[var(--mist)]">
+            Node budget reached. Increase it or reset the neighborhood to explore other accounts.
+          </p>
+        )}
+        {selectedEdgeId && !projection.selectedEdgeVisible && (
+          <p className="text-xs text-[var(--mist)]">The selected relationship is not drawn under the current filters or response. Its review selection is retained.</p>
+        )}
+      </section>
+
+      {!listOnly && (
       <div className="w-full max-w-full overflow-hidden flex justify-center bg-[var(--ink)]/40 rounded-xl border border-[var(--navy-line)] p-2">
         <svg
-          viewBox="0 0 320 280"
-          className="w-full max-w-[440px] h-auto select-none"
+          viewBox={`0 0 ${layout.width} ${layout.height}`}
+          className="w-full max-w-[640px] h-auto select-none"
           preserveAspectRatio="xMidYMid meet"
-          role="img"
+          role="group"
           aria-label={`Fraud graph centered on account ${centerId}`}
         >
           <defs>
@@ -269,64 +378,32 @@ export default function FraudGraphView({
             </radialGradient>
           </defs>
 
-          {/* Relationship edges */}
-          {visibleEdges.length > 0
-            ? visibleEdges.map((edge, index) => {
-                const neighborId =
-                  edge.source === centerId
-                    ? edge.target
-                    : edge.source;
-
-                const point = pointById.get(neighborId);
-
-                if (!point) return null;
-
-                const edgeConfig =
-                  EDGE_CONFIG[edge.relationship_type] ||
-                  EDGE_CONFIG.TRANSACTED_WITH;
-
-                return (
-                  <line
-                    key={
-                      edge.edge_id ||
-                      `${edge.source}-${edge.target}-${index}`
-                    }
-                    x1={cx}
-                    y1={cy}
-                    x2={point.x}
-                    y2={point.y}
-                    stroke={edgeConfig.color}
-                    strokeWidth={edgeConfig.strokeWidth}
-                    strokeDasharray={edgeConfig.strokeDasharray}
-                    opacity="0.85"
-                  />
-                );
-              })
-            : !hasActiveFilters && edges.length === 0 && points.length > 0
-              ? points.map((point, index) => {
-                  const relationship =
-                    relationships[
-                      index % Math.max(relationships.length, 1)
-                    ] || 'TRANSACTED_WITH';
-                  const edgeConfig =
-                    EDGE_CONFIG[relationship] ||
-                    EDGE_CONFIG.TRANSACTED_WITH;
-
-                  return (
-                    <line
-                      key={`edge-${point.id}`}
-                      x1={cx}
-                      y1={cy}
-                      x2={point.x}
-                      y2={point.y}
-                      stroke={edgeConfig.color}
-                      strokeWidth={edgeConfig.strokeWidth}
-                      strokeDasharray={edgeConfig.strokeDasharray}
-                      opacity="0.75"
-                    />
-                  );
-                })
-              : null}
+          {/* Draw original endpoints, including multi-hop connections. */}
+          {projection.visibleEdges.map(({ key, edge, presentationOnly }) => {
+            const source = pointById.get(edge.source);
+            const target = pointById.get(edge.target);
+            if (!source || !target) return null;
+            const config = EDGE_CONFIG[edge.relationship_type] || EDGE_CONFIG.TRANSACTED_WITH;
+            const selected = Boolean(edge.edge_id) && selectedEdgeId === edge.edge_id;
+            const canSelect = !presentationOnly && Boolean(edge.edge_id) && Boolean(onSelectEdge);
+            const style = {
+              stroke: selected ? 'var(--saffron)' : config.color,
+              strokeWidth: selected ? 4 : config.strokeWidth,
+              strokeDasharray: presentationOnly ? '3 3' : config.strokeDasharray,
+              opacity: selected ? 1 : 0.8,
+              className: canSelect ? 'cursor-pointer' : undefined,
+              onClick: canSelect ? () => onSelectEdge(edge.edge_id) : undefined,
+            };
+            return source.id === target.id ? (
+              <circle key={key} cx={source.x + 15} cy={source.y - 15} r="12" fill="none" {...style}>
+                <title>{edge.source}: {formatLabel(edge.relationship_type)}</title>
+              </circle>
+            ) : (
+              <line key={key} x1={source.x} y1={source.y} x2={target.x} y2={target.y} {...style}>
+                <title>{edge.source} ↔ {edge.target}: {formatLabel(edge.relationship_type)}</title>
+              </line>
+            );
+          })}
 
           {/* Center node */}
           <g
@@ -410,16 +487,13 @@ export default function FraudGraphView({
           </g>
 
           {/* Neighbor nodes */}
-          {points.map((point, index) => {
+          {points.map((point) => {
             const isNodeHarvested =
               harvestedAccounts.includes(point.id) ||
               point.id.includes('919876543210') ||
               point.id.includes('309100201948');
 
-            const relationship = getRelationshipForNode(
-              point.id,
-              index
-            );
+            const relationship = getRelationshipForNode(point.id);
 
             const isInspected = inspectedNode?.id === point.id;
 
@@ -510,6 +584,56 @@ export default function FraudGraphView({
           })}
         </svg>
       </div>
+      )}
+
+      <section className="rounded-xl border border-[var(--navy-line)] p-3 space-y-3" aria-label="Accessible account list">
+        <h3 className="text-sm font-semibold text-white">Known accounts ({index.nodeIds.length})</h3>
+        <label className="block text-xs text-[var(--mist)]">
+          Find a known account
+          <input type="search" value={accountQuery} onChange={(event) => {
+              setAccountQuery(event.target.value);
+              setNodePage(0);
+            }}
+            className="block w-full mt-1 rounded-lg bg-[var(--ink)] border border-[var(--navy-line)] text-white p-2"
+            placeholder="Account ID" />
+        </label>
+        {accountQuery.trim() && <p className="text-xs text-[var(--mist)]" role="status">{matchingAccounts.length} matching accounts</p>}
+        <ul className="space-y-1">
+          {accountWindow.items.map((id) => (
+            <li key={id} className="flex items-center justify-between gap-2 text-xs">
+              <button type="button" aria-pressed={inspectedNode?.id === id}
+                onClick={() => setInspectedNode(nodeDetails(id))}
+                className="text-cyan-300 break-all text-left underline underline-offset-2">
+                {id === centerId ? `${id} (center)` : id}
+              </button>
+              <span className="text-[var(--mist)] shrink-0">{visibleNodeSet.has(id) ? 'In view' : 'Not drawn'}</span>
+            </li>
+          ))}
+        </ul>
+        <PageControls label="Account list pages" window={accountWindow} onPage={setNodePage} />
+        <p className="text-xs text-[var(--mist)]">Inspect an account to bring it into view, then expand its known neighbors or trace its ring.</p>
+      </section>
+
+      <section className="rounded-xl border border-[var(--navy-line)] p-3 space-y-2" aria-label="Accessible connection list">
+        <h3 className="text-sm font-semibold text-white">Drawn connections ({projection.visibleEdges.length})</h3>
+        {renderedEdgeWindow.items.length === 0 && <p className="text-xs text-[var(--mist)]">No connections drawn in this view.</p>}
+        <ul className="space-y-2">
+          {renderedEdgeWindow.items.map(({ key, edge, presentationOnly }) => (
+            <li key={key} className="text-xs text-[var(--mist)] break-words">
+              {edge.source} ↔ {edge.target}: {formatLabel(edge.relationship_type)}{' '}
+              {presentationOnly ? <span>(illustrative link, no evidence record)</span> :
+                edge.edge_id && onSelectEdge ? (
+                  <button type="button" aria-pressed={selectedEdgeId === edge.edge_id}
+                    onClick={() => onSelectEdge(edge.edge_id)}
+                    className="text-cyan-300 underline underline-offset-2">
+                    {selectedEdgeId === edge.edge_id ? 'Selected for review' : 'Select for review'}
+                  </button>
+                ) : <span>(review unavailable)</span>}
+            </li>
+          ))}
+        </ul>
+        <PageControls label="Drawn connection list pages" window={renderedEdgeWindow} onPage={setRenderedEdgePage} />
+      </section>
 
       {/* Touch-friendly Node Inspection & Hover Details Panel */}
       {activeNode && (
@@ -545,7 +669,7 @@ export default function FraudGraphView({
 
               {activeNode.rel && (
                 <p className="text-xs text-[var(--mist)]">
-                  Connection: <span className="text-white font-semibold">{formatLabel(activeNode.rel)}</span>
+                  Recorded relationship type: <span className="text-white font-semibold">{formatLabel(activeNode.rel)}</span>
                 </p>
               )}
             </div>
@@ -625,6 +749,11 @@ export default function FraudGraphView({
                   Provenance: {formatLabel(provenanceFilter)}
                 </span>
               )}
+              {strengthFilter !== 'all' && (
+                <span className="px-2 py-0.5 rounded bg-[var(--navy)] text-white border border-[var(--navy-line)]">
+                  Strength: {formatLabel(strengthFilter)}
+                </span>
+              )}
             </div>
             <p className="text-xs text-[var(--mist)] max-w-md mx-auto leading-relaxed">
               No recorded links between these accounts match your filter criteria. Try resetting filters to view all connections.
@@ -634,6 +763,7 @@ export default function FraudGraphView({
               onClick={() => {
                 setRelationshipFilter('all');
                 setProvenanceFilter('all');
+                setStrengthFilter('all');
               }}
               className="inline-flex items-center justify-center text-xs font-semibold px-3 py-1.5 rounded-lg bg-[var(--navy)] border border-[var(--saffron)] text-[var(--saffron)] hover:bg-[var(--saffron)] hover:text-white transition-colors"
             >
@@ -651,12 +781,9 @@ export default function FraudGraphView({
             Relationship evidence ({visibleEdges.length})
           </h3>
 
-          {visibleEdges.map((edge, index) => (
+          {directWindow.items.map((edge) => (
             <article
-              key={
-                edge.edge_id ||
-                `${edge.source}-${edge.target}-${index}`
-              }
+              key={edgeKey(edge)}
               className="rounded-lg border border-[var(--navy-line)] bg-[var(--ink)] p-3 space-y-2 min-w-0 max-w-full overflow-hidden"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
@@ -720,6 +847,7 @@ export default function FraudGraphView({
               <button
                 type="button"
                 onClick={() => onSelectEdge?.(edge.edge_id)}
+                disabled={!edge.edge_id || !onSelectEdge}
                 aria-pressed={selectedEdgeId === edge.edge_id}
                 className={`text-xs font-semibold rounded-lg px-3 py-2 border w-full sm:w-auto transition-colors ${
                   selectedEdgeId === edge.edge_id
@@ -733,6 +861,7 @@ export default function FraudGraphView({
               </button>
             </article>
           ))}
+          <PageControls label="Relationship evidence pages" window={directWindow} onPage={setEdgePage} />
         </section>
       )}
 
@@ -743,9 +872,9 @@ export default function FraudGraphView({
             Explainable paths ({visiblePaths.length})
           </h3>
 
-          {visiblePaths.map((path, index) => (
+          {pathWindow.items.map((path, index) => (
             <div
-              key={`${path.edge_ids.join('-')}-${index}`}
+              key={`${JSON.stringify(path.accounts)}-${JSON.stringify(path.edge_ids)}-${pathWindow.page * 8 + index}`}
               className="rounded-lg border border-[var(--navy-line)] p-3 space-y-3 min-w-0 max-w-full overflow-hidden"
             >
               <div>
@@ -765,7 +894,7 @@ export default function FraudGraphView({
               <div className="space-y-2">
                 {(path.edge_explanations || []).map((edge) => (
                   <article
-                    key={edge.edge_id}
+                    key={edgeKey(edge)}
                     className="rounded-lg bg-[var(--ink)] border border-[var(--navy-line)] p-3 space-y-2 min-w-0 max-w-full overflow-hidden"
                   >
                     <div className="flex flex-wrap justify-between gap-2 min-w-0">
@@ -826,6 +955,7 @@ export default function FraudGraphView({
                     <button
                       type="button"
                       onClick={() => onSelectEdge?.(edge.edge_id)}
+                      disabled={!edge.edge_id || !onSelectEdge}
                       aria-pressed={selectedEdgeId === edge.edge_id}
                       className={`text-xs font-semibold rounded-lg px-3 py-2 border w-full sm:w-auto transition-colors ${
                         selectedEdgeId === edge.edge_id
@@ -842,6 +972,7 @@ export default function FraudGraphView({
               </div>
             </div>
           ))}
+          <PageControls label="Explainable path pages" window={pathWindow} onPage={setPathPage} />
         </section>
       )}
     </div>

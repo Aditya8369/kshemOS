@@ -5,6 +5,7 @@ import {
   clearOfflineData,
   enqueueCreate,
   enqueueUpdate,
+  getSyncDiagnostics,
   getSyncHistory,
   getSyncQueue,
   markQueueItemConflict,
@@ -14,9 +15,15 @@ import {
   retryQueueItem,
   setSyncStorage,
   SYNC_HISTORY_KEY,
+  SYNC_DIAGNOSTICS_KEY,
   SYNC_QUEUE_KEY,
+  clearSyncDiagnostics,
 } from './syncQueue.js';
-import { SYNCED_HISTORY_TTL_MS } from './offlineDataPolicy.js';
+import {
+  SYNCED_HISTORY_TTL_MS,
+  SYNC_DIAGNOSTICS_LIMIT,
+  SYNC_DIAGNOSTICS_TTL_MS,
+} from './offlineDataPolicy.js';
 
 function memoryStorage() {
   const store = new Map();
@@ -87,6 +94,11 @@ test('a retried push reuses the same operation ID', async () => {
   const first = await processSyncQueue();
   assert.equal(first.failed, 1);
   assert.equal(calls[0].items[0].operation_id, operationId);
+  assert.equal(
+    getSyncDiagnostics().find((entry) => entry.outcome === 'retryable_transport_failure')
+      .retryCount,
+    1,
+  );
 
   const queued = getSyncQueue()[0];
   assert.equal(queued.status, 'pending');
@@ -115,6 +127,30 @@ test('a retried push reuses the same operation ID', async () => {
   assert.equal(calls.length, 2);  assert.equal(calls[1].items[0].operation_id, operationId);
   assert.equal(getSyncQueue().length, 0);
   assert.equal(getSyncHistory().length, 1);
+  assert.deepEqual(
+    getSyncDiagnostics()
+      .filter(({ outcome }) => outcome !== 'attempt_started')
+      .map(({ queueId, outcome, retryCount, toStatus }) => ({
+        queueId,
+        outcome,
+        retryCount,
+        toStatus,
+      })),
+    [
+      {
+        queueId: item.queueId,
+        outcome: 'retryable_transport_failure',
+        retryCount: 1,
+        toStatus: 'pending',
+      },
+      {
+        queueId: item.queueId,
+        outcome: 'success',
+        retryCount: 1,
+        toStatus: 'synced',
+      },
+    ],
+  );
 });
 
 test('consecutive offline edits chain expected versions instead of conflicting', async () => {
@@ -316,7 +352,7 @@ test('a permission error keeps drafts, while a revoked session wipes them', asyn
   assert.equal(getSyncQueue().length, 0, '401 must purge local data');
 });
 
-test('logout wipes encrypted drafts, history, and cached incident data', async () => {
+test('logout wipes encrypted drafts, history, diagnostics, and cached incident data', async () => {
   resetStorage();
 
   enqueueUpdate({
@@ -337,14 +373,148 @@ test('logout wipes encrypted drafts, history, and cached incident data', async (
     ]),
   );
   storage.setItem('kshemos.cache.incidents.v2', '{"incidents":[]}');
+  storage.setItem(
+    SYNC_DIAGNOSTICS_KEY,
+    JSON.stringify([
+      {
+        queueId: 'Q-DIAG',
+        action: 'update',
+        fromStatus: 'pending',
+        toStatus: 'failed',
+        retryCount: 1,
+        outcome: 'server_failure',
+        errorCategory: 'http_5xx',
+        timestamp: Date.now(),
+      },
+    ]),
+  );
 
   const result = await clearOfflineData('logout');
 
   assert.equal(result.clearedQueue, 1);
   assert.equal(result.clearedHistory, 1);
+  assert.equal(result.clearedDiagnostics, 1);
   assert.equal(getSyncQueue().length, 0);
   assert.equal(getSyncHistory().length, 0);
+  assert.equal(getSyncDiagnostics().length, 0);
+  assert.equal(storage.getItem(SYNC_DIAGNOSTICS_KEY), null);
   assert.equal(storage.getItem('kshemos.cache.incidents.v2'), null);
+});
+
+test('sync diagnostics contain sanitized retry metadata and exclude private payloads', async () => {
+  resetStorage();
+  const item = enqueueUpdate({
+    incidentId: 'INC-PRIVATE-42',
+    changes: { notes: 'Informant name and phone +91 90000 12345' },
+    baseIncident: { id: 'INC-PRIVATE-42', version: 1 },
+  });
+  globalThis.fetch = async () => {
+    throw new TypeError('Network lost for +91 90000 12345 with bearer-secret');
+  };
+
+  await processSyncQueue();
+
+  const diagnostic = getSyncDiagnostics().find(
+    (entry) => entry.outcome === 'retryable_transport_failure',
+  );
+  assert.equal(diagnostic.queueId, item.queueId);
+  assert.equal(diagnostic.action, 'update');
+  assert.equal(diagnostic.fromStatus, 'syncing');
+  assert.equal(diagnostic.toStatus, 'pending');
+  assert.equal(diagnostic.retryCount, 1);
+  assert.equal(diagnostic.outcome, 'retryable_transport_failure');
+  assert.equal(diagnostic.errorCategory, 'transport');
+
+  const serialized = storage.getItem(SYNC_DIAGNOSTICS_KEY);
+  for (const privateValue of [
+    'INC-PRIVATE-42',
+    'Informant name',
+    '+91 90000 12345',
+    'bearer-secret',
+    'Network lost',
+  ]) {
+    assert.equal(serialized.includes(privateValue), false);
+  }
+  assert.deepEqual(Object.keys(diagnostic).sort(), [
+    'action',
+    'errorCategory',
+    'fromStatus',
+    'outcome',
+    'queueId',
+    'retryCount',
+    'timestamp',
+    'toStatus',
+  ]);
+});
+
+test('sync diagnostics distinguish conflicts that need user resolution', async () => {
+  resetStorage();
+  const item = enqueueUpdate({
+    incidentId: 'INC-0300',
+    changes: { status: 'in_progress' },
+    baseIncident: { id: 'INC-0300', version: 1, status: 'open' },
+  });
+  globalThis.fetch = async () =>
+    jsonResponse({
+      results: [
+        {
+          queue_id: item.queueId,
+          status: 'conflict',
+          error: 'Private server details are not diagnostic metadata',
+          server_incident: {
+            id: 'INC-0300',
+            version: 2,
+            status: 'escalated',
+            notes: 'Private note',
+          },
+        },
+      ],
+    });
+
+  await processSyncQueue();
+
+  const diagnostic = getSyncDiagnostics().find(
+    (entry) => entry.outcome === 'conflict_requires_resolution',
+  );
+  assert.equal(diagnostic.outcome, 'conflict_requires_resolution');
+  assert.equal(diagnostic.fromStatus, 'syncing');
+  assert.equal(diagnostic.toStatus, 'conflict');
+  assert.equal(diagnostic.errorCategory, 'version_conflict');
+  assert.equal(storage.getItem(SYNC_DIAGNOSTICS_KEY).includes('Private note'), false);
+  assert.equal(
+    storage.getItem(SYNC_DIAGNOSTICS_KEY).includes('Private server details'),
+    false,
+  );
+});
+
+test('sync diagnostics expire, remain capped, and can be cleared', async () => {
+  resetStorage();
+  const now = Date.now();
+  const record = (queueId, timestamp) => ({
+    queueId,
+    action: 'update',
+    fromStatus: 'pending',
+    toStatus: 'synced',
+    retryCount: 0,
+    outcome: 'success',
+    errorCategory: null,
+    timestamp,
+  });
+  const diagnostics = [
+    record('Q-EXPIRED', now - SYNC_DIAGNOSTICS_TTL_MS - 1),
+    ...Array.from({ length: SYNC_DIAGNOSTICS_LIMIT + 1 }, (_, index) =>
+      record(`Q-${index}`, now - SYNC_DIAGNOSTICS_LIMIT + index),
+    ),
+  ];
+  storage.setItem(SYNC_DIAGNOSTICS_KEY, JSON.stringify(diagnostics));
+
+  const result = await purgeExpiredLocalData(now);
+
+  assert.equal(result.diagnosticsRemoved, 2);
+  assert.equal(getSyncDiagnostics().length, SYNC_DIAGNOSTICS_LIMIT);
+  assert.equal(getSyncDiagnostics()[0].queueId, 'Q-1');
+  clearSyncDiagnostics();
+  assert.deepEqual(getSyncDiagnostics(), []);
 });
 
 test('synced history is retained for a bounded window only', async () => {
@@ -502,7 +672,7 @@ test('pending notes appear once and dependent edits retain the confirmed version
   assert.deepEqual(projected.notes, ['Field']);
   assert.equal(projected.version, 1);
   assert.deepEqual(base.notes, []);
-  await updateIncident(base.id, { status: 'resolved' }, 'backend', projected);
+  await updateIncident(base.id, { status: 'resolved', resolution_notes: 'Field investigation completed.' }, 'backend', projected);
   const [first, second] = getSyncQueue();
   assert.equal(second.baseVersion, 1);
   markQueueItemConflict(first.queueId, { serverIncident: { ...base, version: 2 } });

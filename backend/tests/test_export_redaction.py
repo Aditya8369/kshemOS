@@ -75,3 +75,31 @@ def test_version_pinning_pii_gate_and_restart_durability(tmp_path):
     assert svc2.list_receipts(tenant_id="tenant-b") == []
     with pytest.raises(KeyError):
         svc2.preflight(profile_id="custom_brief", file_format="json", metadata={}, tenant_id="tenant-b")
+
+
+def test_removed_fields_take_precedence_over_masked_fields(tmp_path):
+    svc = ExportRedactionService(
+        database_url=f"sqlite:///{tmp_path / 'redact_overlap.db'}"
+    )
+    svc.save_profile(
+        tenant_id="tenant-a",
+        profile_id="overlap",
+        purpose="Test overlapping fields",
+        remove_fields=["phone"],
+        mask_fields=["phone", "email"],
+    )
+
+    result = svc.generate_redacted_export(
+        tenant_id="tenant-a",
+        profile_id="overlap",
+        file_format="json",
+        metadata={"phone": "9876543210", "email": "test@example.com"},
+        actor_id="officer-1",
+        confirmed=True,
+        enforce_pii_gate=False,
+    )
+
+    assert "phone" not in result["redacted_metadata"]
+    assert result["redacted_metadata"]["email"] == "test@example.com"
+    assert result["manifest"]["removed_fields"] == ["phone"]
+    assert result["manifest"]["masked_fields"] == ["email"]

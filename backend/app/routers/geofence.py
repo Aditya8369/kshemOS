@@ -1,5 +1,6 @@
 from typing import Optional
 from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from app.models import (
     GeofenceAlert,
@@ -9,8 +10,25 @@ from app.models import (
     LocationPingResponse,
 )
 from app.services import geofence
+from app.services.geofence_surge import NODAL_STATION_ROUTES, detect_geofence_surges
 
 router = APIRouter(prefix="/api/geofence", tags=["Geofencing & Tactical Map"])
+
+
+class SurgeObservationInput(BaseModel):
+    zone_id: str = Field(..., min_length=1)
+    zone_name: Optional[str] = None
+    window_id: str = Field(default="current")
+    current_count: int = Field(..., ge=0)
+    baseline_count: float = Field(..., ge=0.0)
+    lat: Optional[float] = None
+    lng: Optional[float] = None
+
+
+class SurgeEvaluateRequest(BaseModel):
+    observations: list[SurgeObservationInput] = Field(default_factory=list)
+    multiplier: float = Field(default=2.0, gt=0.0)
+    min_current_count: int = Field(default=3, ge=1)
 
 
 # ---------- Boundaries ----------
@@ -110,3 +128,22 @@ def location_ping(payload: LocationPingRequest):
         lng=payload.lng,
         timestamp=payload.timestamp,
     )
+
+
+@router.get("/nodal-routes")
+def list_nodal_station_routes():
+    """Return deterministic geofence-zone to nodal-station escalation routing table."""
+    return {"routes": NODAL_STATION_ROUTES}
+
+
+@router.post("/surges/evaluate")
+def evaluate_geofence_surges(payload: SurgeEvaluateRequest):
+    """Detect incident surges against rolling baselines and assign nodal station escalations."""
+    try:
+        return detect_geofence_surges(
+            [o.model_dump() for o in payload.observations],
+            multiplier=payload.multiplier,
+            min_current_count=payload.min_current_count,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

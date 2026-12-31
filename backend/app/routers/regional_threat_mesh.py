@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Header, HTTPException, Path
+from fastapi import APIRouter, Depends, Header, HTTPException, Path
 
 from app.models import (
     AdvisoryBroadcastCreateRequest,
@@ -17,7 +17,10 @@ from app.models import (
     RegionalThreatCluster,
     RegionalThreatMeshStats,
 )
+from app.security import Principal, get_current_principal, require_principal_roles
 from app.services import regional_threat_mesh
+from app.services.mesh_peer_health import mesh_peer_health_monitor
+from pydantic import BaseModel, Field
 from app.services.regional_threat_mesh_privacy import (
     PrivacyBudgetExceededError,
     bucket_complaint_count,
@@ -26,6 +29,16 @@ from app.services.regional_threat_mesh_privacy import (
 )
 
 router = APIRouter(prefix="/api/threat-mesh", tags=["Regional Threat Mesh"])
+
+
+@router.get("/surges")
+def get_regional_surges_endpoint(window_hours: int = 2):
+    """
+    Return active geo-fenced regional surge zones and affected pincodes
+    computed via rolling-window z-score / EWMA anomaly detection.
+    """
+    from app.services import surge_detector
+    return surge_detector.detect_regional_surges(window_hours=window_hours)
 
 
 @router.get("/clusters", response_model=List[RegionalThreatCluster])
@@ -77,6 +90,9 @@ def get_micro_advisory_endpoint(
 @router.post("/broadcast-advisories", response_model=RegionalMicroAdvisory)
 def create_broadcast_advisory_endpoint(
     payload: AdvisoryBroadcastCreateRequest,
+    principal: Principal = Depends(require_principal_roles(
+        "officer", "supervisor", "commander", "command_officer", "admin"
+    )),
 ):
     """
     Accepts GeoJSON polygon coordinates in AdvisoryBroadcastCreateRequest,
@@ -150,12 +166,17 @@ def create_broadcast_advisory_endpoint(
 def commander_signoff_endpoint(
     advisory_id: str = Path(..., description="Micro-advisory identifier"),
     payload: CommanderSignoffRequest = ...,
+    principal: Principal = Depends(require_principal_roles(
+        "commander", "command_officer", "admin"
+    )),
 ):
     """
     Commander single-click sign-off workflow:
     Authorizes publication of the drafted micro-advisory to the citizen portal banner,
-    or dismisses the alert.
+    or dismisses the alert. Commander identity is taken from the verified principal.
     """
+    # Authoritative badge comes from the verified principal, never the request body.
+    payload.commander_badge_id = principal.officer_id or principal.subject
     signed = regional_threat_mesh.signoff_micro_advisory(advisory_id, payload)
     if not signed:
         raise HTTPException(status_code=404, detail=f"Micro-advisory {advisory_id} not found.")
@@ -246,4 +267,36 @@ def get_advisory_audit_endpoint(
 ):
     """Return durable lifecycle state-transition history for a micro-advisory."""
     return {"advisory_id": advisory_id, "history": regional_threat_mesh_privacy_service.get_advisory_audit(advisory_id)}
+
+
+class PeerHeartbeatRequest(BaseModel):
+    healthy: bool
+    reason: Optional[str] = Field(default=None, max_length=120)
+
+
+@router.get("/peers/health")
+def list_mesh_peer_health():
+    """List health scores and quarantine eligibility for all regional mesh peers."""
+    peers = mesh_peer_health_monitor.list_peers()
+    return {
+        "peers": peers,
+        "active_sync_peers": [p["peer_id"] for p in peers if p["eligible_for_sync"]],
+    }
+
+
+@router.post("/peers/{peer_id}/heartbeat")
+def record_mesh_peer_heartbeat(peer_id: str, payload: PeerHeartbeatRequest):
+    """Record a peer health heartbeat and evaluate quarantine circuit-breaker transitions."""
+    try:
+        return mesh_peer_health_monitor.record_heartbeat(
+            peer_id, healthy=payload.healthy, reason=payload.reason
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/peers/{peer_id}/release")
+def release_quarantined_peer(peer_id: str):
+    """Manually release a quarantined peer back into active mesh sync."""
+    return mesh_peer_health_monitor.release_peer(peer_id)
 

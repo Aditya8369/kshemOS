@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import hmac
 import json
 import threading
@@ -43,12 +44,29 @@ class LedgerCheckpoint:
     created_at: str
 
 
+_DEV_FALLBACK_LEDGER_KEY = "kshemos-ledger-checkpoint-key"
+
+
+def _strict_mode() -> bool:
+    return (
+        os.getenv("KSHEMOS_STRICT_AUTH_CONFIG", "").strip() == "1"
+        or os.getenv("KSHEMOS_ENV", "").strip().lower() == "production"
+    )
+
+
 class TamperEvidentLedgerService:
     """Partitioned, idempotent, tamper-evident security event ledger."""
 
-    def __init__(self, signing_secret: str = "kshemos-ledger-checkpoint-key") -> None:
+    def __init__(self, signing_secret: str | None = None) -> None:
         self._lock = threading.RLock()
-        self._signing_secret = signing_secret.encode("utf-8")
+        configured = signing_secret or os.getenv("KSHEMOS_LEDGER_HMAC_KEY")
+        if not configured:
+            if _strict_mode():
+                raise RuntimeError(
+                    "KSHEMOS_LEDGER_HMAC_KEY must be configured for tamper-evident checkpoints"
+                )
+            configured = _DEV_FALLBACK_LEDGER_KEY
+        self._signing_secret = configured.encode("utf-8")
         self._partitions: dict[tuple[str, str], list[LedgerEntry]] = {}
         self._seen_events: dict[tuple[str, str], LedgerEntry] = {}
         self._checkpoints: dict[tuple[str, str], list[LedgerCheckpoint]] = {}

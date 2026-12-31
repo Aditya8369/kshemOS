@@ -5,17 +5,26 @@ import {
   UNSPECIFIED_REGION,
   applyIncidentUpdate,
   computeCoverage,
+  coverageStatus,
   computeDemandTrend,
   computeLoadTrend,
   createIncident,
   defaultStaffing,
   deriveTitle,
   escalationReasons,
+  pauseIncidentSla,
+  resumeIncidentSla,
+  getIncidentSlaPausedDuration,
   filterIncidents,
   findEscalations,
+  findPotentialDuplicates,
+  forecastIncidentDemand,
+  formatDuration,
   getDashboardSnapshot,
   incidentsToCsv,
   summarizeBySeverityAndRegion,
+  summarizeOfficerWorkloads,
+  validateIncidentCsv,
 } from './incidentDashboard.js';
 import { createLocalIncidentStore } from './incidentStore.js';
 
@@ -234,10 +243,10 @@ test('applies officer updates: first response, raised severity, resolve and reop
   assert.equal(raised.previous_severity, 'medium');
   assert.deepEqual(escalationReasons(raised, NOW + MIN), ['Severity raised from medium to critical']);
 
-  const resolved = applyIncidentUpdate(raised, { status: 'resolved' }, NOW + 2 * MIN);
+  const resolved = applyIncidentUpdate(raised, { status: 'resolved', resolution_notes: 'Investigation completed.' }, NOW + 2 * MIN);
   assert.equal(resolved.resolved_at, NOW + 2 * MIN);
 
-  const reopened = applyIncidentUpdate(resolved, { status: 'in_progress' }, NOW + 3 * MIN);
+  const reopened = applyIncidentUpdate(resolved, { status: 'in_progress', reopen_reason: 'Issue persists.' }, NOW + 3 * MIN);
   assert.equal(reopened.resolved_at, null);
 
   const unassigned = applyIncidentUpdate(reopened, { assigned_to: '' }, NOW + 4 * MIN);
@@ -246,6 +255,103 @@ test('applies officer updates: first response, raised severity, resolve and reop
 
   const triaged = applyIncidentUpdate(opened, { status: 'triaged' }, NOW);
   assert.equal(triaged.first_response_at, NOW, 'leaving "new" counts as the first response');
+});
+test('pauses and resumes incident SLA with mandatory reason and audit history', () => {
+  const opened = incident({
+    status: 'in_progress',
+    opened_at: NOW - 60 * MIN,
+    first_response_at: null,
+  });
+
+  assert.throws(
+    () => pauseIncidentSla(opened, '   ', NOW),
+    /reason is required/
+  );
+
+  const paused = pauseIncidentSla(opened, 'Awaiting external evidence', NOW);
+  assert.equal(paused.sla_pause.started_at, NOW);
+  assert.equal(paused.sla_history.length, 1);
+  assert.equal(getIncidentSlaPausedDuration(paused, NOW + 20 * MIN), 20 * MIN);
+
+  assert.throws(
+    () => pauseIncidentSla(paused, 'Duplicate pause', NOW + MIN),
+    /already paused/
+  );
+
+  const resumed = resumeIncidentSla(paused, NOW + 20 * MIN);
+  assert.equal(resumed.sla_pause, null);
+  assert.equal(resumed.sla_history.length, 2);
+  assert.equal(resumed.sla_history[1].action, 'resumed');
+  assert.equal(getIncidentSlaPausedDuration(resumed, NOW + 30 * MIN), 20 * MIN);
+
+  assert.throws(
+    () => resumeIncidentSla(resumed, NOW + 31 * MIN),
+    /not currently paused/
+  );
+});
+
+test('excludes paused duration from incident response SLA escalation', () => {
+  const opened = incident({
+    status: 'in_progress',
+    severity: 'critical',
+    opened_at: NOW - 40 * MIN,
+    first_response_at: null,
+  });
+
+  const paused = pauseIncidentSla(opened, 'External dependency', NOW - 20 * MIN);
+
+  // 40 minutes elapsed, but 20 were paused: only 20 count toward the 30-minute SLA.
+  assert.deepEqual(escalationReasons(paused, NOW), []);
+
+  const resumed = resumeIncidentSla(paused, NOW + 15 * MIN);
+  const afterResume = NOW + 30 * MIN;
+  assert.match(
+    escalationReasons(resumed, afterResume).join(' '),
+    /No response for 35m/
+  );
+});
+
+test('rejects invalid incident status transitions and missing required reasons', () => {
+  const opened = incident({ status: 'new' });
+
+  assert.throws(
+    () => applyIncidentUpdate(opened, { status: 'unknown' }, NOW),
+    /Invalid incident status/
+  );
+
+  assert.throws(
+    () => applyIncidentUpdate(opened, { status: 'resolved' }, NOW),
+    /Resolution notes are required/
+  );
+
+  const resolved = incident({ status: 'resolved', resolved_at: NOW });
+
+  assert.throws(
+    () => applyIncidentUpdate(resolved, { status: 'in_progress' }, NOW + MIN),
+    /reopening reason is required/
+  );
+});
+
+test('records valid incident status transitions in history', () => {
+  const opened = incident({ status: 'new' });
+
+  const triaged = applyIncidentUpdate(opened, { status: 'triaged' }, NOW);
+  assert.deepEqual(triaged.status_history[0], {
+    from: 'new',
+    to: 'triaged',
+    timestamp: NOW,
+    reason: '',
+  });
+
+  const resolved = applyIncidentUpdate(
+    triaged,
+    { status: 'resolved', resolution_notes: 'Investigation completed.' },
+    NOW + MIN
+  );
+
+  assert.equal(resolved.status_history.length, 2);
+  assert.equal(resolved.status_history[1].reason, 'Investigation completed.');
+
 });
 
 function memoryStorage() {
@@ -430,3 +536,148 @@ test('combines severity and status filters using AND logic', () => {
     ['a']
   );
 });
+test('summarizes officer workloads, status counts, and high-load flags', () => {
+  const officers = [
+    { officer_id: 'OFF-1', name: 'Officer One', region: 'North', department: 'Cyber' },
+    { officer_id: 'OFF-2', name: 'Officer Two', region: 'South', department: 'Traffic' },
+  ];
+
+  const incidents = [
+    incident({ id: 'a', assigned_to: 'OFF-1', severity: 'critical', status: 'new' }),
+    incident({ id: 'b', assigned_to: 'OFF-1', severity: 'critical', status: 'in_progress' }),
+    incident({ id: 'c', assigned_to: 'OFF-1', severity: 'high', status: 'escalated' }),
+    incident({ id: 'd', assigned_to: 'OFF-1', severity: 'low', status: 'resolved' }),
+    incident({ id: 'e', assigned_to: 'OFF-2', severity: 'medium', status: 'triaged', region: 'South' }),
+  ];
+
+  const result = summarizeOfficerWorkloads(incidents, officers);
+  const first = result.find((officer) => officer.officer_id === 'OFF-1');
+
+  assert.equal(first.assigned_count, 4);
+  assert.equal(first.pending_count, 1);
+  assert.equal(first.active_count, 2);
+  assert.equal(first.resolved_count, 1);
+  assert.equal(first.weighted_load, 8);
+  assert.equal(first.capacity, 6);
+  assert.equal(first.workload_status, 'overloaded');
+  assert.equal(first.is_high_workload, true);
+});
+
+test('filters officer workloads by region and department', () => {
+  const officers = [
+    { officer_id: 'OFF-1', region: 'North', department: 'Cyber' },
+    { officer_id: 'OFF-2', region: 'South', department: 'Traffic' },
+  ];
+
+  const result = summarizeOfficerWorkloads([], officers, {
+    region: 'North',
+    department: 'Cyber',
+  });
+
+  assert.equal(result.length, 1);
+  assert.equal(result[0].officer_id, 'OFF-1');
+});
+
+test('returns an empty workload list when no officers match', () => {
+  assert.deepEqual(
+    summarizeOfficerWorkloads([], [], {}),
+    []
+  );
+});
+
+test('finds potential duplicate incidents using category, region, and reporting time', () => {
+  const candidate = incident({
+    id: 'INC-NEW',
+    category: 'scam_call',
+    region: 'North',
+    opened_at: NOW,
+  });
+
+  const existing = [
+    incident({ id: 'INC-MATCH', category: 'scam_call', region: 'North', opened_at: NOW - 30 * MIN }),
+    incident({ id: 'INC-WRONG-CATEGORY', category: 'phishing', region: 'North', opened_at: NOW }),
+    incident({ id: 'INC-WRONG-REGION', category: 'scam_call', region: 'South', opened_at: NOW }),
+    incident({ id: 'INC-TOO-OLD', category: 'scam_call', region: 'North', opened_at: NOW - 2 * HOUR }),
+    candidate,
+  ];
+
+  const matches = findPotentialDuplicates(candidate, existing);
+
+  assert.deepEqual(matches.map((match) => match.incident.id), ['INC-MATCH']);
+  assert.equal(matches[0].time_difference_minutes, 30);
+  assert.deepEqual(matches[0].match_reasons, ['category', 'region', 'reporting_time']);
+  assert.equal(existing[0].status, 'triaged', 'original report remains unchanged');
+});
+
+test('supports a configurable duplicate detection time window', () => {
+  const candidate = incident({ id: 'NEW', opened_at: NOW });
+  const existing = incident({ id: 'OLD', opened_at: NOW - 90 * MIN });
+
+  assert.equal(findPotentialDuplicates(candidate, [existing]).length, 0);
+  assert.equal(findPotentialDuplicates(candidate, [existing], 120).length, 1);
+});
+
+test('returns no duplicate suggestions for invalid or empty input', () => {
+  assert.deepEqual(findPotentialDuplicates(null, []), []);
+  assert.deepEqual(findPotentialDuplicates(incident({ opened_at: null }), []), []);
+  assert.deepEqual(findPotentialDuplicates(incident({ id: 'NEW' }), []), []);
+
+});
+
+test('coverageStatus classifies load thresholds accurately', () => {
+  assert.equal(coverageStatus(0), 'covered');
+  assert.equal(coverageStatus(0.79), 'covered');
+  assert.equal(coverageStatus(0.8), 'stretched');
+  assert.equal(coverageStatus(1.0), 'stretched');
+  assert.equal(coverageStatus(1.01), 'overloaded');
+});
+
+test('formatDuration formats minutes and hours cleanly', () => {
+  assert.equal(formatDuration(0), '0m');
+  assert.equal(formatDuration(45), '45m');
+  assert.equal(formatDuration(60), '1h');
+  assert.equal(formatDuration(135), '2h 15m');
+});
+
+test('forecastIncidentDemand flags insufficient data and predicts steady demand', () => {
+  const sparse = forecastIncidentDemand(
+    [incident({ region: 'North', opened_at: NOW - HOUR })],
+    ['North'],
+    NOW,
+    6
+  );
+  assert.equal(sparse[0].predicted, null);
+  assert.equal(sparse[0].confidence, 'insufficient_data');
+
+  const steadyIncidents = [0, 1, 2, 3].map((idx) =>
+    incident({ id: `F-${idx}`, region: 'North', opened_at: NOW - (idx * 6 + 1) * HOUR })
+  );
+  const steady = forecastIncidentDemand(steadyIncidents, ['North'], NOW, 6);
+  assert.equal(steady[0].predicted, 1);
+  assert.equal(steady[0].confidence, 'high');
+  assert.deepEqual(steady[0].historical_counts, [1, 1, 1, 1]);
+});
+
+test('validateIncidentCsv validates headers, duplicates, and malformed rows', () => {
+  assert.equal(validateIncidentCsv('').errors[0].reason, 'CSV contains no incident records.');
+  assert.match(
+    validateIncidentCsv('Report ID,Severity\nRPT-1,high').errors[0].reason,
+    /Missing columns/
+  );
+
+  const csv = [
+    '\uFEFFReport ID,Incident Type,Severity,Status,Timestamp',
+    'RPT-1,scam_call,high,new,2026-12-01T10:00:00Z',
+    'RPT-1,scam_call,high,new,2026-12-01T11:00:00Z',
+    'RPT-EXISTING,phishing,low,triaged,2026-12-01T12:00:00Z',
+    ',scam_call,urgent,unknown,bad-date',
+  ].join('\n');
+
+  const res = validateIncidentCsv(csv, ['RPT-EXISTING']);
+  assert.equal(res.validRows.length, 1);
+  assert.equal(res.validRows[0].report_id, 'RPT-1');
+  assert.equal(res.errors.length, 3);
+  assert.match(res.errors[0].reason, /Duplicate report ID/);
+  assert.match(res.errors[1].reason, /Duplicate report ID/);
+  assert.match(res.errors[2].reason, /Report ID is required.*Invalid severity.*Invalid status.*Invalid timestamp/);
+}); 
