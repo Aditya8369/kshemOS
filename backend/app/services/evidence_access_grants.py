@@ -84,10 +84,7 @@ def get(grant_id):
 
 
 def revoke(grant_id, actor_id):
- feat/1307-evidence-access-grants
-
     """Revoke a grant once; repeated revocation returns False."""
-
     now = int(time.time())
     with _lock, _connect() as db:
         cur = db.execute("""
