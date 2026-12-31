@@ -53,6 +53,7 @@ class WebhookSecurityGateway:
         max_bytes: int = 262_144,
         max_depth: int = 8,
         db_path: str | Path | None = None,
+        previous_secrets: list[str] | tuple[str, ...] | None = None,
     ) -> None:
         resolved_secret = secret or os.getenv("KSHEMOS_WEBHOOK_SECRET", _DEFAULT_WEBHOOK_SECRET)
         strict = (
@@ -64,6 +65,22 @@ class WebhookSecurityGateway:
             raise WebhookAuthError("KSHEMOS_WEBHOOK_SECRET must be configured in strict/production mode")
 
         self._secret = resolved_secret.encode("utf-8")
+
+        configured_previous = os.getenv(
+            "KSHEMOS_WEBHOOK_PREVIOUS_SECRETS", ""
+        )
+        previous = list(previous_secrets or [])
+        previous.extend(
+            item.strip()
+            for item in configured_previous.split(",")
+            if item.strip()
+        )
+        self._previous_secrets = tuple(
+            item.encode("utf-8")
+            for item in dict.fromkeys(previous)
+            if item and item != resolved_secret
+        )
+
         self.replay_window_seconds = replay_window_seconds
         self.max_bytes = max_bytes
         self.max_depth = max_depth
@@ -255,24 +272,18 @@ class WebhookSecurityGateway:
         secret_override: str | None = None,
         now: float | None = None,
     ) -> dict[str, Any]:
-        """Verify Meta, Telegram, or timestamped KshemOS webhooks fail-closed with replay + quarantine defense."""
+        """Verify provider webhooks with HMAC, rotation, and replay protection."""
         current_ts = time.time() if now is None else float(now)
         norm = {k.lower(): v for k, v in (headers or {}).items()}
-        sec = (secret_override.encode("utf-8") if secret_override is not None else self._secret)
 
-        # Validate timestamp replay window whenever provided
-        ts_header = norm.get("x-timestamp") or norm.get("x-webhook-timestamp")
-        req_ts: int | None = None
-        if ts_header is not None and str(ts_header).strip():
-            try:
-                req_ts = int(ts_header)
-            except (TypeError, ValueError) as exc:
-                raise WebhookAuthError("Invalid webhook timestamp header") from exc
-            if abs(current_ts - req_ts) > self.replay_window_seconds:
-                raise WebhookAuthError("Webhook timestamp outside replay window")
+        secrets_to_check = []
+        if secret_override:
+            secrets_to_check.append(secret_override.encode("utf-8"))
+        secrets_to_check.append(self._secret)
+        secrets_to_check.extend(self._previous_secrets)
 
-        authenticated = False
-        provider = "messaging_gateway"
+        # Remove duplicate keys without changing their priority.
+        secrets_to_check = list(dict.fromkeys(secrets_to_check))
 
         tg_token = norm.get("x-telegram-bot-api-secret-token")
         meta_sig = norm.get("x-hub-signature-256")
@@ -283,25 +294,66 @@ class WebhookSecurityGateway:
             or norm.get("x-gateway-hmac")
         )
 
+        provider = "messaging_gateway"
+        authenticated = False
+        req_ts: int | None = None
+
+        ts_header = norm.get("x-timestamp") or norm.get("x-webhook-timestamp")
+
         if tg_token:
             provider = "telegram"
-            authenticated = hmac.compare_digest(tg_token.strip().encode("utf-8"), sec)
-        elif meta_sig:
-            provider = "whatsapp"
-            expected = hmac.new(sec, raw_body, hashlib.sha256).hexdigest()
-            provided = meta_sig.replace("sha256=", "").strip().lower()
-            authenticated = hmac.compare_digest(provided, expected.lower())
-        elif generic_sig:
-            provided = generic_sig.replace("sha256=", "").strip().lower()
-            expected_raw = hmac.new(sec, raw_body, hashlib.sha256).hexdigest().lower()
-            authenticated = hmac.compare_digest(provided, expected_raw)
-            if not authenticated and req_ts is not None:
-                msg = f"{req_ts}.".encode("ascii") + raw_body
-                expected_ts = hmac.new(sec, msg, hashlib.sha256).hexdigest().lower()
-                authenticated = hmac.compare_digest(provided, expected_ts)
+            authenticated = any(
+                hmac.compare_digest(tg_token.strip().encode("utf-8"), candidate)
+                for candidate in secrets_to_check
+            )
+
+        elif meta_sig or generic_sig:
+            if not ts_header or not str(ts_header).strip():
+                raise WebhookAuthError("Missing webhook timestamp header")
+
+            try:
+                req_ts = int(ts_header)
+            except (TypeError, ValueError) as exc:
+                raise WebhookAuthError("Invalid webhook timestamp header") from exc
+
+            if abs(current_ts - req_ts) > self.replay_window_seconds:
+                raise WebhookAuthError("Webhook timestamp outside replay window")
+
+            if meta_sig:
+                provider = "whatsapp"
+                provided = meta_sig.replace("sha256=", "").strip().lower()
+                authenticated = any(
+                    hmac.compare_digest(
+                        provided,
+                        hmac.new(candidate, raw_body, hashlib.sha256).hexdigest(),
+                    )
+                    for candidate in secrets_to_check
+                )
+            else:
+                provided = generic_sig.replace("sha256=", "").strip().lower()
+
+                for candidate in secrets_to_check:
+                    raw_expected = hmac.new(
+                        candidate, raw_body, hashlib.sha256
+                    ).hexdigest()
+
+                    timestamp_expected = hmac.new(
+                        candidate,
+                        f"{req_ts}.".encode("ascii") + raw_body,
+                        hashlib.sha256,
+                    ).hexdigest()
+
+                    if (
+                        hmac.compare_digest(provided, raw_expected)
+                        or hmac.compare_digest(provided, timestamp_expected)
+                    ):
+                        authenticated = True
+                        break
 
         if not authenticated:
-            raise WebhookAuthError("Invalid or missing webhook HMAC authentication signature.")
+            raise WebhookAuthError(
+                "Invalid or missing webhook HMAC authentication signature."
+            )
 
         delivery_id = (
             norm.get("x-delivery-id")
@@ -311,35 +363,63 @@ class WebhookSecurityGateway:
         ).strip()
 
         parsed_for_id: dict[str, Any] | None = None
+
         if not delivery_id:
-            # Check provider-native nonce (`update_id` in Telegram or message ID in WhatsApp)
             try:
                 tmp_obj = json.loads(raw_body.decode("utf-8"))
                 if isinstance(tmp_obj, dict):
                     parsed_for_id = tmp_obj
+
                     if tmp_obj.get("update_id") is not None:
                         delivery_id = f"tg:{tmp_obj['update_id']}"
-            except Exception:
+
+                    elif provider == "whatsapp":
+                        entries = tmp_obj.get("entry", [])
+                        if isinstance(entries, list):
+                            for entry in entries:
+                                if not isinstance(entry, dict):
+                                    continue
+                                changes = entry.get("changes", [])
+                                if not isinstance(changes, list):
+                                    continue
+                                for change in changes:
+                                    if not isinstance(change, dict):
+                                        continue
+                                    value = change.get("value", {})
+                                    if not isinstance(value, dict):
+                                        continue
+                                    messages = value.get("messages", [])
+                                    if isinstance(messages, list) and messages:
+                                        message = messages[0]
+                                        if isinstance(message, dict) and message.get("id"):
+                                            delivery_id = str(message["id"])
+                                            break
+                                if delivery_id:
+                                    break
+            except (UnicodeDecodeError, json.JSONDecodeError):
                 pass
 
-        if delivery_id:
-            self._check_and_record_delivery(
-                provider=provider,
-                delivery_id=delivery_id,
-                payload_sha256=hashlib.sha256(raw_body).hexdigest(),
-                now=current_ts,
-            )
+        if not delivery_id:
+            raise WebhookAuthError("Missing webhook delivery identifier")
+
+        self._check_and_record_delivery(
+            provider=provider,
+            delivery_id=delivery_id,
+            payload_sha256=hashlib.sha256(raw_body).hexdigest(),
+            now=current_ts,
+        )
 
         parsed = self._validate_payload_safety(
             provider=provider,
-            delivery_id=delivery_id or f"anon-{hashlib.sha256(raw_body).hexdigest()[:12]}",
+            delivery_id=delivery_id,
             raw_body=raw_body,
             now=current_ts,
         )
+
         return {
             "accepted": True,
             "provider": provider,
-            "delivery_id": delivery_id or None,
+            "delivery_id": delivery_id,
             "payload": parsed_for_id if parsed_for_id is not None else parsed,
         }
 
