@@ -43,6 +43,7 @@ class DisasterRecoveryService:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._manifests: dict[str, BackupManifest] = {}
+        self._integrity_checksums: dict[str, str] = {}
         self._jobs: dict[str, RestoreJob] = {}
         self._audit_log: list[dict[str, Any]] = []
 
@@ -80,6 +81,7 @@ class DisasterRecoveryService:
         )
         with self._lock:
             self._manifests[manifest.backup_id] = manifest
+            self._integrity_checksums[manifest.backup_id] = manifest.checksum
             self._audit_log.append({
                 "action": "backup_created",
                 "backup_id": manifest.backup_id,
@@ -94,6 +96,19 @@ class DisasterRecoveryService:
             selected = [self._manifests[bid] for bid in backup_ids if bid in self._manifests]
             if len(selected) != len(backup_ids):
                 raise KeyError("One or more backup_ids not found")
+            for manifest in selected:
+                expected_checksum = self._integrity_checksums.get(manifest.backup_id)
+                if (
+                    not expected_checksum
+                    or not manifest.checksum
+                    or manifest.checksum != expected_checksum
+                    or not manifest.encrypted
+                    or not manifest.verified_recovery_point
+                ):
+                    raise ValueError(
+                        f"Backup integrity validation failed: {manifest.backup_id}"
+                    )
+
             present_stores = {m.store_id for m in selected}
             missing_deps = []
             for m in selected:
