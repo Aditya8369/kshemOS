@@ -27,6 +27,8 @@ export const test = base.extend({
     await page.clock.setFixedTime(fixedNow);
     await context.route('**/*', async (route) => {
       const request = route.request();
+      // WebSockets are governed by routeWebSocket below, not HTTP routing.
+      if (request.resourceType() === 'websocket') return;
       const url = new URL(request.url());
       const method = request.method();
       const key = `${method} ${url.pathname}`;
