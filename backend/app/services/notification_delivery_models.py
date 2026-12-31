@@ -43,3 +43,21 @@ class NotificationPreferenceRow(Base):
     sms: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     email: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     push: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+
+
+class NotificationDeliveryRecoveryAuditRow(Base):
+    __tablename__ = "notification_delivery_recovery_audits"
+    __table_args__ = (
+        Index("ix_notif_recovery_audit_tenant_created", "tenant_id", "created_at"),
+    )
+
+    audit_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    delivery_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    actor_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    reason: Mapped[str] = mapped_column(String(256), nullable=False)
+    previous_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    new_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )

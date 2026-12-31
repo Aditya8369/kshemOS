@@ -1,9 +1,17 @@
+import math
 import re
 from urllib.parse import urlparse
 
 GSTIN_PATTERN = re.compile(
     r"^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$"
 )
+
+_GSTIN_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+_VALID_GSTIN_STATE_CODES = {
+    *(f"{i:02d}" for i in range(1, 39)),
+    "97",
+    "99",
+}
 
 URL_DISPOSABLE_TLDS = {
     ".xyz",
@@ -53,18 +61,70 @@ FREEMAIL_DOMAINS = (
 )
 
 
+def _compute_gstin_check_digit(gstin_prefix14: str) -> str:
+    factor = 2
+    total = 0
+    for ch in reversed(gstin_prefix14):
+        code_point = _GSTIN_CHARS.index(ch)
+        addend = factor * code_point
+        factor = 1 if factor == 2 else 2
+        addend = (addend // 36) + (addend % 36)
+        total += addend
+    remainder = total % 36
+    check_code_point = (36 - remainder) % 36
+    return _GSTIN_CHARS[check_code_point]
+
+
 def _validate_gstin_syntax(gstin: str) -> dict:
     cleaned = (gstin or "").strip().upper()
     if not cleaned:
-        return {"provided": False, "is_valid": False, "state_code": None}
-    is_valid = bool(GSTIN_PATTERN.match(cleaned))
+        return {
+            "provided": False,
+            "is_valid": False,
+            "state_code": None,
+            "state_code_valid": False,
+            "checksum_valid": False,
+        }
+    regex_ok = bool(GSTIN_PATTERN.match(cleaned))
     state_code = cleaned[:2] if len(cleaned) >= 2 and cleaned[:2].isdigit() else None
+    state_code_valid = state_code in _VALID_GSTIN_STATE_CODES if state_code else False
+    checksum_valid = False
+    if regex_ok:
+        checksum_valid = _compute_gstin_check_digit(cleaned[:14]) == cleaned[14]
+    is_valid = regex_ok and state_code_valid and checksum_valid
     return {
         "provided": True,
         "gstin": cleaned,
         "is_valid": is_valid,
         "state_code": state_code,
+        "state_code_valid": state_code_valid,
+        "checksum_valid": checksum_valid,
     }
+
+
+def _safe_non_negative_price(value: float) -> tuple[float, bool]:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return 0.0, False
+    if not math.isfinite(num) or num < 0.0:
+        return 0.0, False
+    return num, True
+
+
+def _email_matches_store_domain(support_email: str, store_url: str) -> bool | None:
+    if not support_email or "@" not in support_email or not store_url:
+        return None
+    email_domain = support_email.split("@", 1)[1].strip().lower().rstrip(".")
+    if email_domain in FREEMAIL_DOMAINS:
+        return False
+    parsed = urlparse(store_url if "://" in store_url else f"https://{store_url}")
+    store_host = (parsed.hostname or "").strip().lower().rstrip(".")
+    if store_host.startswith("www."):
+        store_host = store_host[4:]
+    if not store_host or not email_domain:
+        return None
+    return email_domain == store_host or store_host.endswith(f".{email_domain}") or email_domain.endswith(f".{store_host}")
 
 
 def audit_storefront_risk(

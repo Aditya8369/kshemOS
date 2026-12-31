@@ -29,8 +29,28 @@ def _now_ms() -> int:
 
 # ---------- Spatial Mathematics ----------
 
+def _valid_coordinates(lat: float, lng: float) -> bool:
+    """Return whether latitude and longitude are valid finite coordinates."""
+    return (
+        isinstance(lat, (int, float))
+        and not isinstance(lat, bool)
+        and isinstance(lng, (int, float))
+        and not isinstance(lng, bool)
+        and math.isfinite(lat)
+        and math.isfinite(lng)
+        and -90 <= lat <= 90
+        and -180 <= lng <= 180
+    )
+
+
 def haversine_distance(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    """Calculate the great-circle distance between two points in meters."""
+    """Calculate the great-circle distance between two valid points in meters."""
+    if not all((
+        _valid_coordinates(lat1, lon1),
+        _valid_coordinates(lat2, lon2),
+    )):
+        raise ValueError("Invalid geographical coordinates.")
+
     R = 6371000.0  # Earth radius in meters
     phi1 = math.radians(lat1)
     phi2 = math.radians(lat2)

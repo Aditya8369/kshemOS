@@ -1,4 +1,4 @@
-﻿from datetime import datetime, timezone
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -58,6 +58,10 @@ def score_incident(
 
     actor = principal.officer_id or principal.subject or "SYSTEM_TRIAGE_ENGINE"
     previous_severity = previous.get("calculated_severity")
+    severity_changed = (
+        previous_severity is not None
+        and previous_severity != result["calculated_severity"]
+    )
 
     history = list(previous.get("history", []))
     history.append({
@@ -68,6 +72,12 @@ def score_incident(
         "action_type": "AUTOMATED_TRIAGE",
         "reason": "; ".join(result["rationale"]),
         "risk_score": result["risk_score"],
+        "severity_changed": severity_changed,
+        "change_direction": (
+            "escalated"
+            if severity_changed and _SEVERITY_RANK[result["calculated_severity"]] > _SEVERITY_RANK[previous_severity]
+            else "de-escalated" if severity_changed else "unchanged"
+        ),
     })
 
     is_overridden = previous.get("is_overridden", False)

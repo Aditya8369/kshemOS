@@ -56,3 +56,15 @@ def test_sort_timeline_events_uses_event_id_for_equal_timestamps():
     result = sort_timeline_events(events)
 
     assert [event["event_id"] for event in result] == ["A", "B"]
+
+def test_sort_timeline_events_reverse_chronologically():
+    events = [
+        {"event_id": "A", "timestamp_ms": 1000},
+        {"event_id": "C", "timestamp_ms": 3000},
+        {"event_id": "B", "timestamp_ms": 2000},
+        {"event_id": "D", "timestamp_ms": None},
+    ]
+
+    result = sort_timeline_events(events, reverse=True)
+
+    assert [event["event_id"] for event in result] == ["C", "B", "A", "D"]
