@@ -1,3 +1,5 @@
+from datetime import date, datetime
+
 GROOMING_STAGE_DEFINITIONS = [
     {
         "stage_key": "stage_1_love_bombing_pivot",
@@ -220,4 +222,208 @@ def analyze_grooming_timeline(
         "recommendation": recommendation,
         "detected_stages": detected_stages,
         "timeline": annotated_timeline,
+    }
+
+
+_STAGE_ORDER_MAP = {s["stage_key"]: s["order"] for s in GROOMING_STAGE_DEFINITIONS}
+
+_STAGE_INTERVENTIONS = {
+    "stage_1_love_bombing_pivot": {
+        "priority": "medium",
+        "action": "Keep communication on the original platform and avoid sharing personal contact details.",
+        "rationale": "Off-platform migration cues are an early indicator associated with grooming funnels, though not proof of fraud on their own.",
+    },
+    "stage_2_wealth_flexing": {
+        "priority": "high",
+        "action": "Do not install suggested trading apps/APKs or rely on unsolicited profit screenshots.",
+        "rationale": "Trust-building paired with insider-return claims mirrors stage-2 pig-butchering patterns.",
+    },
+    "stage_3_simulated_withdrawal": {
+        "priority": "high",
+        "action": "Stop depositing funds and do not borrow money or liquidate fixed deposits to chase small test withdrawals.",
+        "rationale": "Small-profit bait withdrawals are commonly used to encourage larger crypto or fiat deposits.",
+    },
+    "stage_4_frozen_tax_extortion": {
+        "priority": "critical",
+        "action": "Refuse all tax/AML/verification-fee demands, preserve chat logs and transaction hashes, and report on 1930 or cybercrime.gov.in.",
+        "rationale": "Upfront unlock or tax demands on blocked balances are strongly indicative of active withdrawal extortion.",
+    },
+}
+
+
+def _parse_event_date(raw_date: str | None) -> date | None:
+    if not raw_date or not raw_date.strip():
+        return None
+    cleaned = raw_date.strip()
+    try:
+        return date.fromisoformat(cleaned[:10])
+    except ValueError:
+        try:
+            return datetime.fromisoformat(cleaned.replace("Z", "+00:00")).date()
+        except ValueError as exc:
+            raise ValueError(f"Invalid event_date format: {raw_date!r}. Expected ISO-8601 date.") from exc
+
+
+def detect_grooming_progression(
+    conversation_entries: list[dict] | None = None,
+    raw_transcript: str = "",
+    days_elapsed: int = 0,
+    total_deposited_inr: float = 0.0,
+) -> dict:
+    """Analyze dated interaction events for multi-stage grooming progression and velocity.
+
+    Distinguishes observed keyword hits and chronological order from inferred risk
+    and never treats an isolated keyword as definitive proof of fraud.
+    """
+    normalized_entries: list[dict] = []
+    input_was_out_of_order = False
+
+    if conversation_entries:
+        parsed_rows: list[tuple[date | None, int, int, dict]] = []
+        for idx, item in enumerate(conversation_entries, start=1):
+            text = (item.get("message") or "").strip()
+            if not text:
+                continue
+            event_dt = _parse_event_date(item.get("event_date"))
+            explicit_day = int(item.get("day", idx))
+            parsed_rows.append(
+                (
+                    event_dt,
+                    explicit_day,
+                    idx,
+                    {
+                        "sender": (item.get("sender") or "Contact").strip(),
+                        "message": text,
+                        "event_date": event_dt.isoformat() if event_dt else None,
+                    },
+                )
+            )
+
+        if not parsed_rows:
+            raise ValueError("Provide conversation timeline entries or a chat transcript to analyze.")
+
+        dated_values = [row[0] for row in parsed_rows if row[0] is not None]
+        if dated_values and len(dated_values) == len(parsed_rows):
+            original_order = [row[2] for row in parsed_rows]
+            sorted_rows = sorted(parsed_rows, key=lambda r: (r[0], r[2]))
+            input_was_out_of_order = [r[2] for r in sorted_rows] != original_order
+            origin_date = sorted_rows[0][0]
+            assert origin_date is not None
+            for event_dt, _explicit_day, _idx, payload in sorted_rows:
+                assert event_dt is not None
+                day_offset = (event_dt - origin_date).days + 1
+                normalized_entries.append({**payload, "day": max(1, day_offset)})
+        else:
+            original_days = [row[1] for row in parsed_rows]
+            sorted_rows = sorted(parsed_rows, key=lambda r: (r[1], r[2]))
+            input_was_out_of_order = [r[1] for r in sorted_rows] != original_days
+            for _event_dt, explicit_day, _idx, payload in sorted_rows:
+                normalized_entries.append({**payload, "day": max(1, explicit_day)})
+
+    base_result = analyze_grooming_timeline(
+        conversation_entries=normalized_entries if normalized_entries else None,
+        raw_transcript=raw_transcript,
+        days_elapsed=days_elapsed,
+        total_deposited_inr=total_deposited_inr,
+    )
+
+    first_seen_day: dict[str, int] = {}
+    for entry in base_result["timeline"]:
+        for stage_key in entry["triggered_stages"]:
+            first_seen_day.setdefault(stage_key, entry["day"])
+
+    ordered_first_seen = sorted(
+        first_seen_day.items(),
+        key=lambda item: (item[1], _STAGE_ORDER_MAP[item[0]]),
+    )
+    transitions = []
+    for (prev_stage, prev_day), (next_stage, next_day) in zip(
+        ordered_first_seen, ordered_first_seen[1:]
+    ):
+        prev_ord = _STAGE_ORDER_MAP[prev_stage]
+        next_ord = _STAGE_ORDER_MAP[next_stage]
+        if next_ord == prev_ord + 1:
+            relation = "forward_progression"
+        elif next_ord > prev_ord + 1:
+            relation = "skipped_stage"
+        else:
+            relation = "non_linear"
+        transitions.append(
+            {
+                "from_stage": prev_stage,
+                "to_stage": next_stage,
+                "delta_days": max(0, next_day - prev_day),
+                "relation": relation,
+            }
+        )
+
+    days_span = max(1, int(base_result["days_span"]))
+    stages_count = int(base_result["stages_detected_count"])
+    stages_per_day = round(stages_count / days_span, 3)
+
+    is_ordered_progression = False
+    if stages_count >= 2:
+        orders = [_STAGE_ORDER_MAP[stage] for stage, _ in ordered_first_seen]
+        is_ordered_progression = all(a < b for a, b in zip(orders, orders[1:]))
+
+    if stages_count == 0:
+        velocity_band = "none"
+    elif stages_count == 1:
+        velocity_band = "single_stage"
+    elif stages_per_day >= 0.5:
+        velocity_band = "rapid"
+    elif stages_per_day >= 0.2:
+        velocity_band = "accelerated"
+    else:
+        velocity_band = "gradual"
+
+    velocity_score = 0
+    if stages_count >= 2:
+        velocity_score = min(
+            100,
+            int(round(min(stages_per_day, 1.0) * 60))
+            + (20 if is_ordered_progression else 0)
+            + (20 if stages_count >= 3 else 0),
+        )
+
+    interventions = []
+    for stage in base_result["detected_stages"]:
+        template = _STAGE_INTERVENTIONS.get(stage["stage_key"])
+        if template:
+            interventions.append(
+                {
+                    "stage_key": stage["stage_key"],
+                    "priority": template["priority"],
+                    "action": template["action"],
+                    "rationale": template["rationale"],
+                }
+            )
+    if not interventions:
+        interventions.append(
+            {
+                "stage_key": "none",
+                "priority": "info",
+                "action": "Continue normal verification before sending money to any online contact.",
+                "rationale": "No multi-stage grooming pattern was observed in the provided timeline.",
+            }
+        )
+
+    return {
+        **base_result,
+        "input_was_out_of_order": input_was_out_of_order,
+        "progression_velocity": {
+            "stages_per_day": stages_per_day,
+            "velocity_band": velocity_band,
+            "velocity_score": velocity_score,
+            "is_ordered_progression": is_ordered_progression,
+            "first_seen_order": [
+                {"stage_key": stage, "first_day": day} for stage, day in ordered_first_seen
+            ],
+            "transitions": transitions,
+        },
+        "interventions": interventions,
+        "assessment_note": (
+            "Heuristic timeline indicators are provided for triage only and do not constitute "
+            "definitive proof of fraud or malicious intent."
+        ),
     }

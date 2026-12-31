@@ -3,6 +3,7 @@
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from app.services.coercion_cadence import analyze_coercion_cadence
 from app.services.transcript_analyzer import analyze_coercion_tactics, analyze_transcript
 
 router = APIRouter(prefix="/api/coercion-scorer", tags=["coercion-scorer"])
@@ -16,6 +17,12 @@ class TranscriptRequest(BaseModel):
 def score_transcript(payload: TranscriptRequest) -> dict:
     """Analyze multilingual transcript segments for scam coercion cues."""
     return analyze_transcript(payload.segments)
+
+
+@router.post("/cadence")
+def score_transcript_cadence(payload: TranscriptRequest) -> dict:
+    """Track escalating urgency, isolation, and deadline pressure across transcript turns."""
+    return analyze_coercion_cadence(payload.segments)
 
 
 transcript_coercion_router = APIRouter(prefix="/api/transcript", tags=["Coercion & Psychological Pressure"])

@@ -119,3 +119,52 @@ def reset() -> None:
 
     with _operation_locks_guard:
         _operation_locks.clear()
+
+
+def compute_request_fingerprint(
+    tenant_id: str,
+    operation: str,
+    payload: dict[str, Any],
+) -> str:
+    """Generate a stable fingerprint for an idempotent request."""
+
+    import hashlib
+    import json
+
+    if not tenant_id or not operation:
+        raise ValueError("Tenant ID and operation are required")
+
+    canonical = json.dumps(
+        {
+            "tenant_id": tenant_id,
+            "operation": operation,
+            "payload": payload,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def validate_request_fingerprint(
+    stored_fingerprint: str,
+    tenant_id: str,
+    operation: str,
+    payload: dict[str, Any],
+) -> bool:
+    """Check whether a retry matches the original request."""
+
+    import hmac
+
+    incoming = compute_request_fingerprint(
+        tenant_id,
+        operation,
+        payload,
+    )
+
+    if not isinstance(stored_fingerprint, str):
+        return False
+
+    return hmac.compare_digest(stored_fingerprint, incoming)

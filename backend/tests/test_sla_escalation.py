@@ -41,3 +41,29 @@ def test_sla_restart_durability_and_handoff_ack(tmp_path):
     ack = e2.acknowledge_handoff(handoff_id=ho["handoff_id"], incoming_officer="off-b")
     assert ack["status"] == "ACKNOWLEDGED"
     assert ack["incoming_officer"] == "off-b"
+from app.services.sla_escalation_models import SLATrackerRow
+
+
+def test_repeated_acknowledgment_does_not_increment_version(tmp_path):
+    engine = SLAEscalationEngine(
+        database_url=f"sqlite:///{tmp_path / 'ack_idempotency.db'}"
+    )
+    engine.register_incident(
+        incident_id="INC-ACK",
+        severity="P1",
+        assigned_officer="off-1",
+    )
+
+    first = engine.acknowledge("INC-ACK")
+
+    with engine._open_session() as session:
+        first_version = session.get(SLATrackerRow, "INC-ACK").version
+
+    second = engine.acknowledge("INC-ACK")
+
+    with engine._open_session() as session:
+        second_version = session.get(SLATrackerRow, "INC-ACK").version
+
+    assert first["acknowledged"] is True
+    assert second["acknowledged"] is True
+    assert first_version == second_version
