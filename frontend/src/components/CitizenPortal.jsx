@@ -594,11 +594,11 @@ function ReportForm({ addReport }) {
   const [description, setDescription] = useState('');
   const [language] = useState('English');
   const [region, setRegion] = useState('');
-  const [result, setResult] = useState(null);
+  const [submission, setSubmission] = useState(null);
+  const { result, metadata: submittedMetadata, referenceStatus } = submission ?? {};
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [emailStatus, setEmailStatus] = useState(null);
-  const [referenceStatus, setReferenceStatus] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
   const [draftReady, setDraftReady] = useState(false);
 
@@ -668,10 +668,9 @@ function ReportForm({ addReport }) {
     setCategory('scam_call');
     setDescription('');
     setRegion('');
-    setResult(null);
+    setSubmission(null);
     setError(null);
     setEmailStatus(null);
-    setReferenceStatus('');
     setFieldErrors({});
   }
 
@@ -694,10 +693,12 @@ function ReportForm({ addReport }) {
     setLoading(true);
     setError(null);
     setEmailStatus(null);
-    setResult(null);
+    setSubmission(null);
     try {
-      const res = await submitCitizenReport({ reporter_name: name, language, category, description, region });
-      setResult(res);
+      const metadata = { region, category };
+      const res = await submitCitizenReport({ reporter_name: name, language, description, ...metadata });
+      if (!res?.report_id && !res?.pending) throw new Error('The server could not confirm this report.');
+      setSubmission({ result: res, metadata });
       await deleteJson(INCIDENT_DRAFT_KEY);
       const receipt = {
         trackingToken: res.trackingToken,
@@ -740,6 +741,13 @@ function ReportForm({ addReport }) {
     }
   }
 
+  function setReferenceStatus(message) {
+    // A clipboard write can finish after a reset or a new submission.
+    setSubmission((current) => current?.result === result
+      ? { ...current, referenceStatus: message }
+      : current);
+  }
+
   async function copyReportReference() {
     if (!result?.report_id) return;
     try {
@@ -762,7 +770,7 @@ function ReportForm({ addReport }) {
   }
 
   async function copyReportSummary() {
-    const summary = formatReportReceiptText(result, { region, category });
+    const summary = formatReportReceiptText(result, submittedMetadata);
     if (!summary) return;
     try {
       await navigator.clipboard.writeText(summary);
@@ -773,7 +781,7 @@ function ReportForm({ addReport }) {
   }
 
   function downloadReportSummary() {
-    const summary = formatReportReceiptText(result, { region, category });
+    const summary = formatReportReceiptText(result, submittedMetadata);
     if (!summary) return;
     const file = new Blob([summary], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(file);
@@ -859,7 +867,7 @@ function ReportForm({ addReport }) {
             <p>• Please securely preserve all digital evidence (screenshots, call recordings, transaction references). Do not delete files.</p>
             <p>• Keep your Case Reference ID confidential and present it during cyber cell follow-ups or helpline (1930) inquiries.</p>
           </div>
-          {result.incident_id && <p className="text-xs text-[var(--ink-text)]/70">Logged as incident <span className="font-mono">{result.incident_id}</span> for the {region} cyber desk.</p>}
+          {result.incident_id && <p className="text-xs text-[var(--ink-text)]/70">Logged as incident <span className="font-mono">{result.incident_id}</span> for the {submittedMetadata.region} cyber desk.</p>}
           {result.incident_error && <p className="text-xs text-[var(--alert)]">Your report was saved, but it could not be sent to the cyber desk queue: {result.incident_error}</p>}
           <details className="pt-1">
             <summary className="cursor-pointer font-semibold text-xs text-green-800 hover:underline">View Draft FIR Statement</summary>
