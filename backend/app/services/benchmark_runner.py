@@ -354,6 +354,6 @@ def run_threshold_sweep(
             "baseline_f1": baseline_f1,
             "current_f1": recommended["metrics"]["f1_score"],
             "regression_detected": regression_detected,
-            "status": "fail" if regression_detected and fail_on_regression else "pass",
+            "status": "fail" if regression_detected else "pass",
         },
     }
