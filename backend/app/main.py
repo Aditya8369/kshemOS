@@ -6,7 +6,11 @@ import time
 import uuid
 from collections import defaultdict, deque
 
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.routers import notification_delivery
 from app.routers import region_failover
@@ -403,6 +407,8 @@ app.include_router(dpdp_retention.router)
 app.include_router(ws_pubsub.router)
 app.include_router(honeypot.router)
 app.include_router(velocity_smurf.router)
+from app.routers.rule_benchmark import rules_benchmark_router
+app.include_router(rules_benchmark_router)
 app.include_router(merkle_affidavit.router)
 app.include_router(privacy_threat_bloom.router)
 app.include_router(sla_escalation.router)

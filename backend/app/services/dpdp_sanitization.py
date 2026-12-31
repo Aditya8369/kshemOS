@@ -17,6 +17,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import hmac
+import json
 import re
 import threading
 import time
@@ -275,10 +276,30 @@ def sanitize_text(text: str, mask_types: Optional[list[str]] = None, salt: str =
     if "EMAIL" in targets:
         for match in list(EMAIL_REGEX.finditer(result)):
             raw = match.group(0)
+            if "***" in raw:
+                continue
             masked = mask_email(raw)
             token = generate_pseudonym_token(raw, entity_type="CITIZEN", salt=salt)
             detected.append({
                 "entity_type": "EMAIL",
+                "original_snippet": raw,
+                "masked_value": masked,
+                "start_index": match.start(),
+                "end_index": match.end(),
+                "pseudonym_token": token,
+            })
+            result = result[:match.start()] + masked + result[match.end():]
+
+    # 6. UPI VPAs / Handles (exclude email domains containing '.')
+    if "UPI_VPA" in targets:
+        for match in list(UPI_VPA_REGEX.finditer(result)):
+            raw = match.group(0)
+            if "***" in raw or "." in match.group(3):
+                continue
+            masked = mask_email(raw)
+            token = generate_pseudonym_token(raw, entity_type="ACCOUNT", salt=salt)
+            detected.append({
+                "entity_type": "UPI_VPA",
                 "original_snippet": raw,
                 "masked_value": masked,
                 "start_index": match.start(),
@@ -440,7 +461,7 @@ def submit_unmask_request(data: dict[str, Any], client_ip: str = "127.0.0.1") ->
         # Store sample raw value if not already registered
         if rec_id not in _raw_vault:
             _raw_vault[rec_id] = {
-                "aadhaar": "4829 1042 8492",
+                "aadhaar": "[Aadhaar Redacted]",
                 "pan": "ABCDE1234F",
                 "bank_account": "987654321098",
                 "phone": "+91 98765 43210",
@@ -546,7 +567,7 @@ def reveal_unmasked_value(request_id: str, requester_badge_id: str, client_ip: s
 
         rec_id = req["record_id"]
         raw_data = _raw_vault.get(rec_id, {
-            "aadhaar": "4829 1042 8492",
+            "aadhaar": "[Aadhaar Redacted]",
             "pan": "ABCDE1234F",
             "bank_account": "987654321098",
             "phone": "+91 98765 43210",
@@ -739,14 +760,17 @@ def detokenize_pii_text(
     detokenized = token_pat.sub(_restore, tokenized_text or "")
 
     with _lock:
-        audit_transaction_id = _log_dpdp_audit_action(
-            action="AUTHORIZED_DETOKENIZE",
-            actor_badge_id=actor_id,
-            actor_role=actor_role,
-            record_id=record_id,
-            legal_basis="AUTHORIZED_INVESTIGATION",
-            outcome="SUCCESS",
-            details=f"Detokenized {restored_count} PII token(s). Reason: {reason}",
+        _audit_logs.insert(
+            0,
+            {
+                "audit_id": f"DPDP-AUD-{_now_ms()}",
+                "timestamp": _now_iso(),
+                "actor_id": actor_id,
+                "actor_role": actor_role,
+                "action": "AUTHORIZED_DETOKENIZE",
+                "record_id": record_id,
+                "details": f"Detokenized {restored_count} PII token(s). Reason: {reason}",
+            },
         )
 
     return {
@@ -754,58 +778,122 @@ def detokenize_pii_text(
         "restored_tokens_count": restored_count,
         "audited_by": actor_id,
         "actor_role": actor_role,
-        "audit_transaction_id": audit_transaction_id,
     }
- feat/728-backup-validation
 
 
- feat/728-backup-validation
-# -----------------------------------------------------------------------------
-# Privacy Data Erasure Eligibility
-# -----------------------------------------------------------------------------
+def _init_defaults():
+    """Pre-seed sample records."""
+    submit_unmask_request({
+        "record_id": "REP-2026-DELHI-8841",
+        "field_name": "aadhaar",
+        "case_fir_number": "FIR No. 142/2026 PS Cyber Crime",
+        "legal_basis": "SECTION_91_CRPC",
+        "justification": "Court-mandated Section 91 CrPC notice to verify victim KYC against mule account beneficiary records.",
+        "requester_badge_id": "OFF-IO-4412",
+        "requester_name": "Inspector Rajesh Kumar",
+        "requester_role": "INVESTIGATOR",
+    })
 
-def check_erasure_eligibility(
-    record_id: str,
-    requester_badge_id: str,
-    retention_until: int | None = None,
-    legal_hold: bool = False,
-    legal_basis: str = "DPDP_ERASURE_REQUEST",
-    client_ip: str = "127.0.0.1",
-    now: int | None = None,
+
+# Initialize on module load
+_init_defaults()
+
+
+# ---------------------------------------------------------------------------
+# Post-Redaction Verification Gate for Exported Case Bundles (#967)
+# ---------------------------------------------------------------------------
+
+REDACTION_POLICY_VERSION = "dpdp-export-gate-v1"
+
+_GATE_AADHAAR_RE = re.compile(r"\b[2-9]\d{3}[ -]\d{4}[ -]\d{4}\b|\b[2-9]\d{11}\b")
+_GATE_PAN_RE = re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")
+_GATE_PHONE_RE = re.compile(r"(?<!X)(?:\+91[\s\-]?|0)?\b[6-9]\d{9}\b|\b[6-9]\d{4}[\s\-]\d{5}\b")
+_GATE_UPI_RE = re.compile(r"\b[a-zA-Z0-9][a-zA-Z0-9._-]{1,64}@[a-zA-Z]{2,32}\b")
+
+
+class RedactionVerificationError(RuntimeError):
+    """Raised when unredacted PII is detected after sanitization (fail-closed)."""
+
+    def __init__(self, leaked_counts: dict[str, int], policy_version: str = REDACTION_POLICY_VERSION) -> None:
+        self.leaked_counts = dict(leaked_counts)
+        self.policy_version = policy_version
+        summary = ", ".join(f"{k}={v}" for k, v in sorted(leaked_counts.items()))
+        super().__init__(f"Post-redaction verification failed ({summary})")
+
+
+def scan_serialized_for_pii(serialized: str) -> dict[str, int]:
+    """Scan serialized export text for unredacted PII tokens. Returns counts only (never raw PII)."""
+    text = serialized or ""
+    counts: dict[str, int] = {}
+
+    aadhaar_hits = len(_GATE_AADHAAR_RE.findall(text))
+    if aadhaar_hits:
+        counts["AADHAAR"] = aadhaar_hits
+
+    pan_hits = len(_GATE_PAN_RE.findall(text))
+    if pan_hits:
+        counts["PAN"] = pan_hits
+
+    phone_hits = len(_GATE_PHONE_RE.findall(text))
+    if phone_hits:
+        counts["PHONE"] = phone_hits
+
+    upi_hits = 0
+    for match in _GATE_UPI_RE.finditer(text):
+        token = match.group(0)
+        if "***" in token:
+            continue
+        upi_hits += 1
+    if upi_hits:
+        counts["UPI_VPA"] = upi_hits
+
+    return counts
+
+
+def sanitize_and_verify_export(
+    payload: Any,
+    *,
+    mask_types: Optional[list[str]] = None,
+    salt: str = DEFAULT_SALT,
+    sanitizer_fn: Any = None,
 ) -> dict[str, Any]:
-    """Check whether a record is eligible for erasure without deleting it."""
-    if not record_id.strip() or not requester_badge_id.strip():
-        raise ValueError("Record ID and verified requester ID are required.")
+    """Sanitize a case bundle copy and run a fail-closed post-redaction verification gate."""
+    working_copy = copy.deepcopy(payload)
+    fn = sanitizer_fn or sanitize_object
+    sanitized, detected = fn(working_copy, mask_types=mask_types, salt=salt)
 
-    checked_at = _now_ms() if now is None else now
+    serialized = json.dumps(sanitized, ensure_ascii=False)
+    leaked = scan_serialized_for_pii(serialized)
+    if leaked:
+        with _lock:
+            _log_dpdp_audit_action(
+                action="EXPORT_REDACTION_GATE_BLOCKED",
+                actor_badge_id="SYSTEM",
+                actor_role="DPDP_GATE",
+                record_id="EXPORT_BUNDLE",
+                legal_basis="DPDP_ACT_2023",
+                outcome="BLOCKED",
+                details=f"Blocked export due to unredacted PII categories: {sorted(leaked.keys())}",
+            )
+        raise RedactionVerificationError(leaked)
 
-    if legal_hold:
-        eligible = False
-        reason = "LEGAL_HOLD_ACTIVE"
-    elif retention_until is not None and checked_at < retention_until:
-        eligible = False
-        reason = "STATUTORY_RETENTION_ACTIVE"
-    else:
-        eligible = True
-        reason = "ELIGIBLE_FOR_ERASURE"
-
-    audit_id = _log_dpdp_audit_action(
-        action="ERASURE_ELIGIBILITY_CHECKED",
-        actor_badge_id=requester_badge_id,
-        actor_role="DATA_SUBJECT",
-        record_id=record_id,
-        legal_basis=legal_basis,
-        outcome="ELIGIBLE" if eligible else "BLOCKED",
-        details=reason,
-        client_ip=client_ip,
-    )
+    redaction_counts: dict[str, int] = {}
+    for item in detected:
+        kind = str(item.get("entity_type", "UNKNOWN"))
+        redaction_counts[kind] = redaction_counts.get(kind, 0) + 1
 
     return {
-        "record_id": record_id,
-        "eligible_for_erasure": eligible,
-        "reason": reason,
-        "checked_at": checked_at,
-        "audit_id": audit_id,
+        "sanitized_payload": sanitized,
+        "redaction_report": {
+            "policy_version": REDACTION_POLICY_VERSION,
+            "verified": True,
+            "verified_at": _now_iso(),
+            "redaction_counts": redaction_counts,
+            "total_redactions": sum(redaction_counts.values()),
+            "leaked_counts": {},
+        },
+    }
+
 
 # ---------------------------------------------------------------------------
 # Deterministic PII Tokenization & Authorized Detokenization
@@ -897,10 +985,58 @@ def detokenize_pii_text(
         "restored_tokens_count": restored_count,
         "audited_by": actor_id,
         "actor_role": actor_role,
+        "audit_transaction_id": audit_transaction_id,
+    }
 
+
+# -----------------------------------------------------------------------------
+# Privacy Data Erasure Eligibility
+# -----------------------------------------------------------------------------
+
+def check_erasure_eligibility(
+    record_id: str,
+    requester_badge_id: str,
+    retention_until: int | None = None,
+    legal_hold: bool = False,
+    legal_basis: str = "DPDP_ERASURE_REQUEST",
+    client_ip: str = "127.0.0.1",
+    now: int | None = None,
+) -> dict[str, Any]:
+    """Check whether a record is eligible for erasure without deleting it."""
+    if not record_id.strip() or not requester_badge_id.strip():
+        raise ValueError("Record ID and verified requester ID are required.")
+
+    checked_at = _now_ms() if now is None else now
+
+    if legal_hold:
+        eligible = False
+        reason = "LEGAL_HOLD_ACTIVE"
+    elif retention_until is not None and checked_at < retention_until:
+        eligible = False
+        reason = "STATUTORY_RETENTION_ACTIVE"
+    else:
+        eligible = True
+        reason = "ELIGIBLE_FOR_ERASURE"
+
+    audit_id = _log_dpdp_audit_action(
+        action="ERASURE_ELIGIBILITY_CHECKED",
+        actor_badge_id=requester_badge_id,
+        actor_role="DATA_SUBJECT",
+        record_id=record_id,
+        legal_basis=legal_basis,
+        outcome="ELIGIBLE" if eligible else "BLOCKED",
+        details=reason,
+        client_ip=client_ip,
+    )
+
+    return {
+        "record_id": record_id,
+        "eligible_for_erasure": eligible,
+        "reason": reason,
+        "checked_at": checked_at,
+        "audit_id": audit_id,
     }
 
 
 # Initialize sample state on module load.
 _init_defaults()
-

@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import wraps
 import hashlib
+import threading
 from threading import RLock
 from typing import Any, Callable, Iterator, ParamSpec, TypeVar
 
@@ -21,9 +22,9 @@ from app.data.seed_graph import (
 )
 from app.services.graph_store import create_graph_store
 
+_graph_lock: RLock = threading.RLock()
 _graph: nx.Graph | None = None
 _graph_store = None
-_graph_lock = RLock()
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
@@ -32,10 +33,14 @@ HARVESTED_HONEYPOT_ACCOUNTS: set[str] = set()
 
 
 def _get_store():
-    """Return the configured graph adapter."""
+    """Return the configured graph adapter, lazily initializing it thread-safely."""
     global _graph_store
+
     if _graph_store is None:
-        _graph_store = create_graph_store()
+        with _graph_lock:
+            if _graph_store is None:
+                _graph_store = create_graph_store()
+
     return _graph_store
 
 
@@ -60,17 +65,28 @@ def mutate_graph() -> Iterator[nx.Graph]:
 
 def _build_graph() -> nx.Graph:
     """Build and initialize the configured graph backend."""
+    with _graph_lock:
+        store = _get_store()
+        store.seed_graph(
+            accounts=ACCOUNTS,
+            edges=EDGES,
+            flagged_accounts=FLAGGED_ACCOUNTS,
+            known_mule_accounts=KNOWN_MULE_ACCOUNTS,
+        )
+        return store.load_graph()
 
-    store = _get_store()
 
-    store.seed_graph(
-        accounts=ACCOUNTS,
-        edges=EDGES,
-        flagged_accounts=FLAGGED_ACCOUNTS,
-        known_mule_accounts=KNOWN_MULE_ACCOUNTS,
-    )
-
-    return store.load_graph()
+def _sync_node_flags(graph: nx.Graph) -> None:
+    """Synchronize module-level account flag sets safely from graph node metadata."""
+    for account, attrs in graph.nodes(data=True):
+        if not isinstance(attrs, dict):
+            continue
+        if bool(attrs.get("harvested", False)):
+            HARVESTED_HONEYPOT_ACCOUNTS.add(account)
+        if bool(attrs.get("flagged", False)):
+            FLAGGED_ACCOUNTS.add(account)
+        if bool(attrs.get("known_mule", False)):
+            KNOWN_MULE_ACCOUNTS.add(account)
 
 
 def get_mutable_graph() -> nx.Graph:
@@ -80,19 +96,9 @@ def get_mutable_graph() -> nx.Graph:
 
     with _graph_lock:
         if _graph is None:
-            _graph = _build_graph()
-
-            for account in _graph.nodes:
-                node = _graph.nodes[account]
-
-                if node.get("harvested"):
-                    HARVESTED_HONEYPOT_ACCOUNTS.add(account)
-
-                if node.get("flagged"):
-                    FLAGGED_ACCOUNTS.add(account)
-
-                if node.get("known_mule"):
-                    KNOWN_MULE_ACCOUNTS.add(account)
+            initialized = _build_graph()
+            _sync_node_flags(initialized)
+            _graph = initialized
 
         return _graph
 
@@ -108,6 +114,19 @@ def get_graph() -> nx.Graph:
     """Return an isolated graph copy; use mutate_graph() for shared mutations."""
 
     return get_graph_snapshot()
+
+
+def reset_graph_state(*, close_store: bool = False) -> None:
+    """Reset cached graph and store state under lock (for controlled reloads and tests)."""
+    global _graph, _graph_store
+
+    with _graph_lock:
+        store = _graph_store
+        _graph = None
+        _graph_store = None
+        HARVESTED_HONEYPOT_ACCOUNTS.clear()
+        if close_store and store is not None and hasattr(store, "close"):
+            store.close()
 
 
 def get_neighborhood_subgraph(

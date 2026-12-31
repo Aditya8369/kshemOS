@@ -218,27 +218,24 @@ class PersistentAuditLedger:
                 );
                 """
             )
-
-        conn.execute(
-            """
-            CREATE TRIGGER IF NOT EXISTS prevent_audit_checkpoint_update
-            BEFORE UPDATE ON audit_checkpoints
-            BEGIN
-                SELECT RAISE(ABORT, 'Finalized audit checkpoints are immutable');
-            END;
-            """
-        )
-
-        conn.execute(
-            """
-            CREATE TRIGGER IF NOT EXISTS prevent_audit_checkpoint_delete
-            BEFORE DELETE ON audit_checkpoints
-            BEGIN
-                SELECT RAISE(ABORT, 'Finalized audit checkpoints cannot be deleted');
-            END;
-            """
-        )
-
+            conn.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS prevent_audit_checkpoint_update
+                BEFORE UPDATE ON audit_checkpoints
+                BEGIN
+                    SELECT RAISE(ABORT, 'Finalized audit checkpoints are immutable');
+                END;
+                """
+            )
+            conn.execute(
+                """
+                CREATE TRIGGER IF NOT EXISTS prevent_audit_checkpoint_delete
+                BEFORE DELETE ON audit_checkpoints
+                BEGIN
+                    SELECT RAISE(ABORT, 'Finalized audit checkpoints cannot be deleted');
+                END;
+                """
+            )
         finally:
             self._close_if_transient(conn)
 
