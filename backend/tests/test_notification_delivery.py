@@ -1,3 +1,4 @@
+﻿from datetime import datetime, timedelta, timezone
 import sys
 from pathlib import Path
 
@@ -116,3 +117,119 @@ def test_idempotency_does_not_suppress_different_recipients():
         provider_code="", idempotency_key="shared-key",
     )
     assert first["delivery_id"] != second["delivery_id"]
+
+
+def test_provider_acknowledgement_marks_delivery_delivered():
+    svc = NotificationDeliveryService()
+    record = svc.record_delivery(
+        tenant_id="t1", event_ref="INC-20",
+        recipient_id="u1", channel="email",
+        status="processing", provider_code="",
+        idempotency_key="ack-1",
+    )
+
+    result = svc.reconcile_provider_acknowledgement(
+        delivery_id=record["delivery_id"],
+        tenant_id="t1",
+        provider="provider-a",
+        acknowledgement_id="ack-100",
+        provider_status="delivered",
+    )
+
+    assert result["status"] == "delivered"
+    assert result["duplicate_acknowledgement"] is False
+
+
+def test_duplicate_provider_acknowledgement_is_idempotent():
+    svc = NotificationDeliveryService()
+    record = svc.record_delivery(
+        tenant_id="t1", event_ref="INC-21",
+        recipient_id="u1", channel="sms",
+        status="processing", provider_code="",
+        idempotency_key="ack-2",
+    )
+
+    args = {
+        "delivery_id": record["delivery_id"],
+        "tenant_id": "t1",
+        "provider": "provider-a",
+        "acknowledgement_id": "ack-200",
+        "provider_status": "delivered",
+    }
+
+    first = svc.reconcile_provider_acknowledgement(**args)
+    second = svc.reconcile_provider_acknowledgement(**args)
+
+    assert first["status"] == "delivered"
+    assert second["duplicate_acknowledgement"] is True
+    assert len(second["retry_history"]) == len(first["retry_history"])
+
+
+def test_provider_failure_is_recorded():
+    svc = NotificationDeliveryService()
+    record = svc.record_delivery(
+        tenant_id="t1", event_ref="INC-22",
+        recipient_id="u1", channel="push",
+        status="processing", provider_code="",
+        idempotency_key="ack-3",
+    )
+
+    result = svc.reconcile_provider_acknowledgement(
+        delivery_id=record["delivery_id"],
+        tenant_id="t1",
+        provider="provider-b",
+        acknowledgement_id="ack-300",
+        provider_status="failed",
+        details="Provider rejected the request",
+    )
+
+    assert result["status"] == "failed"
+    assert result["failure_reason"] == "Provider rejected the request"
+
+
+def test_delayed_provider_acknowledgement_is_detected():
+    svc = NotificationDeliveryService()
+    record = svc.record_delivery(
+        tenant_id="t1", event_ref="INC-23",
+        recipient_id="u1", channel="email",
+        status="processing", provider_code="",
+        idempotency_key="ack-4",
+    )
+
+    with svc._open_session() as session:
+        row = session.get(
+            __import__(
+                "app.services.notification_delivery_models",
+                fromlist=["NotificationDeliveryRow"],
+            ).NotificationDeliveryRow,
+            record["delivery_id"],
+        )
+        row.updated_at = datetime.now(timezone.utc) - timedelta(minutes=10)
+        session.commit()
+
+    result = svc.reconcile_delayed_acknowledgements(
+        tenant_id="t1", timeout_seconds=60,
+    )
+
+    assert result["delayed"] == 1
+    assert record["delivery_id"] in result["delivery_ids"]
+
+
+def test_acknowledgement_cannot_cross_tenant_boundary():
+    svc = NotificationDeliveryService()
+    record = svc.record_delivery(
+        tenant_id="tenant-a", event_ref="INC-24",
+        recipient_id="u1", channel="email",
+        status="processing", provider_code="",
+        idempotency_key="ack-5",
+    )
+
+    with pytest.raises(KeyError):
+        svc.reconcile_provider_acknowledgement(
+            delivery_id=record["delivery_id"],
+            tenant_id="tenant-b",
+            provider="provider-a",
+            acknowledgement_id="ack-500",
+            provider_status="delivered",
+        )
+

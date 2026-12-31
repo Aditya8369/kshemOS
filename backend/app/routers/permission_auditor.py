@@ -9,6 +9,10 @@ from fastapi.security import HTTPAuthorizationCredentials
 
 from app.security import Principal, bearer_scheme, get_current_principal
 from app.services.jwt_auth_ratelimit import SlidingWindowRateLimiter
+from app.services.least_privilege_drift import (
+    detect_least_privilege_drift,
+    export_role_matrix,
+)
 from app.services.permission_auditor_service import (
     COMBINATION_RULES,
     MAX_REPORT_BYTES,
@@ -109,3 +113,32 @@ def delete_analysis(
     if not delete_analysis_by_id(analysis_id, principal.subject):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Analysis not found")
     return {"deleted": True, "analysis_id": analysis_id}
+
+
+@router.post("/drift")
+def run_least_privilege_drift_audit(
+    payload: dict,
+    principal: Principal = Depends(get_current_principal),
+) -> dict:
+    """Compare principal granted scopes and sessions against approved role baselines."""
+    try:
+        return detect_least_privilege_drift(
+            principals=payload.get("principals", []),
+            role_baselines=payload.get("role_baselines", {}),
+            sessions=payload.get("sessions", []),
+            stale_session_hours=float(payload.get("stale_session_hours", 24.0)),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/role-matrix")
+def get_role_matrix_export(
+    payload: dict,
+    principal: Principal = Depends(get_current_principal),
+) -> dict:
+    """Export a deterministic role-to-scope compliance matrix."""
+    try:
+        return export_role_matrix(payload.get("role_baselines", {}))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

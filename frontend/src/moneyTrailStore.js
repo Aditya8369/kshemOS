@@ -817,6 +817,11 @@ export class MoneyTrailStore {
       txns = transactions;
     }
 
+    // Reconstruction defaults to demo data for an empty list. Never import that fallback.
+    if (txns.length === 0) {
+      throw new Error('Import must contain at least one transaction.');
+    }
+
     this.cachedAnalysis = reconstructMoneyTrail(caseId, txns);
     this.notify();
     return this.cachedAnalysis;

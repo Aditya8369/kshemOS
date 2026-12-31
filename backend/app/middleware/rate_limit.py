@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import os
@@ -20,7 +21,7 @@ from app.security import get_current_principal
 
 logger = logging.getLogger("kshemos.rate_limit")
 
-EXCLUDED_PATHS = frozenset({"/", "/health", "/docs", "/openapi.json", "/redoc"})
+EXCLUDED_PATHS = frozenset({"/", "/health", "/docs", "/openapi.json", "/redoc", "/api/admin/rate-limit/metrics"})
 
 
 @dataclass(frozen=True)
@@ -33,23 +34,74 @@ class RateLimitDecision:
 
 
 class RateLimitTelemetry:
-    """Bounded quota-exhaustion telemetry counter."""
+    """Bounded telemetry for rate-limit decisions."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_events: int = 10000) -> None:
         self._lock = threading.Lock()
         self._exceeded_total: dict[tuple[str, str, str], int] = defaultdict(int)
+        self._events = deque(maxlen=max_events)
+
+    def record_request(
+        self,
+        principal_type: str,
+        route: str,
+        client_key: str,
+        allowed: bool,
+        algorithm: str = "sliding_window",
+    ) -> None:
+        client_hash = hashlib.sha256(client_key.encode()).hexdigest()[:12]
+        with self._lock:
+            self._events.append({
+                "timestamp": time.time(),
+                "route": route,
+                "client": client_hash,
+                "allowed": allowed,
+            })
+            if not allowed:
+                self._exceeded_total[(principal_type, route, algorithm)] += 1
 
     def record_exceeded(self, principal_type: str, route: str, algorithm: str = "sliding_window") -> None:
-        try:
-            key = (principal_type, route, algorithm)
-            with self._lock:
-                self._exceeded_total[key] += 1
-        except Exception:
-            pass
+        with self._lock:
+            self._exceeded_total[(principal_type, route, algorithm)] += 1
 
-    def snapshot(self) -> dict[tuple[str, str, str], int]:
+    def snapshot(self) -> dict:
         with self._lock:
             return dict(self._exceeded_total)
+
+    def dashboard_snapshot(self, hours: int = 24) -> dict:
+        cutoff = time.time() - hours * 3600
+        with self._lock:
+            events = [event.copy() for event in self._events if event["timestamp"] >= cutoff]
+
+        endpoints = defaultdict(lambda: {"allowed": 0, "rejected": 0})
+        clients = defaultdict(int)
+        trends = defaultdict(lambda: {"allowed": 0, "rejected": 0})
+        allowed = rejected = 0
+
+        for event in events:
+            outcome = "allowed" if event["allowed"] else "rejected"
+            endpoints[event["route"]][outcome] += 1
+            if event["allowed"]:
+                allowed += 1
+            else:
+                rejected += 1
+                clients[event["client"]] += 1
+
+            bucket = time.strftime("%Y-%m-%dT%H:00:00Z", time.gmtime(event["timestamp"]))
+            trends[bucket][outcome] += 1
+
+        return {
+            "period_hours": hours,
+            "total_requests": allowed + rejected,
+            "allowed": allowed,
+            "rejected": rejected,
+            "endpoints": dict(endpoints),
+            "frequently_throttled_clients": [
+                {"client_id": client, "rejected": count}
+                for client, count in sorted(clients.items(), key=lambda item: item[1], reverse=True)[:10]
+            ],
+            "trends": dict(sorted(trends.items())),
+        }
 
 
 class SlidingWindowRateLimiter:
@@ -120,7 +172,14 @@ def resolve_rate_limit_key(request: Request) -> tuple[str, str]:
                 principal = get_current_principal(
                     HTTPAuthorizationCredentials(scheme="Bearer", credentials=token.strip())
                 )
-                return f"principal:{principal.role}:{principal.officer_id}", "principal"
+                tenant_id = principal.tenant_id or "__no_tenant__"
+                service_id = principal.service_id or "__no_service__"
+                principal_id = principal.officer_id or principal.subject
+                return (
+                    f"tenant:{tenant_id}:service:{service_id}:"
+                    f"principal:{principal.role}:{principal_id}",
+                    "principal",
+                )
             except HTTPException:
                 pass
 
@@ -147,7 +206,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             win_sec = int(os.getenv("RATE_LIMIT_WINDOW_SECONDS", "60"))
             limiter = SlidingWindowRateLimiter(requests_limit=req_limit, window_seconds=win_sec)
         self.limiter = limiter
-        self.telemetry = telemetry or RateLimitTelemetry()
+        self.telemetry = telemetry if telemetry is not None else rate_limit_telemetry
 
     async def dispatch(self, request: Request, call_next):
         if not self.enabled or request.url.path in EXCLUDED_PATHS:
@@ -158,7 +217,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         decision = self.limiter.check(key)
 
         if not decision.allowed:
-            self.telemetry.record_exceeded(principal_type, request.url.path)
+            self.telemetry.record_request(
+                principal_type, request.url.path, key, allowed=False
+            )
             logger.warning(
                 "rate_limit_exceeded principal_type=%s path=%s limit=%d retry_after=%d",
                 principal_type,
@@ -178,7 +239,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             )
 
         response = await call_next(request)
+        self.telemetry.record_request(
+            principal_type, request.url.path, key, allowed=True
+        )
         response.headers["X-RateLimit-Limit"] = str(decision.limit)
         response.headers["X-RateLimit-Remaining"] = str(decision.remaining)
         response.headers["X-RateLimit-Reset"] = str(decision.reset_seconds)
         return response
+\n\nrate_limit_telemetry = RateLimitTelemetry()\n

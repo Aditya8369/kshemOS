@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -11,14 +11,17 @@ import {
 } from 'lucide-react';
 import {
   clearOfflineData,
+  clearSyncDiagnostics,
   clearSyncHistory,
   discardQueueItem,
   getSyncHistory,
+  getSyncDiagnostics,
   getSyncQueue,
   isOnline,
   processSyncQueue,
   retryQueueItem,
   INCIDENTS_CHANGED_EVENT,
+  SYNC_STATUS_CHANGED_EVENT,
 } from '../../api';
 import { STATUS_LABEL } from './display';
 
@@ -26,14 +29,30 @@ export default function SyncQueueDrawer({ isOpen, onClose, onResolveConflict }) 
   const [activeTab, setActiveTab] = useState('queue');
   const [queue, setQueue] = useState(() => getSyncQueue());
   const [history, setHistory] = useState(() => getSyncHistory());
+  const [diagnostics, setDiagnostics] = useState(() => getSyncDiagnostics());
   const [syncing, setSyncing] = useState(false);
   const [notice, setNotice] = useState(null);
+
+  useEffect(() => {
+    if (!isOpen) return undefined;
+
+    const refreshFromSync = () => {
+      setQueue(getSyncQueue());
+      setHistory(getSyncHistory());
+      setDiagnostics(getSyncDiagnostics());
+    };
+    globalThis.addEventListener?.(SYNC_STATUS_CHANGED_EVENT, refreshFromSync);
+
+    return () =>
+      globalThis.removeEventListener?.(SYNC_STATUS_CHANGED_EVENT, refreshFromSync);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
   function refresh() {
     setQueue(getSyncQueue());
     setHistory(getSyncHistory());
+    setDiagnostics(getSyncDiagnostics());
   }
 
   async function handleSyncAll() {
@@ -48,8 +67,8 @@ export default function SyncQueueDrawer({ isOpen, onClose, onResolveConflict }) 
     }
   }
 
-  function handleRetry(queueId) {
-    retryQueueItem(queueId);
+  async function handleRetry(queueId) {
+    await retryQueueItem(queueId);
     refresh();
     globalThis.dispatchEvent?.(new Event(INCIDENTS_CHANGED_EVENT));
   }
@@ -65,9 +84,14 @@ export default function SyncQueueDrawer({ isOpen, onClose, onResolveConflict }) 
     refresh();
   }
 
+  function handleClearDiagnostics() {
+    clearSyncDiagnostics();
+    refresh();
+  }
+
   async function handleWipeDevice() {
     const confirmed = globalThis.confirm?.(
-      'Sign out and erase all local field drafts, sync history, and cached incidents from this device?',
+      'Sign out and erase all local field drafts, sync history, sync diagnostics, and cached incidents from this device?',
     );
 
     if (globalThis.confirm && !confirmed) return;
@@ -129,6 +153,17 @@ export default function SyncQueueDrawer({ isOpen, onClose, onResolveConflict }) 
             >
               <History size={14} />
               <span>Sync Audit Log ({history.length})</span>
+            </button>
+            <button
+              onClick={() => setActiveTab('diagnostics')}
+              className={`flex-1 py-2 text-xs font-semibold rounded-xl border transition-colors flex items-center justify-center gap-1.5 ${
+                activeTab === 'diagnostics'
+                  ? 'bg-[var(--saffron)] text-[var(--ink)] border-[var(--saffron)] font-bold'
+                  : 'bg-[var(--ink)] border-[var(--navy-line)] text-[var(--mist)] hover:text-white'
+              }`}
+            >
+              <Clock size={14} />
+              <span>Diagnostics ({diagnostics.length})</span>
             </button>
           </div>
         </div>
@@ -294,7 +329,7 @@ export default function SyncQueueDrawer({ isOpen, onClose, onResolveConflict }) 
                 ))}
               </>
             )
-          ) : (
+          ) : activeTab === 'history' ? (
             history.length === 0 ? (
               <div className="py-16 text-center text-sm text-[var(--mist)]">
                 No sync history recorded yet.
@@ -340,6 +375,53 @@ export default function SyncQueueDrawer({ isOpen, onClose, onResolveConflict }) 
                 ))}
               </div>
             )
+          ) : (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 pb-1">
+                <div className="text-[11px] text-[var(--mist)]">
+                  Bounded, encrypted replay metadata. Incident content and raw errors are excluded.
+                </div>
+                <button
+                  onClick={handleClearDiagnostics}
+                  disabled={diagnostics.length === 0}
+                  className="text-[11px] text-[var(--mist)] hover:text-white underline disabled:opacity-40 disabled:no-underline"
+                >
+                  Clear diagnostics
+                </button>
+              </div>
+              {diagnostics.length === 0 ? (
+                <div className="py-16 text-center text-sm text-[var(--mist)]">
+                  No sync diagnostics recorded yet.
+                </div>
+              ) : (
+                diagnostics.slice().reverse().map((record, index) => (
+                  <div
+                    key={`${record.queueId}-${record.timestamp}-${index}`}
+                    className={`bg-[var(--ink)] border rounded-xl p-3 text-xs space-y-1 ${
+                      record.outcome === 'conflict_requires_resolution'
+                        ? 'border-rose-900/60'
+                        : 'border-[var(--navy-line)]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-white capitalize">
+                        {record.outcome.replace(/_/g, ' ')}
+                      </span>
+                      <span className="text-[10px] text-[var(--mist)] font-mono">
+                        {new Date(record.timestamp).toLocaleString()}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[var(--mist)]">
+                      {record.action} · {record.fromStatus} → {record.toStatus} · Retry count: {record.retryCount}
+                    </div>
+                    <div className="text-[10px] text-[var(--mist)]/80 font-mono">
+                      Operation {record.queueId.slice(-8)}
+                      {record.errorCategory && ` · ${record.errorCategory.replace(/_/g, ' ')}`}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
           )}
         </div>
 
@@ -361,7 +443,7 @@ export default function SyncQueueDrawer({ isOpen, onClose, onResolveConflict }) 
               <button
                 onClick={handleWipeDevice}
                 className="text-[11px] text-[var(--mist)] hover:text-rose-300 underline"
-                title="Erase local drafts, sync history, and cached incidents"
+                title="Erase local drafts, sync history, diagnostics, and cached incidents"
               >
                 Sign out &amp; wipe device data
               </button>

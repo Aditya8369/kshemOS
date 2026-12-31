@@ -16,8 +16,18 @@ from app.models import (
     TelephonyRouteVerificationResponse,
 )
 from app.services import cli_spoof_detection
+from app.services.cli_anomaly_pipeline import score_cli_trunk_anomaly
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/cli-spoof", tags=["CLI Spoof & SIM Box Detection"])
+
+
+class CliAnomalyScoreRequest(BaseModel):
+    claimed_cli: str = Field(..., min_length=1, max_length=64)
+    trunk_country_code: str = Field(default="IN", max_length=8)
+    asserted_identity: str = Field(default="", max_length=64)
+    calls_last_5m: int = Field(default=0, ge=0)
+    is_voip_ingress: bool = False
 
 
 @router.post("/verify", response_model=TelephonyRouteVerificationResponse)
@@ -87,4 +97,10 @@ def analyze_sip_headers_endpoint(payload: Dict[str, Any]):
         claimed_cli=str(payload.get("claimed_cli", "")),
         stir_shaken_verstat=str(payload.get("stir_shaken_verstat", "NONE")),
     )
+
+
+@router.post("/score-anomaly")
+def score_cli_anomaly_endpoint(payload: CliAnomalyScoreRequest):
+    """Deterministically score caller-ID format anomalies, trunk mismatch, and redial velocity."""
+    return score_cli_trunk_anomaly(**payload.model_dump())
 
