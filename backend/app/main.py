@@ -23,7 +23,6 @@ from app.routers import (
     extension_guardian,
     permission_auditor,
     risk_propagation,
-
     jurisdiction,
     response_teams,
     mutual_aid,
@@ -41,16 +40,13 @@ from app.routers import (
     cli_spoof,
     syndicate_triage,
     mule_freeze,
-
     webhooks,
-
     provenance,
     regional_threat_mesh,
     takedown,
     field_seizure,
     emergency_killswitch,
     voice_deepfake,
-
     advisory_subscriptions,
     analytics_heatmap,
     audio_forensics,
@@ -59,7 +55,6 @@ from app.routers import (
     auth_security,
     chunked_evidence,
     citizen,
-    cli_spoof,
     coercion_scorer,
     complaint_packet,
     cooloff_guard,
@@ -73,19 +68,12 @@ from app.routers import (
     distributed_tracing,
     doc_verifier,
     domain_intel,
-    dpdp,
     dpdp_retention,
-    drills,
     email_forensics,
-    emergency_killswitch,
     entity_resolution,
-    evidence,
-    evidence_affidavit,
     evidence_vault,
     export_redaction,
-    field_seizure,
     freeze_notice,
-    geofence,
     graph,
     graph_occ,
     graph_simulator,
@@ -93,34 +81,23 @@ from app.routers import (
     honeypot,
     identity_verifier,
     impersonation,
-    incident_notifications,
     incident_playbooks,
     incidents,
     job_verify,
-    jurisdiction,
-    live_call_safety,
     llm,
     maintenance,
     merkle_affidavit,
     money_flow,
     money_trail,
-    mule_freeze,
-    multilingual_asr,
-    mutual_aid,
     ncrp_drafter,
-    official_contacts,
     officer,
     policy_admin,
     preparedness,
     privacy_threat_bloom,
-    provenance,
     rat_shield,
     recovery,
-    region_failover,
-    regional_threat_mesh,
     remote_guard,
     reputation,
-    response_teams,
     rule_benchmark,
     rule_versioning,
     scam,
@@ -135,40 +112,22 @@ from app.routers import (
     spatial_intelligence,
     stage_uniform_inspector,
     syndicate_honeypot,
-    syndicate_triage,
-    takedown,
     telecom_correlator,
     telecom_verify,
     telephony_honeypot,
     tenant_workload,
-    threat_intelligence,
     threat_pipeline,
     training_drills,
-    triage,
     upi_inspector,
     url_check,
     velocity_smurf,
     vernacular_alerts,
-    voice_deepfake,
     voice_fingerprint,
     voice_safety_hotline,
     wallet_inspector,
-
-    job_verify,
-    cyberbullying,
-    email_forensics,
-    impersonation,
-    money_flow,
-    identity_verifier,
-    sim_swap_warning,
-
-
     webhook_security,
     ws_pubsub,
-
-
     multimedia_verification,
-
 )
 from app.routers.audit import router as audit_router
 from app.security import try_resolve_optional_principal
@@ -653,7 +612,6 @@ async def audit_api_requests(request: Request, call_next):
 # Register centralized audit API.
 app.include_router(audit_router)
 
-
 app.include_router(webhooks.router)
 
 # Case audit-chain routes (/{incident_id}). Included AFTER audit_router so its
@@ -720,7 +678,4 @@ async def distributed_trace_middleware(request: Request, call_next):
             _tracing.reset_current_trace(token)
 
 
-
-
 app.include_router(maintenance.router)
-

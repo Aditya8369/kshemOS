@@ -1,4 +1,4 @@
-﻿"""Incident lifecycle with in-memory and PostgreSQL persistence."""
+"""Incident lifecycle with in-memory and PostgreSQL persistence."""
 
 from __future__ import annotations
 
@@ -8,19 +8,12 @@ import json
 import threading
 import time
 import uuid
-
-
-
 from typing import Any
 
 from sqlalchemy import delete, select
 
-from app.services import idempotency, incident_event_bridge
+from app.services import audit, idempotency, incident_event_bridge
 from app.services.incident_notifications import dispatch_incident_notifications
-from app.services import audit
-
-
-
 from app.services.persistence import (
     IDCounter,
     IncidentDomainEventRecord,
@@ -71,6 +64,9 @@ _lock = threading.Lock()
 _incident_id_counter = itertools.count(1)
 _incidents: dict[str, dict[str, Any]] = {}
 _staffing: dict[str, int] = {region: 0 for region in REGIONS}
+_escalation_approvals: dict[str, dict[str, Any]] = {}
+_handover_records: list[dict[str, Any]] = []
+_collaboration_notes: dict[str, dict[str, Any]] = {}
 
 _SAMPLE_EVIDENCE_INCIDENTS = (
     {
@@ -130,10 +126,6 @@ def _is_postgres() -> bool:
     return persistence_backend() == "postgres"
 
 
-_staffing: dict[str, int] = {region: 0 for region in REGIONS}
-_escalation_approvals: dict[str, dict[str, Any]] = {}
-
-
 def _normalize_incident_payload(payload: dict[str, Any]) -> dict[str, Any]:
     item = dict(payload)
     item.setdefault("lifecycle_state", "open")
@@ -144,7 +136,6 @@ def _normalize_incident_payload(payload: dict[str, Any]) -> dict[str, Any]:
     item.setdefault("handoffs", [])
     item.setdefault("version", 1)
     return item
-
 
 
 def seed_sample_evidence_incidents() -> None:
@@ -242,7 +233,7 @@ def derive_title(description: str) -> str:
     if len(first_sentence) <= TITLE_MAX_LENGTH:
         return first_sentence or "Untitled report"
 
-    return first_sentence[: TITLE_MAX_LENGTH - 1].rstrip() + "â€¦"
+    return first_sentence[: TITLE_MAX_LENGTH - 1].rstrip() + "…"
 
 
 def create_incident(
@@ -808,7 +799,10 @@ def merge_crdt_fields(
             if extra_fields:
                 updated.update(extra_fields)
             if conflicts:
-                updated["open_conflicts"] = sorted(`n                    conflicts,`n                    key=lambda conflict: json.dumps(conflict, sort_keys=True, default=str),`n                )
+                updated["open_conflicts"] = sorted(
+                    conflicts,
+                    key=lambda conflict: json.dumps(conflict, sort_keys=True, default=str),
+                )
             if not direct_changes:
                 updated["version"] = current.get("version", 1) + 1
                 updated["updated_at"] = ts
@@ -828,7 +822,10 @@ def merge_crdt_fields(
         if extra_fields:
             updated.update(extra_fields)
         if conflicts:
-            updated["open_conflicts"] = sorted(`n                    conflicts,`n                    key=lambda conflict: json.dumps(conflict, sort_keys=True, default=str),`n                )
+            updated["open_conflicts"] = sorted(
+                conflicts,
+                key=lambda conflict: json.dumps(conflict, sort_keys=True, default=str),
+            )
         if not direct_changes:
             updated["version"] = current.get("version", 1) + 1
             updated["updated_at"] = ts
@@ -1063,10 +1060,6 @@ def sync_queue_items(
     }
 
 
-
-
-
-
 def create_escalation_approval(
     incident_id: str,
     reason: str,
@@ -1079,77 +1072,6 @@ def create_escalation_approval(
 
     if not reason:
         raise ValueError("An escalation reason is required.")
-
-def update_impact_assessment(
-    incident_id: str,
-    *,
-    affected_population: int | None = None,
-    affected_areas: list[str] | None = None,
-    impacted_services: list[str] | None = None,
-    impact_category: str = "general",
-    source: str,
-    verification_status: str = "estimated",
-    now: int | None = None,
-) -> dict[str, Any] | None:
-    """Record an incident impact assessment and preserve its history."""
-    if affected_population is not None and (
-        not isinstance(affected_population, int)
-        or isinstance(affected_population, bool)
-        or affected_population < 0
-    ):
-        raise ValueError("affected_population must be a non-negative integer")
-
-    if not source or not source.strip():
-        raise ValueError("Assessment source is required")
-
-    if verification_status not in ("estimated", "verified"):
-        raise ValueError("verification_status must be estimated or verified")
-
-    if not impact_category or not impact_category.strip():
-        raise ValueError("impact_category is required")
-
-    now = now if now is not None else _now_ms()
-
-    assessment = {
-        "affected_population": affected_population,
-        "affected_areas": list(affected_areas or []),
-        "impacted_services": list(impacted_services or []),
-        "impact_category": impact_category.strip(),
-        "source": source.strip(),
-        "timestamp": now,
-        "verification_status": verification_status,
-    }
-
-    if _is_postgres():
-        with get_session() as session:
-            record = session.execute(
-                select(IncidentRecord)
-                .where(IncidentRecord.id == incident_id)
-                .with_for_update()
-            ).scalar_one_or_none()
-            if record is None:
-                return None
-
-            incident = _normalize_incident_payload(record.payload)
-            history = list(incident.get("impact_assessment_history", []))
-            history.append(assessment)
-
-            updated = {
-                **incident,
-                "impact_assessment": assessment,
-                "impact_assessment_history": history,
-                "updated_at": now,
-                "version": incident.get("version", 1) + 1,
-            }
-            record.payload = updated
-            record.updated_at = now
-            session.commit()
-            return {
-                **updated,
-                "impact_assessment": dict(assessment),
-                "impact_assessment_history": [dict(item) for item in history],
-            }
-
 
     with _lock:
         incident = _incidents.get(incident_id)
@@ -1267,6 +1189,80 @@ def get_escalation_approval(request_id: str) -> dict[str, Any] | None:
         return dict(request) if request else None
 
 
+def update_impact_assessment(
+    incident_id: str,
+    *,
+    affected_population: int | None = None,
+    affected_areas: list[str] | None = None,
+    impacted_services: list[str] | None = None,
+    impact_category: str = "general",
+    source: str,
+    verification_status: str = "estimated",
+    now: int | None = None,
+) -> dict[str, Any] | None:
+    """Record an incident impact assessment and preserve its history."""
+    if affected_population is not None and (
+        not isinstance(affected_population, int)
+        or isinstance(affected_population, bool)
+        or affected_population < 0
+    ):
+        raise ValueError("affected_population must be a non-negative integer")
+
+    if not source or not source.strip():
+        raise ValueError("Assessment source is required")
+
+    if verification_status not in ("estimated", "verified"):
+        raise ValueError("verification_status must be estimated or verified")
+
+    if not impact_category or not impact_category.strip():
+        raise ValueError("impact_category is required")
+
+    now = now if now is not None else _now_ms()
+
+    assessment = {
+        "affected_population": affected_population,
+        "affected_areas": list(affected_areas or []),
+        "impacted_services": list(impacted_services or []),
+        "impact_category": impact_category.strip(),
+        "source": source.strip(),
+        "timestamp": now,
+        "verification_status": verification_status,
+    }
+
+    if _is_postgres():
+        with get_session() as session:
+            record = session.execute(
+                select(IncidentRecord)
+                .where(IncidentRecord.id == incident_id)
+                .with_for_update()
+            ).scalar_one_or_none()
+            if record is None:
+                return None
+
+            incident = _normalize_incident_payload(record.payload)
+            history = list(incident.get("impact_assessment_history", []))
+            history.append(assessment)
+
+            updated = {
+                **incident,
+                "impact_assessment": assessment,
+                "impact_assessment_history": history,
+                "updated_at": now,
+                "version": incident.get("version", 1) + 1,
+            }
+            record.payload = updated
+            record.updated_at = now
+            session.commit()
+            return {
+                **updated,
+                "impact_assessment": dict(assessment),
+                "impact_assessment_history": [dict(item) for item in history],
+            }
+
+    with _lock:
+        incident = _incidents.get(incident_id)
+        if incident is None:
+            return None
 
         history = list(incident.get("impact_assessment_history", []))
         history.append(assessment)
@@ -1306,7 +1302,6 @@ def get_impact_assessment_history(
             dict(item)
             for item in incident.get("impact_assessment_history", [])
         ]
-
 
 
 def set_staffing(region: str, officers_on_duty: int) -> bool:
@@ -1505,6 +1500,9 @@ def reset() -> None:
 
     with _lock:
         _incidents.clear()
+        _escalation_approvals.clear()
+        _collaboration_notes.clear()
+        _handover_records.clear()
         _staffing.update({region: 0 for region in REGIONS})
         _incident_id_counter = itertools.count(1)
 
@@ -1533,14 +1531,6 @@ def save_triage_record(incident_id: str, triage: dict[str, Any]) -> bool:
             return False
         incident["triage"] = dict(triage)
         return True
-
-        _incidents.clear()
-        _collaboration_notes.clear()
-
-        _incidents.clear()
-        _escalation_approvals.clear()
-
-
 
 
 def update_incident_idempotent_authorized(
@@ -1586,7 +1576,6 @@ def update_incident_idempotent_authorized(
     )
 
 
-
 # ---------- Incident Resolution Quality Reviews ----------
 
 def submit_resolution_review(
@@ -1598,8 +1587,6 @@ def submit_resolution_review(
     feedback: str,
 ) -> dict[str, Any] | None:
     import copy
-    import uuid
-    from datetime import datetime, timezone
 
     reviewer_id = reviewer_id.strip()
     feedback = feedback.strip()
@@ -1695,11 +1682,7 @@ def get_resolution_review_statistics() -> dict[str, Any]:
         }
 
 
-
 # ---------- Analyst Shift Handover ----------
-
-_handover_records: list[dict[str, Any]] = []
-
 
 def create_shift_handover(
     outgoing_analyst: str,
@@ -1708,8 +1691,6 @@ def create_shift_handover(
     outstanding_actions: list[str],
 ) -> dict[str, Any]:
     import copy
-    import uuid
-    from datetime import datetime, timezone
 
     outgoing_analyst = outgoing_analyst.strip()
     incoming_analyst = incoming_analyst.strip()
@@ -1763,7 +1744,6 @@ def acknowledge_shift_handover(
     analyst_id: str,
 ) -> dict[str, Any] | None:
     import copy
-    from datetime import datetime, timezone
 
     with _lock:
         handover = next(
@@ -1801,10 +1781,8 @@ def get_shift_handovers(analyst_id: str) -> list[dict[str, Any]]:
             )
         ])
 
+
 # ---------- Analyst Collaboration Notes (Issue #725) ----------
-
-_collaboration_notes: dict[str, dict[str, Any]] = {}
-
 
 def create_collaboration_note(
     incident_id: str,
@@ -1813,8 +1791,6 @@ def create_collaboration_note(
 ) -> dict[str, Any] | None:
     import copy
     import re
-    import uuid
-    from datetime import datetime, timezone
 
     content = content.strip()
     if not content or len(content) > 2000:
@@ -1865,7 +1841,6 @@ def update_collaboration_note(
 ) -> dict[str, Any] | None:
     import copy
     import re
-    from datetime import datetime, timezone
 
     content = content.strip()
     if not content or len(content) > 2000:
@@ -1897,35 +1872,3 @@ def update_collaboration_note(
         note["updated_at"] = now
 
         return copy.deepcopy(note)
-
-
-    if not has_permission(principal, "incidents", "update"):
-        raise HTTPException(status_code=403, detail="Access forbidden")
-
-    current = get_incident(incident_id)
-    if current is None:
-        return {
-            "status": "failed",
-            "incident": None,
-            "server_incident": None,
-            "conflicting_fields": None,
-            "error": f"Incident {incident_id} not found on server",
-            "replayed": False,
-        }
-
-    require_incident_scope(principal, current)
-    if force and principal.role != "admin":
-        raise HTTPException(status_code=403, detail="Forced version overrides are not permitted")
-
-    return update_incident_idempotent(
-        incident_id,
-        changes,
-        subject=subject or principal.subject,
-        operation_id=operation_id,
-        expected_version=expected_version,
-        force=force,
-        now=now,
-    )
-
-
-

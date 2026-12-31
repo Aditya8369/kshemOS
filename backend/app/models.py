@@ -288,11 +288,6 @@ class Incident(BaseModel):
     first_response_at: Optional[int]
     resolved_at: Optional[int]
     resolution_review_status: str = "not_reviewed"
-    resolution_reviews: list[dict] = []
-
-
-
-    resolution_review_status: str = "not_reviewed"
     resolution_reviews: list[dict] = Field(default_factory=list)
     closure_requirements: list[str] = Field(default_factory=list)
     closure_checklist: dict[str, bool] = Field(default_factory=dict)
@@ -324,7 +319,6 @@ class Incident(BaseModel):
         default=None,
         description="Automated risk assessment, contributing factors, and override history",
     )
-
 
 
 class IncidentCreateRequest(BaseModel):
@@ -2539,7 +2533,6 @@ class FreezeStatsResponse(BaseModel):
     total_amount_protected_inr: float
 
 
-
 # ---------- Incident Resolution Quality Reviews ----------
 
 class ResolutionReviewRequest(BaseModel):
@@ -2548,8 +2541,7 @@ class ResolutionReviewRequest(BaseModel):
     feedback: str = Field(min_length=1, max_length=2000)
 
 
-     # ============================================================
-
+# ============================================================
 # OFFLINE-FIRST FIELD SEIZURE & DEVICE TRIAGE COMPANION MODELS
 # ============================================================
 
@@ -4050,8 +4042,3 @@ class PhishHeuristicEvaluationResponse(BaseModel):
     matched_takedown_notice_id: Optional[str] = None
     recommended_action: str
     killswitch_deep_link: str
-
-
-
-
-
