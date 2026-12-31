@@ -25,15 +25,16 @@ def test_incident_scope_detects_deliberate_leak_and_starts_fresh(incident_state_
 def test_graph_scope_detects_mutation_and_discards_adapter(graph_state_scope):
     original = fraud_graph._graph_store
     with graph_state_scope() as assert_clean:
-        fraud_graph.get_graph().add_node("TEST-ISOLATION-NODE")
-        fraud_graph._get_store().upsert_account("TEST-ISOLATION-NODE", flagged=True)
-        fraud_graph.FLAGGED_ACCOUNTS.add("TEST-ISOLATION-NODE")
+        with fraud_graph.mutate_graph() as graph:
+            graph.add_node("TEST-ISOLATION-NODE")
+            fraud_graph._get_store().upsert_account("TEST-ISOLATION-NODE", flagged=True)
+            fraud_graph.FLAGGED_ACCOUNTS.add("TEST-ISOLATION-NODE")
         with pytest.raises(AssertionError, match="fraud graph nodes leaked"):
             assert_clean()
     assert fraud_graph._graph_store is original
     with graph_state_scope() as assert_clean:
         assert_clean()
-        assert "TEST-ISOLATION-NODE" not in fraud_graph.get_graph()
+        assert "TEST-ISOLATION-NODE" not in fraud_graph.get_graph_snapshot()
         assert "TEST-ISOLATION-NODE" not in fraud_graph._get_store().load_graph()
         assert "TEST-ISOLATION-NODE" not in fraud_graph.FLAGGED_ACCOUNTS
 

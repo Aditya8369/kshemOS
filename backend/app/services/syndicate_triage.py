@@ -517,6 +517,7 @@ def _inspect_c2_endpoints(strings: List[str]) -> List[Dict[str, str]]:
 # Fraud Graph & Cross-Report Correlation Logic
 # -----------------------------------------------------------------------------
 
+@fraud_graph.graph_mutation
 def _inject_indicators_into_graph(
     incident_id: str,
     indicators: Dict[str, List[Any]],
@@ -527,7 +528,7 @@ def _inject_indicators_into_graph(
     into the KshemOS Fraud Graph, connecting them to the Incident and checking
     for cross-incident links.
     """
-    graph = fraud_graph.get_graph()
+    graph = fraud_graph.get_mutable_graph()
     nodes_added = 0
     now_iso = datetime.now(timezone.utc).isoformat()
 
