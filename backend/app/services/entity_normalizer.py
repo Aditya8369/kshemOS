@@ -1,16 +1,21 @@
 import re
 from urllib.parse import urlparse
 
-PHONE_PATTERN = re.compile(r"(?:\+?91[\s\-]?)?0?([6-9]\d{4}[\s\-]?\d{5})|\+\d{1,3}[\s\-]?\d{6,12}")
+PHONE_PATTERN = re.compile(r"(?:\+?91[\s\-]?)?0?[6-9]\d{4}[\s\-]?\d{5}|\+\d{1,3}[\s\-]?\d{6,12}")
 VPA_PATTERN = re.compile(r"\b([a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,64})\b")
-DOMAIN_PATTERN = re.compile(r"(?:https?://)?([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.(?:com|in|co\.in|org|net|xyz|top|online|shop|site|gov\.in|nic\.in))", re.I)
+DOMAIN_PATTERN = re.compile(
+    r"(?:https?://)?([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.(?:com|in|co\.in|org|net|io|app|live|info|click|icu|xyz|top|online|shop|site|tk|ml|gov\.in|nic\.in|gov))",
+    re.I,
+)
 ACCOUNT_PATTERN = re.compile(r"\b(\d{9,18})\b")
 
 FREEMAIL_HANDLES = {"gmail.com", "yahoo.com", "yahoo.in", "outlook.com", "hotmail.com", "proton.me"}
 
 
 def canonicalize_phone(raw: str) -> str | None:
-    digits = re.sub(r"\D", "", raw or "")
+    if not isinstance(raw, str):
+        return None
+    digits = re.sub(r"\D", "", raw)
     if len(digits) == 10 and digits[0] in "6789":
         return f"+91{digits}"
     if len(digits) == 11 and digits.startswith("0") and digits[1] in "6789":
@@ -23,7 +28,9 @@ def canonicalize_phone(raw: str) -> str | None:
 
 
 def canonicalize_vpa(raw: str) -> str | None:
-    cleaned = (raw or "").strip().lower()
+    if not isinstance(raw, str):
+        return None
+    cleaned = raw.strip().lower()
     if "@" not in cleaned:
         return None
     user, handle = cleaned.split("@", 1)
@@ -35,13 +42,16 @@ def canonicalize_vpa(raw: str) -> str | None:
 
 
 def canonicalize_domain(raw: str) -> str | None:
-    text = (raw or "").strip().lower()
+    if not isinstance(raw, str):
+        return None
+    text = raw.strip().lower()
     if not text:
         return None
     if "://" in text:
         host = (urlparse(text).hostname or "").lower()
     else:
         host = text.split("/")[0].split(":")[0].lower()
+    host = host.rstrip(".")
     if host.startswith("www."):
         host = host[4:]
     if host in FREEMAIL_HANDLES or "." not in host:
@@ -50,9 +60,13 @@ def canonicalize_domain(raw: str) -> str | None:
 
 
 def canonicalize_account(raw: str) -> str | None:
-    digits = re.sub(r"\D", "", raw or "")
+    if not isinstance(raw, str):
+        return None
+    digits = re.sub(r"\D", "", raw)
     if 9 <= len(digits) <= 18:
         if len(digits) == 10 and digits[0] in "6789":
+            return None
+        if len(digits) == 12 and digits.startswith("91") and digits[2] in "6789":
             return None
         return digits
     return None
