@@ -8,9 +8,9 @@ import {
   subscribePersistedState,
 } from './versionedStorage.js';
 
-function createMockStorage({ failFirstQuota = false } = {}) {
+function createMockStorage() {
   const store = new Map();
-  let quotaFailures = failFirstQuota ? 1 : 0;
+  let quotaFailures = 0;
 
   return {
     get length() {
@@ -33,6 +33,9 @@ function createMockStorage({ failFirstQuota = false } = {}) {
     },
     removeItem(k) {
       store.delete(k);
+    },
+    failNextQuota() {
+      quotaFailures += 1;
     },
   };
 }
@@ -73,7 +76,7 @@ test('loadPersistedState removes entry and returns fallback when migration fails
 });
 
 test('savePersistedStateDetailed prunes expired entries and retries on QuotaExceededError', () => {
-  const storage = createMockStorage({ failFirstQuota: true });
+  const storage = createMockStorage();
   globalThis.localStorage = storage;
 
   storage.setItem(
@@ -85,6 +88,7 @@ test('savePersistedStateDetailed prunes expired entries and retries on QuotaExce
     JSON.stringify({ version: 1, data: 'keep', expiresAt: Date.now() + 60000 })
   );
 
+  storage.failNextQuota();
   const res = savePersistedStateDetailed('new_item', { ok: true }, 1);
   assert.equal(res.ok, true);
   assert.equal(res.prunedCount, 1);
