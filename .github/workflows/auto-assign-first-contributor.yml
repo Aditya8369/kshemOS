@@ -57,12 +57,12 @@ jobs:
               const message = [
                 `@${candidate} has been automatically assigned because ${reason}.`,
                 '',
-                'I am temporarily unavailable today, 29 December, due to some unforeseen reasons. This automation is intended to help prevent contributor work from being delayed while I am away.',
+                'I am temporarily unavailable on 29 and 30 December due to some unforeseen reasons. I apologise for the short notice and for any inconvenience this may cause. This automation is in place across both days to help prevent contributor assignments from being delayed while I am away.',
                 '',
-                'Reviews, difficulty labels, and merging will be handled by me when I return. Until then, this automation is only intended to keep contributor assignments moving; please be patient while pending reviews, labels, and merges wait for my availability.',
+                'This workflow automatically assigns an unassigned issue or pull request to its human author when it is opened. It also checks existing open, unassigned issues and pull requests during its scheduled runs, including work created after this workflow was added. For an unassigned issue that receives a comment, the first eligible human commenter can be assigned. Existing assignees are always preserved, and bots and the repository owner are skipped.\n\nReviews, code checks, difficulty labels, and merging will be handled by me when I am available again after 30 December. Please do not treat automatic assignment as approval or a review; pending reviews, labels, and merges will wait until I return.',
                 '',
                 'I sincerely apologise for the inconvenience caused by my unavailability. Thank you for your patience, understanding, and contribution.'
-              ].join('\\n');
+              ].join('\n');
 
               await github.rest.issues.createComment({
                 ...context.repo,

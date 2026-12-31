@@ -41,7 +41,7 @@ test('the officer console rendered by the shell is the wired component', () => {
   const app = read('App.jsx');
   assert.match(
     app,
-    /import OfficerCommandCenter from '\.\/components\/OfficerCommandCenter'/,
+    /const OfficerCommandCenter = lazy\(\(\) => import\('\.\/components\/OfficerCommandCenter'\)\)/,
     'App.jsx must render the component that mounts the drawer',
   );
 });

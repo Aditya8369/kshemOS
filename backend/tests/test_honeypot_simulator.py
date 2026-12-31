@@ -207,7 +207,7 @@ class TestIocExtractionFraudGraphBridgeAndDebrief:
         fg = debrief["fraud_graph_payload"]
         assert fg["nodes_added"] >= 1 or len(fg["nodes"]) >= 3
         assert fg["ring_id"] is not None
-        graph = fraud_graph.get_graph()
+        graph = fraud_graph.get_graph_snapshot()
         assert fg["hub_node"] in graph
         upi_node = f"UPI-{upi_ioc['value']}"
         assert upi_node in graph
