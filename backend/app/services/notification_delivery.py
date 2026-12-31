@@ -309,6 +309,117 @@ class NotificationDeliveryService:
             self._records[delivery_id] = rec
             return asdict(rec)
 
+    def reconcile_provider_acknowledgement(
+        self, *, delivery_id: str, tenant_id: str,
+        provider: str, acknowledgement_id: str,
+        provider_status: str, details: str = "",
+    ) -> dict[str, Any]:
+        """Apply provider acknowledgements idempotently and within tenant scope."""
+        if not all((tenant_id, provider, acknowledgement_id)):
+            raise ValueError("Tenant, provider and acknowledgement ID are required")
+
+        normalized_status = provider_status.strip().lower()
+        if normalized_status not in {"delivered", "failed"}:
+            raise ValueError("Provider status must be delivered or failed")
+
+        with self._lock, self._open_session() as session:
+            row = session.get(NotificationDeliveryRow, delivery_id)
+            if not row or row.tenant_id != tenant_id:
+                raise KeyError("Delivery record not found")
+
+            history = list(row.retry_history or [])
+            ack_key = f"{provider}:{acknowledgement_id}"
+
+            # Duplicate provider acknowledgements must never change delivery state.
+            for entry in history:
+                if entry.get("acknowledgement_key") == ack_key:
+                    return {
+                        **asdict(self._row_to_record(row)),
+                        "duplicate_acknowledgement": True,
+                    }
+
+            if row.status in {"cancelled", "permanently_undeliverable"}:
+                raise ValueError("Delivery cannot accept provider acknowledgement")
+
+            now = datetime.now(timezone.utc)
+            history.append({
+                "event": "provider_acknowledgement",
+                "acknowledgement_key": ack_key,
+                "provider": provider,
+                "acknowledgement_id": acknowledgement_id,
+                "provider_status": normalized_status,
+                "details": details,
+                "timestamp": now.isoformat(),
+            })
+
+            row.status = normalized_status
+            row.provider_code = "" if normalized_status == "delivered" else "PROVIDER_FAILURE"
+            row.failure_reason = "" if normalized_status == "delivered" else (details or "Provider reported delivery failure")
+            row.retry_history = history
+            row.lease_owner = None
+            row.lease_expires_at = None
+            row.updated_at = now
+            session.commit()
+
+            record = self._row_to_record(row)
+            self._records[delivery_id] = record
+            return {
+                **asdict(record),
+                "duplicate_acknowledgement": False,
+            }
+
+    def reconcile_delayed_acknowledgements(
+        self, *, tenant_id: str, timeout_seconds: int = 300,
+    ) -> dict[str, Any]:
+        """Mark processing deliveries without timely provider confirmation as failed."""
+        if not tenant_id:
+            raise ValueError("Tenant ID is required")
+        if timeout_seconds <= 0:
+            raise ValueError("Timeout must be positive")
+
+        now = datetime.now(timezone.utc)
+        cutoff = now - timedelta(seconds=timeout_seconds)
+
+        with self._lock, self._open_session() as session:
+            rows = session.execute(
+                select(NotificationDeliveryRow).where(
+                    NotificationDeliveryRow.tenant_id == tenant_id,
+                    NotificationDeliveryRow.status == "processing",
+                )
+            ).scalars().all()
+
+            delayed = []
+            for row in rows:
+                if _ensure_utc(row.updated_at) > cutoff:
+                    continue
+
+                row.status = "failed"
+                row.provider_code = "ACK_TIMEOUT"
+                row.failure_reason = "Provider acknowledgement timed out"
+                row.lease_owner = None
+                row.lease_expires_at = None
+                row.updated_at = now
+
+                history = list(row.retry_history or [])
+                history.append({
+                    "event": "missing_provider_acknowledgement",
+                    "status": "failed",
+                    "reason": "ACK_TIMEOUT",
+                    "timeout_seconds": timeout_seconds,
+                    "timestamp": now.isoformat(),
+                })
+                row.retry_history = history
+                delayed.append(row.delivery_id)
+
+                self._records[row.delivery_id] = self._row_to_record(row)
+
+            session.commit()
+            return {
+                "tenant_id": tenant_id,
+                "checked": len(rows),
+                "delayed": len(delayed),
+                "delivery_ids": delayed,
+            }
     def list_for_recipient(
         self, *, tenant_id: str, recipient_id: str,
         channel: Optional[str] = None, status: Optional[str] = None,
@@ -334,3 +445,4 @@ class NotificationDeliveryService:
 
 
 notification_delivery_service = NotificationDeliveryService()
+
