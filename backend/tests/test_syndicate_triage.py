@@ -173,7 +173,7 @@ def test_cross_report_correlation_and_fraud_graph_linkage():
     assert "INC-CITIZEN-002" in linked_incidents
 
     # Check Fraud Graph nodes & edges
-    graph = fraud_graph.get_graph()
+    graph = fraud_graph.get_graph_snapshot()
     assert "INCIDENT:INC-CITIZEN-001" in graph
     assert "INCIDENT:INC-CITIZEN-002" in graph
     assert "CRYPTO:TJYg4oN8yBfP88fLq6pD6vVvXF5p7A3Z4k" in graph

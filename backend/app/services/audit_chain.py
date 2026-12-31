@@ -1,9 +1,24 @@
+import copy
 from datetime import datetime, timezone
 import hashlib
 from html import escape
 import json
+import threading
 
 GENESIS_HASH = "0" * 64
+_LEDGER_LOCK = threading.RLock()
+_REQUIRED_ENTRY_FIELDS = (
+    "sequence",
+    "incident_id",
+    "timestamp",
+    "actor",
+    "actor_role",
+    "action",
+    "from_state",
+    "to_state",
+    "previous_hash",
+    "entry_hash",
+)
 
 
 def _canonical_json(payload: dict) -> str:
@@ -15,23 +30,48 @@ def _compute_entry_hash(entry_body: dict) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def verify_hash_chain(entries: list[dict]) -> dict:
+def verify_chain_from_checkpoint(
+    entries: list[dict],
+    expected_start_sequence: int = 1,
+    expected_prev_hash: str = GENESIS_HASH,
+) -> dict:
+    """Verify a contiguous audit chain slice starting from an anchored checkpoint."""
     if not entries:
         return {
             "is_valid": True,
             "entry_count": 0,
-            "head_hash": GENESIS_HASH,
+            "head_hash": expected_prev_hash,
             "broken_at_sequence": None,
             "reason": "Chain is empty",
         }
 
-    expected_prev = GENESIS_HASH
-    for idx, entry in enumerate(entries, start=1):
+    expected_prev = expected_prev_hash
+    for offset, entry in enumerate(entries):
+        idx = expected_start_sequence + offset
+        if not isinstance(entry, dict):
+            return {
+                "is_valid": False,
+                "entry_count": len(entries),
+                "head_hash": "",
+                "broken_at_sequence": idx,
+                "reason": f"Malformed non-dict entry at sequence {idx}",
+            }
+
+        missing = [field for field in _REQUIRED_ENTRY_FIELDS if field not in entry]
+        if missing:
+            return {
+                "is_valid": False,
+                "entry_count": len(entries),
+                "head_hash": str(entries[-1].get("entry_hash", "")) if isinstance(entries[-1], dict) else "",
+                "broken_at_sequence": idx,
+                "reason": f"Missing required field(s) {missing} at sequence {idx}",
+            }
+
         if entry.get("sequence") != idx:
             return {
                 "is_valid": False,
                 "entry_count": len(entries),
-                "head_hash": entries[-1].get("entry_hash", ""),
+                "head_hash": entry.get("entry_hash", ""),
                 "broken_at_sequence": idx,
                 "reason": f"Sequence discontinuity at index {idx}",
             }
@@ -40,7 +80,7 @@ def verify_hash_chain(entries: list[dict]) -> dict:
             return {
                 "is_valid": False,
                 "entry_count": len(entries),
-                "head_hash": entries[-1].get("entry_hash", ""),
+                "head_hash": entry.get("entry_hash", ""),
                 "broken_at_sequence": idx,
                 "reason": f"Previous hash mismatch at sequence {idx}",
             }
@@ -62,7 +102,7 @@ def verify_hash_chain(entries: list[dict]) -> dict:
             return {
                 "is_valid": False,
                 "entry_count": len(entries),
-                "head_hash": entries[-1].get("entry_hash", ""),
+                "head_hash": entry.get("entry_hash", ""),
                 "broken_at_sequence": idx,
                 "reason": f"SHA-256 payload digest mismatch at sequence {idx}",
             }
@@ -78,7 +118,17 @@ def verify_hash_chain(entries: list[dict]) -> dict:
     }
 
 
+def verify_hash_chain(entries: list[dict]) -> dict:
+    return verify_chain_from_checkpoint(entries, expected_start_sequence=1, expected_prev_hash=GENESIS_HASH)
+
+
 _AUDIT_LEDGER: dict[str, list[dict]] = {}
+
+
+def reset_audit_ledger() -> None:
+    """Clear the in-memory audit ledger safely under lock (for test isolation)."""
+    with _LEDGER_LOCK:
+        _AUDIT_LEDGER.clear()
 
 
 def append_audit_event(
@@ -95,27 +145,28 @@ def append_audit_event(
     if not clean_id:
         raise ValueError("Incident ID is required")
 
-    chain = _AUDIT_LEDGER.setdefault(clean_id, [])
-    seq = len(chain) + 1
-    prev_hash = chain[-1]["entry_hash"] if chain else GENESIS_HASH
-    ts = timestamp_override or datetime.now(timezone.utc).isoformat()
+    with _LEDGER_LOCK:
+        chain = _AUDIT_LEDGER.setdefault(clean_id, [])
+        seq = len(chain) + 1
+        prev_hash = chain[-1]["entry_hash"] if chain else GENESIS_HASH
+        ts = timestamp_override or datetime.now(timezone.utc).isoformat()
 
-    unsigned_body = {
-        "sequence": seq,
-        "incident_id": clean_id,
-        "timestamp": ts,
-        "actor": (actor or "System").strip(),
-        "actor_role": (actor_role or "system").strip().lower(),
-        "action": (action or "state_transition").strip(),
-        "from_state": (from_state or "none").strip(),
-        "to_state": (to_state or "active").strip(),
-        "metadata": metadata or {},
-        "previous_hash": prev_hash,
-    }
-    entry_hash = _compute_entry_hash(unsigned_body)
-    full_entry = {**unsigned_body, "entry_hash": entry_hash}
-    chain.append(full_entry)
-    return full_entry
+        unsigned_body = {
+            "sequence": seq,
+            "incident_id": clean_id,
+            "timestamp": ts,
+            "actor": (actor or "System").strip(),
+            "actor_role": (actor_role or "system").strip().lower(),
+            "action": (action or "state_transition").strip(),
+            "from_state": (from_state or "none").strip(),
+            "to_state": (to_state or "active").strip(),
+            "metadata": copy.deepcopy(metadata) if metadata is not None else {},
+            "previous_hash": prev_hash,
+        }
+        entry_hash = _compute_entry_hash(unsigned_body)
+        full_entry = {**unsigned_body, "entry_hash": entry_hash}
+        chain.append(full_entry)
+        return copy.deepcopy(full_entry)
 
 
 def _seed_default_chains() -> None:

@@ -36,9 +36,11 @@ def submit_to_cfcfrms_outbox(
 
 @router.get("/dlq")
 def list_cfcfrms_dlq(
-    principal: Principal = Depends(get_current_principal),
+    principal: Principal = Depends(
+        require_principal_roles("supervisor", "commander", "command_officer", "admin")
+    ),
 ) -> dict:
-    """List dead-lettered 1930 submissions awaiting replay."""
+    """List dead-lettered 1930 submissions awaiting replay (supervisor+ only)."""
     return {"items": _outbox.list_dlq()}
 
 
@@ -49,9 +51,11 @@ def replay_cfcfrms_dlq(
         require_principal_roles("supervisor", "commander", "command_officer", "admin")
     ),
 ) -> dict:
-    """Replay a dead-lettered 1930 submission."""
+    """Replay a dead-lettered 1930 submission (attributed to the verified principal)."""
     try:
-        return _outbox.replay_dlq_item(outbox_id)
+        return _outbox.replay_dlq_item(
+            outbox_id, actor_id=principal.officer_id or principal.subject
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except RuntimeError as exc:

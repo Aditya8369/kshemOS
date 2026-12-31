@@ -75,6 +75,11 @@ def test_concurrent_occ_pipeline_ingestion_retries_and_preserves_all_edges():
 
 
 def test_end_to_end_correlate_bloom_and_human_gated_proposal_approval():
+    from app.security import Principal, get_current_principal
+
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        role="officer", subject="OFF-338", officer_id="OFF-338"
+    )
     resp = client.post(
         "/api/pipeline/correlate",
         json={
@@ -113,10 +118,17 @@ def test_end_to_end_correlate_bloom_and_human_gated_proposal_approval():
     assert prop["requires_human_approval"] is True
     assert prop["status"] == "PENDING_HUMAN_APPROVAL"
 
-    approved = client.post(
-        f"/api/pipeline/proposals/{prop['proposal_id']}/approve",
-        json={"officer_id": "SUP-338", "notes": "Verified call recording and bank UTR"},
+    app.dependency_overrides[get_current_principal] = lambda: Principal(
+        role="supervisor", subject="SUP-338", officer_id="SUP-338"
     )
+    try:
+        approved = client.post(
+            f"/api/pipeline/proposals/{prop['proposal_id']}/approve",
+            json={"notes": "Verified call recording and bank UTR"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+    assert approved.json()["approved_by"] == "SUP-338"
     assert approved.status_code == 200
     assert approved.json()["status"] == "APPROVED_AND_STAGED"
     assert approved.json()["outbox_receipt"]["status"] in {"SUBMITTED", "DISPATCHED", "QUEUED", "DUPLICATE"}
