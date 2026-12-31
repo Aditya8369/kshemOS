@@ -8,6 +8,7 @@ from collections import defaultdict, deque
 
 from fastapi.responses import JSONResponse
 
+from app.routers import notification_delivery
 from app.routers import region_failover
 from app.routers import threat_intelligence
 from fastapi import FastAPI, Request
@@ -292,6 +293,7 @@ app.include_router(training_drills.router)
 app.include_router(multilingual_asr.router)
 app.include_router(live_call_safety.router)
 app.include_router(incident_notifications.router)
+app.include_router(notification_delivery.router)
 app.include_router(official_contacts.router)
 app.include_router(dpdp.router)
 app.include_router(evidence.router)
