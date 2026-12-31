@@ -23,6 +23,10 @@ from app.models import (
     TakedownStatsResponse,
 )
 from app.services import takedown_service
+from app.services.takedown_evidence_sla import (
+    build_takedown_evidence_package,
+    evaluate_takedown_sla,
+)
 
 router = APIRouter(prefix="/api/takedown", tags=["Abuse Takedown Notice Generator"])
 
@@ -247,5 +251,35 @@ def update_takedown_sla_status_endpoint(
         escalation_level=payload.get("escalation_level"),
         domain=payload.get("domain"),
     )
+
+
+@router.post("/evidence-package")
+def create_takedown_evidence_package(payload: Dict[str, Any]):
+    """Bundle WHOIS/DNS snapshots, phishing URLs, and abuse contacts with a SHA-256 digest."""
+    try:
+        return build_takedown_evidence_package(
+            request_id=str(payload.get("request_id") or ""),
+            domain=str(payload.get("domain") or ""),
+            phishing_urls=payload.get("phishing_urls") or [],
+            whois_snapshot=payload.get("whois_snapshot"),
+            dns_records=payload.get("dns_records"),
+            abuse_contacts=payload.get("abuse_contacts"),
+            evidence_refs=payload.get("evidence_refs"),
+            sla_hours=float(payload.get("sla_hours", 24.0)),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sla-evaluate")
+def evaluate_takedown_sla_endpoint(payload: Dict[str, Any]):
+    """Evaluate takedown requests against registrar SLA deadlines and mark overdue ones `escalated`."""
+    try:
+        return evaluate_takedown_sla(
+            requests=payload.get("requests") or [],
+            default_sla_hours=float(payload.get("default_sla_hours", 24.0)),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 

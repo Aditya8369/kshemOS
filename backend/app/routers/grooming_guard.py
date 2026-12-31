@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 from app.services.grooming_stages import (
     GROOMING_STAGE_DEFINITIONS,
     analyze_grooming_timeline,
+    detect_grooming_progression,
 )
 
 router = APIRouter(prefix="/api/grooming", tags=["Pig-Butchering Grooming Detector"])
@@ -11,6 +12,7 @@ router = APIRouter(prefix="/api/grooming", tags=["Pig-Butchering Grooming Detect
 
 class GroomingEntryInput(BaseModel):
     day: int = Field(default=1, ge=1, le=365)
+    event_date: str | None = Field(default=None, max_length=40)
     sender: str = Field(default="Contact", max_length=60)
     message: str = Field(..., min_length=2, max_length=2000)
 
@@ -34,6 +36,22 @@ def list_grooming_stages():
 def analyze_grooming_endpoint(body: GroomingTimelineRequest):
     try:
         return analyze_grooming_timeline(
+            conversation_entries=[e.model_dump() for e in body.conversation_entries]
+            if body.conversation_entries
+            else None,
+            raw_transcript=body.raw_transcript,
+            days_elapsed=body.days_elapsed,
+            total_deposited_inr=body.total_deposited_inr,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/timeline/velocity")
+def analyze_grooming_velocity_endpoint(body: GroomingTimelineRequest):
+    """Classify multi-stage grooming progression, velocity, and interventions."""
+    try:
+        return detect_grooming_progression(
             conversation_entries=[e.model_dump() for e in body.conversation_entries]
             if body.conversation_entries
             else None,

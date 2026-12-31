@@ -35,11 +35,19 @@ EDITING_SOFTWARE_TOKENS = ("photoshop", "gimp", "canva", "pixlr", "lightroom", "
 
 _LOCK = Lock()
 _RECORDS: dict[str, dict[str, Any]] = {}
+_MALWARE_SCANNER = None
+
+
+
+def set_malware_scanner(scanner) -> None:
+    """Configure a scanner callable: scanner(filename, bytes, sha256) -> bool."""
+    global _MALWARE_SCANNER
+    _MALWARE_SCANNER = scanner
 
 
 def reset_multimedia_store() -> None:
     with _LOCK:
-        _RECORDS.clear()
+        _RECORDS.clear()\n    global _MALWARE_SCANNER\n    _MALWARE_SCANNER = None
 
 
 def _now_iso() -> str:
@@ -289,6 +297,18 @@ def upload_media_evidence(
         "sha256": sha256_hash,
         "vault_artifact_id": vault_res["artifact_id"],
         "status": "queued",
+        "quarantine_status": "pending",
+        "scan_status": "pending",
+        "validation_passed": True,
+        "quarantine_history": [
+            {
+                "from": None,
+                "to": "pending",
+                "actor": user_subject,
+                "timestamp": now,
+                "reason": "File uploaded into quarantine.",
+            }
+        ],
         "metadata": None,
         "findings": [],
         "context_verification": None,
@@ -317,6 +337,8 @@ def run_multimedia_analysis(
         rec = _RECORDS.get(evidence_id)
         if not rec or rec["user_subject"] != user_subject:
             return None
+        if rec.get("quarantine_status") != "approved":
+            raise ValueError("Evidence must be approved before analysis.")
         rec["status"] = "processing"
         raw_bytes = rec["raw_bytes"]
         media_type = rec["media_type"]
@@ -376,3 +398,117 @@ def delete_media_record(evidence_id: str, user_subject: str) -> bool:
             return False
         _RECORDS.pop(evidence_id, None)
         return True
+
+
+def _record_quarantine_transition(
+    rec: dict[str, Any], new_status: str, actor: str, reason: str
+) -> None:
+    old_status = rec["quarantine_status"]
+    vault_ledger.transfer_custody(
+        rec["vault_artifact_id"],
+        actor=actor,
+        recipient=new_status,
+        action=f"QUARANTINE_{new_status.upper()}",
+    )
+    rec["quarantine_status"] = new_status
+    rec["quarantine_history"].append({
+        "from": old_status,
+        "to": new_status,
+        "actor": actor,
+        "timestamp": _now_iso(),
+        "reason": reason,
+    })
+
+
+def scan_quarantined_media(evidence_id: str, user_subject: str) -> dict[str, Any] | None:
+    with _LOCK:
+        rec = _RECORDS.get(evidence_id)
+        if not rec or rec["user_subject"] != user_subject:
+            return None
+        if rec["quarantine_status"] != "pending":
+            raise ValueError("Only pending quarantined files can be scanned.")
+        scanner = _MALWARE_SCANNER
+        if scanner is None:
+            rec["scan_status"] = "failed"
+            rec["quarantine_history"].append({
+                "from": "pending",
+                "to": "scan_failed",
+                "actor": user_subject,
+                "timestamp": _now_iso(),
+                "reason": "No malware scanner is configured.",
+            })
+            return _public_view(rec)
+        filename = rec["filename"]
+        raw_bytes = rec["raw_bytes"]
+        digest = rec["sha256"]
+
+    try:
+        clean = scanner(filename, raw_bytes, digest)
+        if clean is not True:
+            raise ValueError("Malware scanner did not return a clean result.")
+    except Exception:
+        with _LOCK:
+            rec = _RECORDS.get(evidence_id)
+            if rec:
+                rec["scan_status"] = "failed"
+                rec["quarantine_history"].append({
+                    "from": "pending",
+                    "to": "scan_failed",
+                    "actor": user_subject,
+                    "timestamp": _now_iso(),
+                    "reason": "Malware scan failed or detected a threat.",
+                })
+                return _public_view(rec)
+        return None
+
+    with _LOCK:
+        rec = _RECORDS.get(evidence_id)
+        if not rec:
+            return None
+        rec["scan_status"] = "clean"
+        rec["quarantine_history"].append({
+            "from": "pending",
+            "to": "scan_clean",
+            "actor": user_subject,
+            "timestamp": _now_iso(),
+            "reason": "Malware scan completed successfully.",
+        })
+        return _public_view(rec)
+
+
+def approve_quarantined_media(evidence_id: str, actor: str) -> dict[str, Any] | None:
+    with _LOCK:
+        rec = _RECORDS.get(evidence_id)
+        if not rec:
+            return None
+        if rec["quarantine_status"] != "pending":
+            raise ValueError("Evidence is not pending approval.")
+        if rec["scan_status"] != "clean" or not rec["validation_passed"]:
+            raise ValueError("Evidence cannot be released without successful validation and a clean scan.")
+        _record_quarantine_transition(rec, "approved", actor, "Approved after clean malware scan.")
+        return _public_view(rec)
+
+
+def reject_quarantined_media(
+    evidence_id: str, actor: str, reason: str = "Rejected by reviewer."
+) -> dict[str, Any] | None:
+    with _LOCK:
+        rec = _RECORDS.get(evidence_id)
+        if not rec:
+            return None
+        if rec["quarantine_status"] != "pending":
+            raise ValueError("Only pending evidence can be rejected.")
+        _record_quarantine_transition(rec, "rejected", actor, reason)
+        return _public_view(rec)
+
+
+def get_released_media_content(
+    evidence_id: str, user_subject: str
+) -> tuple[bytes, str, str] | None:
+    with _LOCK:
+        rec = _RECORDS.get(evidence_id)
+        if not rec or rec["user_subject"] != user_subject:
+            return None
+        if rec["quarantine_status"] != "approved":
+            raise PermissionError("Quarantined evidence is not available for download.")
+        return rec["raw_bytes"], rec["mime_type"], rec["filename"]

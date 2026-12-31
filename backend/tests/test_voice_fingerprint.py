@@ -111,7 +111,7 @@ def test_fraud_graph_voice_cluster_cross_linkage():
     assert cluster_node == "VOICE_CLUSTER-SYN-TEST-999"
 
     # Query graph nodes and edges
-    graph = fraud_graph.get_graph()
+    graph = fraud_graph.get_graph_snapshot()
     assert cluster_node in graph.nodes
     voice_node = graph.nodes[cluster_node]
     assert voice_node["node_type"] == "VOICE_CLUSTER"

@@ -8,6 +8,8 @@
 (function () {
   'use strict';
 
+  const extensionMessages = globalThis.KSHEMOS_EXTENSION_MESSAGES;
+
   // 1. Authorized Indian Banking & Government Domain Whitelist
   const LEGITIMATE_DOMAINS = [
     'onlinesbi.sbi',
@@ -55,8 +57,13 @@
 
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
-      if (request && request.action === 'GET_PAGE_SECURITY_STATE') {
-        sendResponse({ ...latestPageState });
+      const validation = extensionMessages.validateMessage(request);
+      if (!validation.ok) {
+        sendResponse(extensionMessages.createErrorResponse(validation));
+        return false;
+      }
+      if (validation.type === extensionMessages.MESSAGE_TYPES.GET_PAGE_SECURITY_STATE) {
+        sendResponse(extensionMessages.createResponse({ ...latestPageState }));
         return true;
       }
     });
@@ -275,9 +282,17 @@
       const spokenText = buildSpokenSummary();
       try {
         chrome.runtime.sendMessage(
-          { action: 'SPEAK_SECURITY_ALERT', text: spokenText, force: true },
+          extensionMessages.createMessage(
+            extensionMessages.MESSAGE_TYPES.SPEAK_SECURITY_ALERT,
+            { text: spokenText, force: true },
+          ),
           (res) => {
-            if (chrome.runtime.lastError || !res || res.status !== 'SPEAKING') {
+            const response = extensionMessages.readResponse(res);
+            if (
+              chrome.runtime.lastError ||
+              !response.ok ||
+              response.payload.status !== 'SPEAKING'
+            ) {
               if ('speechSynthesis' in window) {
                 window.speechSynthesis.cancel();
                 window.speechSynthesis.speak(new SpeechSynthesisUtterance(spokenText));
@@ -295,7 +310,9 @@
 
     document.getElementById('kshemos-btn-stop-speech').addEventListener('click', () => {
       try {
-        chrome.runtime.sendMessage({ action: 'STOP_SECURITY_ALERT' });
+        chrome.runtime.sendMessage(
+          extensionMessages.createMessage(extensionMessages.MESSAGE_TYPES.STOP_SECURITY_ALERT),
+        );
       } catch {}
       if ('speechSynthesis' in window) {
         window.speechSynthesis.cancel();
@@ -310,7 +327,9 @@
         window.location.href = 'about:blank';
       }
       try {
-        chrome.runtime.sendMessage({ action: 'CLOSE_CURRENT_TAB' });
+        chrome.runtime.sendMessage(
+          extensionMessages.createMessage(extensionMessages.MESSAGE_TYPES.CLOSE_CURRENT_TAB),
+        );
       } catch {}
     });
 
@@ -320,15 +339,19 @@
 
     // Notify background worker of detected phishing
     try {
-      chrome.runtime.sendMessage({
-        action: 'PHISHING_PORTAL_DETECTED',
-        data: {
-          hostname: currentHost,
-          url: window.location.href,
-          detectedRisks,
-          impersonatedBrand,
-        },
-      });
+      chrome.runtime.sendMessage(
+        extensionMessages.createMessage(
+          extensionMessages.MESSAGE_TYPES.PHISHING_PORTAL_DETECTED,
+          {
+            data: {
+              hostname: currentHost,
+              url: window.location.href,
+              detectedRisks,
+              impersonatedBrand,
+            },
+          },
+        ),
+      );
     } catch {}
   }
 

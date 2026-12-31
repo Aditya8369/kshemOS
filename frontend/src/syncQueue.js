@@ -37,12 +37,15 @@ import {
 import {
   OFFLINE_DATA_KEYS,
   applyHistoryRetention,
+  applySyncDiagnosticsRetention,
   describePurge,
 } from './offlineDataPolicy.js';
 
 export const SYNC_QUEUE_KEY = 'kshemos.sync_queue.v1';
 
 export const SYNC_HISTORY_KEY = 'kshemos.sync_history.v1';
+
+export const SYNC_DIAGNOSTICS_KEY = 'kshemos.sync_diagnostics.v1';
 
 export const SIMULATED_OFFLINE_KEY = 'kshemos.simulated_offline.v1';
 
@@ -55,6 +58,7 @@ export const LOCAL_INCIDENT_PREFIX = 'INC-PENDING-';
 export const ENCRYPTED_DRAFT_KEYS = [
   SYNC_QUEUE_KEY,
   SYNC_HISTORY_KEY,
+  SYNC_DIAGNOSTICS_KEY,
   'kshemos.cache.incidents.v2',
   'kshemos.incidents.v1',
   'kshemos.staffing.v1',
@@ -169,6 +173,12 @@ export function hydrateSyncQueue() {
         await saveJson(SYNC_HISTORY_KEY, trimmed);
       }
 
+      const diagnostics = await loadJson(SYNC_DIAGNOSTICS_KEY, []);
+      const retainedDiagnostics = normalizeSyncDiagnostics(diagnostics);
+      if (JSON.stringify(retainedDiagnostics) !== JSON.stringify(diagnostics)) {
+        await saveJson(SYNC_DIAGNOSTICS_KEY, retainedDiagnostics);
+      }
+
       // Hydrate the cached feed and local fallback records so the first render
       // can read them synchronously from the encrypted cache.
       await loadJson('kshemos.cache.incidents.v2', null);
@@ -202,9 +212,118 @@ function writeQueue(queue) {
   emitSyncChange();
 }
 
+const DIAGNOSTIC_STATUSES = new Set(['pending', 'syncing', 'failed', 'conflict', 'synced']);
+const DIAGNOSTIC_OUTCOMES = new Set([
+  'attempt_started',
+  'success',
+  'replayed_success',
+  'retryable_transport_failure',
+  'server_failure',
+  'missing_result',
+  'conflict_requires_resolution',
+  'automatic_rebase',
+  'already_current',
+  'conflict_resolved_without_write',
+  'conflict_rebased_by_user',
+]);
+const DIAGNOSTIC_ERROR_CATEGORIES = new Set([
+  'transport',
+  'http_4xx',
+  'http_5xx',
+  'http_other',
+  'missing_result',
+  'version_conflict',
+  'server_rejected',
+]);
+
+function sanitizeSyncDiagnostic(entry) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+
+  const timestamp = Number(entry.timestamp);
+  if (
+    !Number.isFinite(timestamp) ||
+    !DIAGNOSTIC_STATUSES.has(entry.fromStatus) ||
+    !DIAGNOSTIC_STATUSES.has(entry.toStatus) ||
+    !DIAGNOSTIC_OUTCOMES.has(entry.outcome) ||
+    !['create', 'update'].includes(entry.action)
+  ) {
+    return null;
+  }
+
+  const queueId =
+    typeof entry.queueId === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(entry.queueId)
+      ? entry.queueId
+      : '';
+  const retryCount = Number(entry.retryCount);
+
+  return {
+    queueId,
+    action: entry.action,
+    fromStatus: entry.fromStatus,
+    toStatus: entry.toStatus,
+    retryCount: Number.isFinite(retryCount) ? Math.max(0, Math.floor(retryCount)) : 0,
+    outcome: entry.outcome,
+    errorCategory: DIAGNOSTIC_ERROR_CATEGORIES.has(entry.errorCategory)
+      ? entry.errorCategory
+      : null,
+    timestamp,
+  };
+}
+
+function normalizeSyncDiagnostics(diagnostics, now = Date.now()) {
+  if (!Array.isArray(diagnostics)) return [];
+
+  const sanitized = diagnostics.map(sanitizeSyncDiagnostic).filter(Boolean);
+  return applySyncDiagnosticsRetention(sanitized, now);
+}
+
+function writeSyncDiagnostics(diagnostics, now = Date.now()) {
+  const retained = normalizeSyncDiagnostics(diagnostics, now);
+
+  if (injectedStorage) {
+    writeJsonToLegacy(SYNC_DIAGNOSTICS_KEY, retained);
+  } else {
+    saveJson(SYNC_DIAGNOSTICS_KEY, retained);
+  }
+
+  emitSyncChange();
+}
+
+function buildSyncDiagnostic(
+  item,
+  {
+    fromStatus = item.status || 'pending',
+    toStatus,
+    outcome,
+    errorCategory = null,
+    retryCount = item.retryCount || 0,
+  },
+) {
+  return {
+    queueId: item.queueId,
+    action: item.action,
+    fromStatus,
+    toStatus,
+    retryCount,
+    outcome,
+    errorCategory,
+    timestamp: Date.now(),
+  };
+}
+
+function appendSyncDiagnostics(entries) {
+  if (!entries.length) return;
+  writeSyncDiagnostics([...readSyncDiagnostics(), ...entries]);
+}
+
 function readHistory() {
   if (injectedStorage) return readJsonFromLegacy(SYNC_HISTORY_KEY, []);
   return getCachedJson(SYNC_HISTORY_KEY, []);
+}
+
+function readSyncDiagnostics() {
+  if (injectedStorage) return readJsonFromLegacy(SYNC_DIAGNOSTICS_KEY, []);
+  return getCachedJson(SYNC_DIAGNOSTICS_KEY, []);
 }
 
 function writeHistory(history) {
@@ -279,6 +398,10 @@ export function getSyncQueue() {
 export function getSyncHistory() {
   const history = readHistory();
   return Array.isArray(history) ? history : [];
+}
+
+export function getSyncDiagnostics() {
+  return normalizeSyncDiagnostics(readSyncDiagnostics());
 }
 
 export function getPendingCount() {
@@ -413,6 +536,10 @@ export function clearSyncHistory() {
   writeHistory([]);
 }
 
+export function clearSyncDiagnostics() {
+  writeSyncDiagnostics([]);
+}
+
 
 
 /* ------------------------------------------------------------------ */
@@ -437,9 +564,17 @@ function validSnapshot(item, server) {
     server.version > 0;
 }
 
-function finishWithoutWrite(item, server, mode) {
+function finishWithoutWrite(item, server, mode, fromStatus = item.status || 'pending') {
   writeHistory([{ ...item, status: 'synced', resolution: mode, syncedAt: Date.now(),
     confirmedIncident: server }, ...getSyncHistory()]);
+  appendSyncDiagnostics([
+    buildSyncDiagnostic(item, {
+      fromStatus,
+      toStatus: 'synced',
+      outcome: mode === 'already_current' ? 'already_current' : 'conflict_resolved_without_write',
+      errorCategory: 'version_conflict',
+    }),
+  ]);
   discardQueueItem(item.queueId);
 }
 
@@ -477,6 +612,14 @@ export async function resolveConflict(queueId, resolution, choices = {}, reviewe
     return { resolved: true };
   }
   updateQueueItem(queueId, current => rebase(current, server, patch, resolution, choices));
+  appendSyncDiagnostics([
+    buildSyncDiagnostic(item, {
+      toStatus: 'pending',
+      outcome: 'conflict_rebased_by_user',
+      errorCategory: 'version_conflict',
+      retryCount: 0,
+    }),
+  ]);
   return processSyncQueue({ targetQueueId: queueId });
 }
 
@@ -618,6 +761,15 @@ async function sendBatch(itemsToProcess, allowRetry) {
 
   let response;
 
+  appendSyncDiagnostics(
+    itemsToProcess.map((item) =>
+      buildSyncDiagnostic(item, {
+        toStatus: 'syncing',
+        outcome: 'attempt_started',
+      }),
+    ),
+  );
+
   try {
     response = await fetch(`${BASE_URL}/api/incidents/sync`, {
       method: 'POST',
@@ -633,6 +785,18 @@ async function sendBatch(itemsToProcess, allowRetry) {
       retryCount: (item.retryCount || 0) + 1,
       error: networkError.message || 'Network disconnected during sync',
     }));
+
+    appendSyncDiagnostics(
+      itemsToProcess.map((item) =>
+        buildSyncDiagnostic(item, {
+          fromStatus: 'syncing',
+          toStatus: 'pending',
+          outcome: 'retryable_transport_failure',
+          errorCategory: 'transport',
+          retryCount: (item.retryCount || 0) + 1,
+        }),
+      ),
+    );
 
     return { synced: 0, conflicts: 0, failed: itemsToProcess.length };
   }
@@ -656,6 +820,24 @@ async function sendBatch(itemsToProcess, allowRetry) {
       error: message,
     }));
 
+    const errorCategory =
+      response.status >= 500
+        ? 'http_5xx'
+        : response.status >= 400
+          ? 'http_4xx'
+          : 'http_other';
+    appendSyncDiagnostics(
+      itemsToProcess.map((item) =>
+        buildSyncDiagnostic(item, {
+          fromStatus: 'syncing',
+          toStatus: 'failed',
+          outcome: 'server_failure',
+          errorCategory,
+          retryCount: (item.retryCount || 0) + 1,
+        }),
+      ),
+    );
+
     return { synced: 0, conflicts: 0, failed: itemsToProcess.length };
   }
 
@@ -664,6 +846,7 @@ async function sendBatch(itemsToProcess, allowRetry) {
   const byQueueId = new Map(results.map((result) => [result.queue_id, result]));
 
   const historyEntries = [];
+  const diagnosticEntries = [];
   const counts = { synced: 0, conflicts: 0, failed: 0, replayed: 0 };
 
   for (const item of itemsToProcess) {
@@ -677,6 +860,15 @@ async function sendBatch(itemsToProcess, allowRetry) {
         retryCount: (current.retryCount || 0) + 1,
         error: 'Server returned no result for this queued change',
       }));
+      diagnosticEntries.push(
+        buildSyncDiagnostic(item, {
+          fromStatus: 'syncing',
+          toStatus: 'failed',
+          outcome: 'missing_result',
+          errorCategory: 'missing_result',
+          retryCount: (item.retryCount || 0) + 1,
+        }),
+      );
       continue;
     }
 
@@ -697,6 +889,13 @@ async function sendBatch(itemsToProcess, allowRetry) {
         confirmedIncident: result.incident,
         replayed: Boolean(result.replayed),
       });
+      diagnosticEntries.push(
+        buildSyncDiagnostic(item, {
+          fromStatus: 'syncing',
+          toStatus: 'synced',
+          outcome: result.replayed ? 'replayed_success' : 'success',
+        }),
+      );
 
       if (item.action === 'update' && validSnapshot(item, result.incident) &&
           result.incident.version === item.baseVersion + 1) {
@@ -715,18 +914,30 @@ async function sendBatch(itemsToProcess, allowRetry) {
       if (allowRetry && !item.resolutions?.length && item.action === 'update' && validSnapshot(item, server) &&
           validSnapshot(item, item.baseSnapshot) && server.version > item.baseVersion && !fields.length) {
         if (!Object.keys(patch).length) {
-          finishWithoutWrite(item, server, 'already_current');
+          finishWithoutWrite(item, server, 'already_current', 'syncing');
           counts.synced += 1;
         } else {
           const next = rebase(item, server, patch, 'automatic');
           updateQueueItem(item.queueId, () => next);
+          diagnosticEntries.push(
+            buildSyncDiagnostic(item, {
+              fromStatus: 'syncing',
+              toStatus: 'pending',
+              outcome: 'automatic_rebase',
+              errorCategory: 'version_conflict',
+              retryCount: 0,
+            }),
+          );
           retries.push(next);
         }
         continue;
       }
       counts.conflicts += 1;
       markQueueItemConflict(item.queueId, {
-        serverIncident: server, conflictingFields: fields, message: result.error,
+        serverIncident: server,
+        conflictingFields: fields,
+        message: result.error,
+        diagnosticFromStatus: 'syncing',
       });
     } else {
       counts.failed += 1;
@@ -737,12 +948,23 @@ async function sendBatch(itemsToProcess, allowRetry) {
         retryCount: (current.retryCount || 0) + 1,
         error: result.error || 'Server rejected the update',
       }));
+      diagnosticEntries.push(
+        buildSyncDiagnostic(item, {
+          fromStatus: 'syncing',
+          toStatus: 'failed',
+          outcome: 'server_failure',
+          errorCategory: 'server_rejected',
+          retryCount: (item.retryCount || 0) + 1,
+        }),
+      );
     }
   }
 
   if (historyEntries.length > 0) {
     writeHistory([...historyEntries].reverse().concat(getSyncHistory()));
   }
+
+  appendSyncDiagnostics(diagnosticEntries);
 
   if (retries.length && isOnline()) {
     const next = await sendBatch(retries, false);
@@ -772,8 +994,14 @@ function updateQueueItem(queueId, mutate) {
 
 export function markQueueItemConflict(
   queueId,
-  { serverIncident = {}, conflictingFields = [], message = null } = {},
+  {
+    serverIncident = {},
+    conflictingFields = [],
+    message = null,
+    diagnosticFromStatus = null,
+  } = {},
 ) {
+  const item = getSyncQueue().find((queued) => queued.queueId === queueId);
   updateQueueItem(queueId, (current) => ({
     ...current,
     status: 'conflict',
@@ -784,6 +1012,16 @@ export function markQueueItemConflict(
         message || 'Server incident was modified by another officer',
     },
   }));
+  if (item) {
+    appendSyncDiagnostics([
+      buildSyncDiagnostic(item, {
+        fromStatus: diagnosticFromStatus || item.status || 'pending',
+        toStatus: 'conflict',
+        outcome: 'conflict_requires_resolution',
+        errorCategory: 'version_conflict',
+      }),
+    ]);
+  }
 }
 
 
@@ -801,6 +1039,7 @@ export function markQueueItemConflict(
 export async function clearOfflineData(reason = 'manual') {
   const queueSize = getSyncQueue().length;
   const historySize = getSyncHistory().length;
+  const diagnosticsSize = getSyncDiagnostics().length;
 
   try {
     if (injectedStorage) {
@@ -841,6 +1080,7 @@ export async function clearOfflineData(reason = 'manual') {
     reason,
     clearedQueue: queueSize,
     clearedHistory: historySize,
+    clearedDiagnostics: diagnosticsSize,
     message: describePurge(reason),
   };
 }
@@ -858,7 +1098,18 @@ export async function purgeExpiredLocalData(now = Date.now()) {
     }
   }
 
-  return { removed };
+  const diagnostics = readSyncDiagnostics();
+  const retainedDiagnostics = normalizeSyncDiagnostics(diagnostics, now);
+  const diagnosticsRemoved =
+    (Array.isArray(diagnostics) ? diagnostics.length : 0) - retainedDiagnostics.length;
+  if (
+    diagnosticsRemoved > 0 ||
+    JSON.stringify(retainedDiagnostics) !== JSON.stringify(diagnostics)
+  ) {
+    writeSyncDiagnostics(retainedDiagnostics, now);
+  }
+
+  return { removed, diagnosticsRemoved };
 }
 
 

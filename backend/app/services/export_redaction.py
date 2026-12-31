@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import hmac
+import os
 import json
 import re
 import threading
@@ -19,6 +21,29 @@ from app.services.export_redaction_models import RedactionExportReceiptRow, Reda
 from app.services.persistence import Base, get_session
 
 SUPPORTED_FORMATS = {"json", "csv", "pdf", "txt"}
+FORENSIC_MANIFEST_VERSION = "1.0"
+FORENSIC_EXPORT_VERSION = "1.0"
+
+
+def _manifest_signing_key() -> bytes | None:
+    """Read signing credentials from the environment, never from the export."""
+    value = os.environ.get("FORENSIC_MANIFEST_SIGNING_KEY")
+    return value.encode("utf-8") if value else None
+
+
+def _manifest_payload(manifest: dict[str, Any]) -> bytes:
+    unsigned = {k: v for k, v in manifest.items() if k != "signature"}
+    return json.dumps(
+        unsigned, sort_keys=True, separators=(",", ":"), default=str
+    ).encode("utf-8")
+
+
+def _sign_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
+    key = _manifest_signing_key()
+    if key is None:
+        return {"algorithm": "HMAC-SHA256", "value": None}
+    digest = hmac.new(key, _manifest_payload(manifest), hashlib.sha256).hexdigest()
+    return {"algorithm": "HMAC-SHA256", "value": digest}
 
 _RESIDUAL_PII_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("aadhaar", re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b")),
@@ -303,7 +328,13 @@ class ExportRedactionService:
             )
             session.commit()
 
+            artifact_bytes = json.dumps(
+                redacted, sort_keys=True, separators=(",", ":"), default=str
+            ).encode("utf-8")
+
             manifest = {
+                "manifest_version": FORENSIC_MANIFEST_VERSION,
+                "export_version": FORENSIC_EXPORT_VERSION,
                 "export_id": export_id,
                 "tenant_id": tenant_id,
                 "profile_id": profile.profile_id,
@@ -312,10 +343,88 @@ class ExportRedactionService:
                 "removed_fields": removed,
                 "masked_fields": masked,
                 "output_sha256": output_digest,
+                "artifacts": [{
+                    "artifact_id": f"{export_id}-metadata",
+                    "size_bytes": len(artifact_bytes),
+                    "sha256": output_digest,
+                }],
                 "generated_by": actor_id,
                 "generated_at": now.isoformat(),
             }
+            manifest["signature"] = _sign_manifest(manifest)
             return {"manifest": manifest, "redacted_metadata": redacted}
+
+    @staticmethod
+    def verify_manifest(
+        manifest: dict[str, Any],
+        artifacts: dict[str, bytes],
+        *,
+        require_signature: bool = True,
+    ) -> dict[str, Any]:
+        """Verify manifest signature and every declared artifact."""
+        if not isinstance(manifest, dict):
+            raise ValueError("Malformed forensic manifest")
+
+        version = manifest.get("manifest_version", "1.0")
+        if version not in {"1.0"}:
+            raise ValueError(f"Unsupported manifest version: {version}")
+
+        declared = manifest.get("artifacts")
+        if not isinstance(declared, list):
+            raise ValueError("Malformed artifact manifest")
+
+        signature = manifest.get("signature")
+        key = _manifest_signing_key()
+        signed = bool(
+            isinstance(signature, dict)
+            and signature.get("algorithm") == "HMAC-SHA256"
+            and signature.get("value")
+        )
+
+        if require_signature and not signed:
+            raise ValueError("Unsigned forensic manifest")
+
+        if signed:
+            if key is None:
+                raise ValueError("Manifest signing key is not configured")
+            expected = hmac.new(
+                key, _manifest_payload(manifest), hashlib.sha256
+            ).hexdigest()
+            if not hmac.compare_digest(str(signature["value"]), expected):
+                raise ValueError("Invalid forensic manifest signature")
+
+        expected_ids = set()
+        missing, modified, unexpected = [], [], []
+
+        for item in declared:
+            if not isinstance(item, dict):
+                raise ValueError("Malformed artifact entry")
+            artifact_id = item.get("artifact_id")
+            if not isinstance(artifact_id, str) or not artifact_id:
+                raise ValueError("Malformed artifact identifier")
+            if artifact_id in expected_ids:
+                raise ValueError("Duplicate artifact identifier")
+            expected_ids.add(artifact_id)
+
+            content = artifacts.get(artifact_id)
+            if content is None:
+                missing.append(artifact_id)
+                continue
+            if not isinstance(content, bytes):
+                raise ValueError("Artifact content must be bytes")
+
+            digest = hashlib.sha256(content).hexdigest()
+            if digest != item.get("sha256") or len(content) != item.get("size_bytes"):
+                modified.append(artifact_id)
+
+        unexpected = sorted(set(artifacts) - expected_ids)
+        return {
+            "valid": not (missing or modified or unexpected),
+            "signature_verified": signed,
+            "missing_artifacts": missing,
+            "modified_artifacts": modified,
+            "unexpected_artifacts": unexpected,
+        }
 
     def list_receipts(self, *, tenant_id: str = "global", limit: int = 100) -> list[dict[str, Any]]:
         with self._lock, self._open_session() as session:

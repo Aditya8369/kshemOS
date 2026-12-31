@@ -287,14 +287,6 @@ class Incident(BaseModel):
     opened_at: int = Field(..., description="Epoch milliseconds")
     first_response_at: Optional[int]
     resolved_at: Optional[int]
- feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
-    resolution_review_status: str = "not_reviewed"
-    resolution_reviews: list[dict] = []
-
-
-
     resolution_review_status: str = "not_reviewed"
     resolution_reviews: list[dict] = Field(default_factory=list)
     closure_requirements: list[str] = Field(default_factory=list)
@@ -327,7 +319,6 @@ class Incident(BaseModel):
         default=None,
         description="Automated risk assessment, contributing factors, and override history",
     )
-
 
 
 class IncidentCreateRequest(BaseModel):
@@ -2541,10 +2532,6 @@ class FreezeStatsResponse(BaseModel):
     average_bank_latency_ms: float
     total_amount_protected_inr: float
 
- feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
-
 
 # ---------- Incident Resolution Quality Reviews ----------
 
@@ -2553,11 +2540,8 @@ class ResolutionReviewRequest(BaseModel):
     documentation_rating: int = Field(ge=1, le=5)
     feedback: str = Field(min_length=1, max_length=2000)
 
- feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
 
-     # ============================================================
-
+# ============================================================
 # OFFLINE-FIRST FIELD SEIZURE & DEVICE TRIAGE COMPANION MODELS
 # ============================================================
 
@@ -4058,10 +4042,3 @@ class PhishHeuristicEvaluationResponse(BaseModel):
     matched_takedown_notice_id: Optional[str] = None
     recommended_action: str
     killswitch_deep_link: str
- feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
-
-
-
-
-

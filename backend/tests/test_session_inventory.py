@@ -68,3 +68,34 @@ def test_monotonic_revocation_epoch_and_concurrent_rotate(tmp_path):
     assert res["revocation_epoch"] == 1
     assert svc.is_token_active(raw_token="a1") is False
     assert svc.is_token_active(raw_token="b1") is True
+
+
+def test_normal_session_has_low_risk(tmp_path):
+    svc = SessionInventoryService(
+        database_url=f"sqlite:///{tmp_path / 'normal_risk.db'}"
+    )
+    svc.create_session(principal_id="user-1", raw_token="normal-token")
+
+    sessions = svc.list_sessions(principal_id="user-1")
+
+    assert len(sessions) == 1
+    assert sessions[0]["risk_level"] == "LOW"
+    assert sessions[0]["concurrent_session_count"] == 1
+
+
+def test_multiple_concurrent_sessions_generate_risk(tmp_path):
+    svc = SessionInventoryService(
+        database_url=f"sqlite:///{tmp_path / 'anomaly_risk.db'}"
+    )
+
+    for index in range(3):
+        svc.create_session(
+            principal_id="user-1",
+            raw_token=f"session-token-{index}",
+        )
+
+    sessions = svc.list_sessions(principal_id="user-1")
+
+    assert len(sessions) == 3
+    assert all(item["risk_level"] == "MEDIUM" for item in sessions)
+    assert all(item["concurrent_session_count"] == 3 for item in sessions)

@@ -2,8 +2,16 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.services.loan_app_checker import audit_loan_harassment
+from app.services.loan_harassment_classifier import classify_loan_harassment_evidence
 
 router = APIRouter(prefix="/api/loan-guard", tags=["Loan App Harassment Auditor"])
+
+
+class LoanClassifyRequest(BaseModel):
+    messages: list[str] = Field(default_factory=list)
+    call_count_24h: int = Field(default=0, ge=0)
+    requested_permissions: list[str] = Field(default_factory=list)
+    third_party_contacted: bool = False
 
 
 class LoanHarassmentRequest(BaseModel):
@@ -26,3 +34,9 @@ def audit_loan_harassment_endpoint(body: LoanHarassmentRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/classify")
+def classify_loan_harassment_endpoint(body: LoanClassifyRequest):
+    """Classify extortion threats, contact-scraping signals, and attach RBI/IT Act grievance guidance."""
+    return classify_loan_harassment_evidence(**body.model_dump())
