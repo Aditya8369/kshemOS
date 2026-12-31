@@ -1,4 +1,4 @@
-﻿"""Deterministic security event correlation and attack-chain review."""
+"""Deterministic security event correlation and attack-chain review."""
 
 from __future__ import annotations
 
