@@ -15,6 +15,7 @@ device reconnects. The server never silently overwrites a conflicting change.
 | Visible states | `pending`, `syncing`, `synced`, `failed`, `conflict` in the outbox drawer and banner |
 | Idempotent retries | Server ledger keyed by `(subject, operation_id)` in `sync_operations` |
 | Encrypted local drafts | AES-GCM via Web Crypto, ciphertext in IndexedDB, non-extractable key |
+| Privacy-safe replay diagnostics | Bounded outcome metadata; incident payloads and raw errors are excluded |
 | Local-data cleanup | `clearOfflineData()` on logout, revocation, or manual wipe |
 
 ## Queue record
@@ -98,9 +99,14 @@ the outbox history records the resolution).
 
 - Draft queue, sync history, and the incident cache are encrypted with
   **AES-GCM** through Web Crypto.
+- Replay diagnostics are stored in the same encrypted store and contain only an
+  opaque queue reference, action, status transition, retry count, timestamp,
+  outcome, and allowlisted error category. They never copy incident content,
+  credentials, or raw server/network error messages.
 - The device key is a non-extractable `CryptoKey` stored in IndexedDB.
 - Ciphertext lives in IndexedDB (`kshemos-secure-drafts`) under the
-  `kshemos.sync_queue.v1`, `kshemos.sync_history.v1`, `kshemos.incidents.v1`,
+  `kshemos.sync_queue.v1`, `kshemos.sync_history.v1`,
+  `kshemos.sync_diagnostics.v1`, `kshemos.incidents.v1`,
   `kshemos.staffing.v1`, and `kshemos.cache.incidents.v2` records.
 - Legacy plaintext records for any of those keys found in `localStorage` are
   migrated into the encrypted store and then deleted.
@@ -114,15 +120,16 @@ drafts while the page is open. A native wrapper could add OS keystore binding.
 
 ## Cleanup policy
 
-`clearOfflineData(reason)` purges the encrypted queue, sync history, device
-key, cached incidents, staffing cache, and the offline simulator flag.
+`clearOfflineData(reason)` purges the encrypted queue, sync history, replay
+diagnostics, device key, cached incidents, staffing cache, and the offline
+simulator flag.
 
 | Trigger | Reason | Behaviour |
 |---|---|---|
 | "Sign out & wipe device data" | `logout` | Full local purge; queued drafts are discarded |
 | API returns `401` | `session_revoked` | Full local purge, because device/session access was revoked |
 | Manual purge API call | `manual` | Full local purge |
-| Normal operation | — | Synced history expires after **7 days** and is capped at **30 entries** |
+| Normal operation | — | Synced history expires after **7 days** and is capped at **30 entries**; diagnostics expire after **7 days** and are capped at **100 entries** |
 
 Unsynced drafts are retained until they sync or the user discards them. They are
 never silently dropped because of age; the device UI surfaces them as pending or
@@ -163,4 +170,5 @@ node --test src/syncQueue.test.js src/syncQueueHardening.test.js src/secureDraft
 Covered cases: duplicate retries, concurrent duplicate retries, duplicate
 creates, note de-duplication, out-of-order timestamps, chained edits,
 create-then-update in one batch, conflict replay, forced resolution, merge,
-encryption at rest (queue and local draft store), and cleanup.
+encryption at rest (queue and local draft store), privacy-safe diagnostic
+metadata, diagnostic retention and reset, and cleanup.
