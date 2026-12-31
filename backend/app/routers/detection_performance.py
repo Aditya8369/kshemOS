@@ -17,6 +17,7 @@ class ThresholdUpdate(BaseModel):
     failure_rate_threshold: float | None = Field(
         default=None, ge=0, le=1
     )
+    sensitivity: float | None = Field(default=None, ge=0.1, le=10)
 
 
 def require_admin(

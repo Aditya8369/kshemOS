@@ -1,10 +1,16 @@
 """Credential encryption/provider boundary and tenant-scoped broker operations."""
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
 import os
+import secrets
+import threading
+import time
 import uuid
 from datetime import datetime, timezone
-from typing import Callable, Protocol
+from typing import Any, Callable, Protocol
 
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException, status
@@ -126,3 +132,190 @@ def require_service(principal, requested_service: str | None = None) -> str:
     if not allowed:
         raise HTTPException(status_code=429, detail="Credential broker rate limit exceeded", headers={"Retry-After": str(retry_after)})
     return service
+
+
+def load_secret_for_consumer(
+    *,
+    secret_ref: str,
+    tenant_id: str,
+    calling_service: str,
+    version: int,
+    provider: SecretProvider | None = None,
+) -> str:
+    """Load an active secret version after verifying tenant and service ownership."""
+    if not all((secret_ref, tenant_id, calling_service)) or version < 1:
+        raise HTTPException(status_code=400, detail="Invalid secret reference")
+
+    with get_session() as session:
+        credential = session.execute(
+            select(IntegrationCredential).where(
+                IntegrationCredential.secret_ref == secret_ref,
+                IntegrationCredential.tenant_id == tenant_id,
+                IntegrationCredential.calling_service == calling_service,
+                IntegrationCredential.version == version,
+            )
+        ).scalar_one_or_none()
+
+        if credential is None:
+            audit(
+                session,
+                tenant_id=tenant_id,
+                actor=calling_service,
+                calling_service=calling_service,
+                action="secret_load",
+                outcome="denied",
+                reason_code="REFERENCE_NOT_FOUND",
+            )
+            session.commit()
+            raise HTTPException(status_code=404, detail="Secret reference unavailable")
+
+        if credential.status != "active":
+            audit(
+                session,
+                tenant_id=tenant_id,
+                credential_id=credential.id,
+                actor=calling_service,
+                calling_service=calling_service,
+                action="secret_load",
+                outcome="denied",
+                reason_code="SECRET_NOT_ACTIVE",
+            )
+            session.commit()
+            raise HTTPException(status_code=403, detail="Secret version is not active")
+
+        if credential.expires_at is not None:
+            expiry = credential.expires_at
+            if expiry.tzinfo is None:
+                expiry = expiry.replace(tzinfo=timezone.utc)
+            if datetime.now(timezone.utc) >= expiry:
+                audit(
+                    session,
+                    tenant_id=tenant_id,
+                    credential_id=credential.id,
+                    actor=calling_service,
+                    calling_service=calling_service,
+                    action="secret_load",
+                    outcome="denied",
+                    reason_code="SECRET_EXPIRED",
+                )
+                session.commit()
+                raise HTTPException(status_code=403, detail="Secret version has expired")
+
+        credential_id = credential.id
+
+    try:
+        secret = (provider or get_secret_provider()).get(secret_ref)
+    except Exception:
+        with get_session() as session:
+            audit(
+                session,
+                tenant_id=tenant_id,
+                credential_id=credential_id,
+                actor=calling_service,
+                calling_service=calling_service,
+                action="secret_load",
+                outcome="failed",
+                reason_code="SECRET_PROVIDER_FAILURE",
+            )
+            session.commit()
+        raise HTTPException(status_code=503, detail="Secret provider unavailable") from None
+
+    with get_session() as session:
+        audit(
+            session,
+            tenant_id=tenant_id,
+            credential_id=credential_id,
+            actor=calling_service,
+            calling_service=calling_service,
+            action="secret_load",
+            outcome="success",
+        )
+        session.commit()
+
+    return secret
+
+
+class EphemeralTokenBroker:
+    """Short-lived HMAC-signed token broker with strict TTL caps, scope bounds, and instant JTI revocation."""
+
+    def __init__(self, *, signing_key: str | None = None, max_ttl_seconds: int = 900) -> None:
+        self._key = (signing_key or os.getenv("KSHEMOS_EPHEMERAL_TOKEN_KEY", "dev-ephemeral-broker-key")).encode("utf-8")
+        self.max_ttl_seconds = max(1, int(max_ttl_seconds))
+        self._lock = threading.RLock()
+        self._revoked_jtis: set[str] = set()
+        self._audit_events: list[dict[str, Any]] = []
+
+    def reset(self) -> None:
+        with self._lock:
+            self._revoked_jtis.clear()
+            self._audit_events.clear()
+
+    def _sign(self, payload_hex: str) -> str:
+        return hmac.new(self._key, payload_hex.encode("ascii"), hashlib.sha256).hexdigest()
+
+    def mint(
+        self,
+        *,
+        subject: str,
+        allowed_scopes: list[str],
+        requested_scopes: list[str],
+        ttl_seconds: int = 300,
+        now_ts: int | None = None,
+    ) -> dict[str, Any]:
+        if ttl_seconds < 1 or ttl_seconds > self.max_ttl_seconds:
+            raise ValueError(f"ttl_seconds must be between 1 and {self.max_ttl_seconds}")
+        req_set = {str(s).strip() for s in requested_scopes if str(s).strip()}
+        allow_set = {str(s).strip() for s in allowed_scopes if str(s).strip()}
+        if not req_set or not req_set.issubset(allow_set):
+            raise PermissionError("Requested scopes exceed caller's allowed scope subset")
+        issued = int(time.time()) if now_ts is None else int(now_ts)
+        jti = secrets.token_hex(12)
+        claims = {
+            "jti": jti,
+            "sub": subject,
+            "scopes": sorted(req_set),
+            "iat": issued,
+            "exp": issued + ttl_seconds,
+        }
+        payload_hex = json.dumps(claims, sort_keys=True, separators=(",", ":")).encode("utf-8").hex()
+        sig = self._sign(payload_hex)
+        token = f"{payload_hex}.{sig}"
+        with self._lock:
+            self._audit_events.append({"action": "mint", "jti": jti, "sub": subject, "iat": issued})
+        return {"token": token, "jti": jti, "expires_at": claims["exp"], "scopes": claims["scopes"]}
+
+    def revoke(self, jti: str, *, actor: str = "system") -> dict[str, Any]:
+        clean = (jti or "").strip()
+        if not clean:
+            raise ValueError("jti is required")
+        with self._lock:
+            self._revoked_jtis.add(clean)
+            self._audit_events.append({"action": "revoke", "jti": clean, "actor": actor, "at": int(time.time())})
+        return {"jti": clean, "revoked": True}
+
+    def verify(self, token: str, *, now_ts: int | None = None) -> dict[str, Any]:
+        if not token or "." not in token:
+            raise PermissionError("Malformed ephemeral token")
+        payload_hex, provided_sig = token.rsplit(".", 1)
+        expected_sig = self._sign(payload_hex)
+        if not hmac.compare_digest(provided_sig, expected_sig):
+            raise PermissionError("Invalid ephemeral token signature")
+        try:
+            claims = json.loads(bytes.fromhex(payload_hex).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise PermissionError("Corrupted ephemeral token payload") from exc
+        jti = str(claims.get("jti") or "")
+        with self._lock:
+            if jti in self._revoked_jtis:
+                raise PermissionError("Ephemeral token has been revoked")
+        current = int(time.time()) if now_ts is None else int(now_ts)
+        if current >= int(claims.get("exp", 0)):
+            raise PermissionError("Ephemeral token has expired")
+        return claims
+
+    def list_audit_events(self) -> list[dict[str, Any]]:
+        with self._lock:
+            return [dict(e) for e in self._audit_events]
+
+
+ephemeral_token_broker = EphemeralTokenBroker()

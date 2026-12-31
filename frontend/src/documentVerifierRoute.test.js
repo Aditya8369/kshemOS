@@ -13,7 +13,7 @@ test('fake-document-verifier route mounts the backend-backed warrant verifier', 
     /fake-document-verifier'\)\s*return\s*<WarrantVerifierView\s*\/>/,
     'route must render the backend-backed component',
   );
-  assert.match(app, /import WarrantVerifierView from '\.\/components\/WarrantVerifierView'/);
+  assert.match(app, /const WarrantVerifierView = lazy\(\(\) => import\('\.\/components\/WarrantVerifierView'\)\)/);
   assert.doesNotMatch(
     app,
     /FakeDocumentVerifierView/,

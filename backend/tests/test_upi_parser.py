@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.upi_parser import inspect_upi_payload
+from app.services.upi_parser import inspect_upi_payload, inspect_upi_uri
 
 
 def codes(result):
@@ -89,3 +89,11 @@ def test_compound_impersonation_tokens_still_flag():
 def test_empty_payload_raises():
     with pytest.raises(ValueError):
         inspect_upi_payload("   ")
+
+
+def test_uri_inspector_keeps_its_distinct_contract():
+    result = inspect_upi_uri("upi://collect?pa=refund@paytm&am=15000")
+    assert result["action_type"] == "collect"
+    assert result["fields"]["pa"] == "refund@paytm"
+    assert "UPI_COLLECT_PULL_REQUEST" in codes(result)
+    assert result["verdict"] == "dangerous_debit_trap"
