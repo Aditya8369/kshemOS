@@ -1076,7 +1076,6 @@ class MigrationExecutionRecord(Base):
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
- feat/1138-data-lineage-registry
 
 
 class InvestigationLineageEdgeRecord(Base):
