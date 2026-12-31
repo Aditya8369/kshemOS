@@ -84,9 +84,6 @@ def get(grant_id):
 
 
 def revoke(grant_id, actor_id):
-    if str(recipient_id).strip() == str(created_by).strip():
-        raise ValueError("Grant creator cannot grant evidence access to themselves")
-
     now = int(time.time())
     with _lock, _connect() as db:
         cur = db.execute("""
