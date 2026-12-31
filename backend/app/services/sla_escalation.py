@@ -220,9 +220,10 @@ class SLAEscalationEngine:
             inc = session.get(SLATrackerRow, incident_id)
             if inc is None:
                 raise KeyError(f"Unknown incident_id: {incident_id}")
-            inc.acknowledged = True
-            inc.version += 1
-            session.commit()
+            if not inc.acknowledged:
+                inc.acknowledged = True
+                inc.version += 1
+                session.commit()
             return {"incident_id": incident_id, "acknowledged": True}
 
     def pause(self, incident_id: str) -> dict[str, Any] | None:
