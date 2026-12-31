@@ -247,3 +247,113 @@ def run_regression_benchmark(
             "fp_regression_flagged": fp_regression_flagged,
         },
     }
+
+
+def compute_classification_metrics(tp: int, fp: int, tn: int, fn: int) -> dict:
+    """Return stable binary classification metrics with zero-division safety."""
+    precision = tp / (tp + fp) if tp + fp else (1.0 if tp + fn > 0 and fp == 0 else 0.0)
+    recall = tp / (tp + fn) if tp + fn else 0.0
+    false_positive_rate = fp / (fp + tn) if fp + tn else 0.0
+    specificity = tn / (tn + fp) if tn + fp else 0.0
+    accuracy = (tp + tn) / (tp + fp + tn + fn) if tp + fp + tn + fn else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    return {
+        "precision": round(precision, 4),
+        "recall": round(recall, 4),
+        "f1_score": round(f1, 4),
+        "false_positive_rate": round(false_positive_rate, 4),
+        "specificity": round(specificity, 4),
+        "accuracy": round(accuracy, 4),
+    }
+
+
+def run_threshold_sweep(
+    min_threshold: int = 30,
+    max_threshold: int = 90,
+    step: int = 5,
+    baseline_f1: float | None = None,
+    dataset: str = "labeled",
+    include_inconclusive: bool = False,
+    custom_cases: list[dict] | None = None,
+    fail_on_regression: bool = False,
+) -> dict:
+    """Evaluate the labeled scam corpus over a bounded range of risk thresholds."""
+    if min_threshold < 1 or max_threshold > 99 or min_threshold > max_threshold:
+        raise ValueError("threshold range must satisfy 1 <= min_threshold <= max_threshold <= 99")
+    if step < 1:
+        raise ValueError("step must be greater than zero")
+    if baseline_f1 is not None and not 0.0 <= baseline_f1 <= 1.0:
+        raise ValueError("baseline_f1 must be between 0 and 1")
+    if dataset not in {"labeled", "combined"}:
+        raise ValueError("dataset must be 'labeled' or 'combined'")
+
+    cases = get_binary_labeled_cases(include_inconclusive=include_inconclusive)
+    if dataset == "combined":
+        cases = list(cases) + [
+            {
+                "case_id": item["case_id"],
+                "category": item["category"],
+                "expected_is_scam": item["expected_is_scam"],
+                "transcript": item["transcript"],
+            }
+            for item in BENCHMARK_TEST_SUITE
+        ]
+    for idx, item in enumerate(custom_cases or [], start=1):
+        transcript = str(item.get("transcript") or "").strip()
+        if transcript:
+            cases.append({
+                "case_id": str(item.get("case_id") or f"CUSTOM-{idx:03d}").strip(),
+                "category": str(item.get("category") or "custom").strip(),
+                "expected_is_scam": bool(item.get("expected_is_scam", True)),
+                "transcript": transcript,
+            })
+
+    scored = []
+    for item in cases:
+        score, band, patterns = _score_transcript_safely(item["transcript"])
+        scored.append((item, score, band, patterns))
+
+    points = []
+    for threshold in range(min_threshold, max_threshold + 1, step):
+        tp = fp = tn = fn = 0
+        for item, score, _, _ in scored:
+            expected = bool(item["expected_is_scam"])
+            predicted = score >= threshold
+            if expected and predicted:
+                tp += 1
+            elif expected:
+                fn += 1
+            elif predicted:
+                fp += 1
+            else:
+                tn += 1
+        points.append({
+            "threshold": threshold,
+            "metrics": compute_classification_metrics(tp, fp, tn, fn),
+            "confusion_matrix": {
+                "true_positives": tp, "false_positives": fp,
+                "true_negatives": tn, "false_negatives": fn,
+            },
+        })
+
+    recommended = max(
+        points,
+        key=lambda point: (
+            point["metrics"]["f1_score"],
+            point["metrics"]["specificity"],
+            point["metrics"]["precision"],
+        ),
+    )
+    regression_detected = baseline_f1 is not None and recommended["metrics"]["f1_score"] < baseline_f1
+    return {
+        "dataset": dataset,
+        "total_cases": len(cases),
+        "points": points,
+        "recommended": recommended,
+        "regression_guard": {
+            "baseline_f1": baseline_f1,
+            "current_f1": recommended["metrics"]["f1_score"],
+            "regression_detected": regression_detected,
+            "status": "fail" if regression_detected and fail_on_regression else "pass",
+        },
+    }
