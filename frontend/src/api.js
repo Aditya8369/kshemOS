@@ -355,6 +355,7 @@ export {
 export {
   getSyncQueue,
   getSyncHistory,
+  getSyncDiagnostics,
   getPendingCount,
   getConflictCount,
   getFailedCount,
@@ -368,6 +369,7 @@ export {
   retryQueueItem,
   resolveConflict,
   clearSyncHistory,
+  clearSyncDiagnostics,
   setSyncStorage,
   emitSyncChange,
   hydrateSyncQueue,
@@ -377,6 +379,7 @@ export {
   markQueueItemConflict,
   SYNC_QUEUE_KEY,
   SYNC_HISTORY_KEY,
+  SYNC_DIAGNOSTICS_KEY,
   SIMULATED_OFFLINE_KEY,
   SYNC_STATUS_CHANGED_EVENT,
 } from './syncQueue.js';
