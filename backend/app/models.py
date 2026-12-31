@@ -2540,7 +2540,6 @@ class ResolutionReviewRequest(BaseModel):
     documentation_rating: int = Field(ge=1, le=5)
     feedback: str = Field(min_length=1, max_length=2000)
 
-
 # ============================================================
 # OFFLINE-FIRST FIELD SEIZURE & DEVICE TRIAGE COMPANION MODELS
 # ============================================================
