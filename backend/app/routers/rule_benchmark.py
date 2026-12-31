@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
@@ -6,7 +6,6 @@ from app.services.benchmark_runner import (
     BENCHMARK_TEST_SUITE,
     run_regression_benchmark,
     run_scam_rule_benchmark,
-    run_threshold_sweep,
     run_threshold_sweep,
 )
 
