@@ -534,7 +534,6 @@ def fulfill_evidence_upload(payload: UploadEvidenceViaLinkRequest):
             token=payload.token,
             upload_data=payload.model_dump(),
         )
- feat/726-evidence-integrity-dashboard
         return result
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -610,15 +609,6 @@ def export_integrity_dashboard():
             "Content-Disposition": "attachment; filename=evidence-integrity.csv"
         },
     )
-
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except evidence_service.EvidenceStorageError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail="Evidence storage failed during upload fulfillment",
-        ) from exc
-
 
 @router.post("/{evidence_id}/verify-tsa")
 def verify_tsa_certificate_endpoint(
