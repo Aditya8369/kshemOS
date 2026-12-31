@@ -1198,7 +1198,6 @@ class WorkflowExecutionRecord(Base):
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
- feat/1138-data-lineage-registry
 
 
     updated_at: Mapped[datetime] = mapped_column(
