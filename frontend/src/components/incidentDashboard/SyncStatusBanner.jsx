@@ -11,12 +11,16 @@ import {
   getConflictCount,
   getFailedCount,
   getPendingCount,
+  getSecureDraftWriteStatus,
+  ENCRYPTED_DRAFT_KEYS,
   getSyncQueue,
   isOnline,
   isSimulatedOffline,
   processSyncQueue,
+  retryFailedSecureDraftWrites,
   setSimulatedOffline,
   SYNC_STATUS_CHANGED_EVENT,
+  SECURE_DRAFT_WRITE_STATUS_CHANGED_EVENT,
   INCIDENTS_CHANGED_EVENT,
 } from '../../api';
 
@@ -26,6 +30,9 @@ export default function SyncStatusBanner({ onOpenOutbox, onOpenConflict }) {
   const [pendingCount, setPendingCount] = useState(() => getPendingCount());
   const [conflictCount, setConflictCount] = useState(() => getConflictCount());
   const [failedCount, setFailedCount] = useState(() => getFailedCount());
+  const [draftWriteStatus, setDraftWriteStatus] = useState(() =>
+    getSecureDraftWriteStatus(ENCRYPTED_DRAFT_KEYS),
+  );
   const [syncing, setSyncing] = useState(false);
   const [lastSyncTime, setLastSyncTime] = useState(null);
 
@@ -35,16 +42,19 @@ export default function SyncStatusBanner({ onOpenOutbox, onOpenConflict }) {
     setPendingCount(getPendingCount());
     setConflictCount(getConflictCount());
     setFailedCount(getFailedCount());
+    setDraftWriteStatus(getSecureDraftWriteStatus(ENCRYPTED_DRAFT_KEYS));
   }
 
   useEffect(() => {
     refreshStatus();
     window.addEventListener(SYNC_STATUS_CHANGED_EVENT, refreshStatus);
+    window.addEventListener(SECURE_DRAFT_WRITE_STATUS_CHANGED_EVENT, refreshStatus);
     window.addEventListener(INCIDENTS_CHANGED_EVENT, refreshStatus);
     window.addEventListener('online', refreshStatus);
     window.addEventListener('offline', refreshStatus);
     return () => {
       window.removeEventListener(SYNC_STATUS_CHANGED_EVENT, refreshStatus);
+      window.removeEventListener(SECURE_DRAFT_WRITE_STATUS_CHANGED_EVENT, refreshStatus);
       window.removeEventListener(INCIDENTS_CHANGED_EVENT, refreshStatus);
       window.removeEventListener('online', refreshStatus);
       window.removeEventListener('offline', refreshStatus);
@@ -64,6 +74,11 @@ export default function SyncStatusBanner({ onOpenOutbox, onOpenConflict }) {
     }
   }
 
+  async function handleRetryDraftWrites() {
+    await retryFailedSecureDraftWrites(ENCRYPTED_DRAFT_KEYS);
+    refreshStatus();
+  }
+
   function handleToggleSimulatedOffline() {
     const next = !simulated;
     setSimulatedOffline(next);
@@ -72,6 +87,9 @@ export default function SyncStatusBanner({ onOpenOutbox, onOpenConflict }) {
   }
 
   const totalOutbox = pendingCount + conflictCount + failedCount;
+  const draftStorageUnavailable =
+    draftWriteStatus.status === 'failed' || draftWriteStatus.status === 'memory_only';
+  const draftStoragePending = draftWriteStatus.status === 'pending';
 
   return (
     <div
@@ -96,7 +114,9 @@ export default function SyncStatusBanner({ onOpenOutbox, onOpenConflict }) {
                 ? 'Simulated Field Disconnect: testing offline mode'
                 : online
                 ? 'Live Connected: Uplink to Headquarters active'
-                : 'Field Offline: Cellular/Wi-Fi down; local storage active'
+                  : draftStorageUnavailable
+                    ? 'Field Offline: encrypted draft storage is not durable'
+                    : 'Field Offline: Cellular/Wi-Fi down; local storage active'
             }
           >
             {simulated ? (
@@ -115,7 +135,15 @@ export default function SyncStatusBanner({ onOpenOutbox, onOpenConflict }) {
               <>
                 <WifiOff size={14} className="text-rose-400" aria-hidden="true" />
                 <span className="font-mono text-[10px] opacity-75 uppercase" aria-hidden="true">[OFFLINE]</span>
-                <span>Local Caching Active</span>
+                <span>
+                  {draftWriteStatus.status === 'failed'
+                    ? 'Storage Failed'
+                    : draftWriteStatus.status === 'memory_only'
+                      ? 'Session-only Storage'
+                      : draftWriteStatus.status === 'pending'
+                        ? 'Saving Drafts'
+                        : 'Local Caching Active'}
+                </span>
               </>
             )}
           </span>
@@ -147,12 +175,25 @@ export default function SyncStatusBanner({ onOpenOutbox, onOpenConflict }) {
           ) : pendingCount > 0 ? (
             <button
               onClick={onOpenOutbox}
-              aria-label={`${pendingCount} Updates Queued locally: click Outbox to review pending items`}
+              aria-label={`${pendingCount} ${
+                draftStorageUnavailable
+                  ? 'updates have an encrypted storage issue'
+                  : draftStoragePending
+                    ? 'updates are being saved'
+                    : 'updates are queued locally'
+              }: click Outbox to review pending items`}
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[var(--saffron)]/15 border border-[var(--saffron)] text-[var(--saffron)] hover:bg-[var(--saffron)]/25 transition-colors cursor-pointer"
             >
               <RefreshCw size={14} className={syncing ? 'animate-spin' : ''} aria-hidden="true" />
               <span className="font-mono text-[10px] uppercase font-bold" aria-hidden="true">[LOCAL ONLY]</span>
-              <span>{pendingCount} Queued in Outbox</span>
+              <span>
+                {pendingCount}{' '}
+                {draftStorageUnavailable
+                  ? 'Storage Issue'
+                  : draftStoragePending
+                    ? 'Saving in Outbox'
+                    : 'Queued in Outbox'}
+              </span>
             </button>
           ) : (
             <span
@@ -245,7 +286,19 @@ export default function SyncStatusBanner({ onOpenOutbox, onOpenConflict }) {
           <div className="flex items-center gap-2">
             <Inbox size={16} className="text-amber-400 shrink-0" aria-hidden="true" />
             <span>
-              <strong>Saved locally on this device only:</strong> {pendingCount} update{pendingCount > 1 ? 's have' : ' has'} <strong>not</strong> reached Headquarters yet. Data is encrypted in local device storage and will upload once confirmed.
+              <strong>
+                {draftStorageUnavailable
+                  ? 'Draft storage is not durable:'
+                  : draftStoragePending
+                    ? 'Saving encrypted drafts:'
+                    : 'Saved locally on this device only:'}
+              </strong>{' '}
+              {pendingCount} update{pendingCount > 1 ? 's have' : ' has'} <strong>not</strong> reached Headquarters yet.
+              {draftStorageUnavailable
+                ? ' Keep this page open; copy important work and resolve the storage warning below.'
+                : draftStoragePending
+                  ? ' Keep this page open until encrypted storage confirms the write.'
+                  : ' Data is encrypted in local device storage and will upload once confirmed.'}
             </span>
           </div>
           <button
@@ -263,10 +316,44 @@ export default function SyncStatusBanner({ onOpenOutbox, onOpenConflict }) {
         >
           <WifiOff size={14} className="text-amber-400 shrink-0" aria-hidden="true" />
           <span>
-            <strong>Field Offline Mode:</strong> Cellular/network unreachable. Any edits or new incidents will be saved locally on this device only and will not reach Headquarters until reconnected.
+            <strong>Field Offline Mode:</strong> Cellular/network unreachable.{' '}
+            {draftStorageUnavailable
+              ? 'Encrypted storage is not durable; current edits may be held only in memory.'
+              : draftStoragePending
+                ? 'Encrypted draft writes are still in progress; keep this page open.'
+                : 'Edits will be saved locally on this device and will not reach Headquarters until reconnected.'}
           </span>
         </div>
       ) : null}
+      {draftWriteStatus.status !== 'saved' && (
+        <div
+          role={draftWriteStatus.status === 'failed' ? 'alert' : 'status'}
+          className={`flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 p-3 rounded-xl border text-xs ${
+            draftWriteStatus.status === 'failed'
+              ? 'bg-rose-950/40 border-rose-500/60 text-rose-200'
+              : 'bg-amber-950/40 border-amber-500/60 text-amber-200'
+          }`}
+        >
+          <span>
+            {draftWriteStatus.status === 'failed'
+              ? draftWriteStatus.category === 'quota'
+                ? 'Encrypted draft storage is full. Free browser storage, copy important work, then retry. Existing drafts were not deleted; newest changes may only be in memory.'
+                : 'Encrypted draft storage failed. Check browser storage availability, copy important work, and retry. Existing drafts were not deleted; newest changes may only be in memory.'
+              : draftWriteStatus.status === 'memory_only'
+                ? 'Encrypted storage is unavailable in this browser. Offline drafts exist only for this page session and may be lost when it closes.'
+                : 'Encrypted draft writes are still in progress. Keep this page open until saving completes.'}
+          </span>
+          {draftWriteStatus.status === 'failed' && (
+            <button
+              type="button"
+              onClick={handleRetryDraftWrites}
+              className="px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white font-semibold rounded-lg transition-colors shrink-0 text-xs cursor-pointer"
+            >
+              Retry encrypted save
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

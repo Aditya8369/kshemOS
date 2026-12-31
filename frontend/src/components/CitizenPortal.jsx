@@ -14,7 +14,14 @@ import {
 } from '../scamCheckHistory.js';
 
 import { REGIONS } from '../incidentDashboard';
-import { loadJson, saveJson, deleteJson } from '../secureDraftStore.js';
+import {
+  loadJson,
+  saveJson,
+  deleteJson,
+  getSecureDraftWriteStatus,
+  retryFailedSecureDraftWrites,
+  SECURE_DRAFT_WRITE_STATUS_CHANGED_EVENT,
+} from '../secureDraftStore.js';
 
 import {
   analyzeScamTranscript,
@@ -601,6 +608,25 @@ function ReportForm({ addReport }) {
   const [referenceStatus, setReferenceStatus] = useState('');
   const [fieldErrors, setFieldErrors] = useState({});
   const [draftReady, setDraftReady] = useState(false);
+  const [draftWriteStatus, setDraftWriteStatus] = useState(() =>
+    getSecureDraftWriteStatus([INCIDENT_DRAFT_KEY]),
+  );
+
+  useEffect(() => {
+    const refreshDraftWriteStatus = () => {
+      setDraftWriteStatus(getSecureDraftWriteStatus([INCIDENT_DRAFT_KEY]));
+    };
+    window.addEventListener(
+      SECURE_DRAFT_WRITE_STATUS_CHANGED_EVENT,
+      refreshDraftWriteStatus,
+    );
+    return () => {
+      window.removeEventListener(
+        SECURE_DRAFT_WRITE_STATUS_CHANGED_EVENT,
+        refreshDraftWriteStatus,
+      );
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -660,6 +686,12 @@ function ReportForm({ addReport }) {
 
     return () => clearTimeout(timer);
   }, [draftReady, name, email, emailConsent, category, description, region, result]);
+
+  async function handleRetryDraftWrite() {
+    await retryFailedSecureDraftWrites([INCIDENT_DRAFT_KEY]);
+    setDraftWriteStatus(getSecureDraftWriteStatus([INCIDENT_DRAFT_KEY]));
+  }
+
   function resetForm() {
     deleteJson(INCIDENT_DRAFT_KEY);
     setName('');
@@ -786,6 +818,35 @@ function ReportForm({ addReport }) {
 
   return (
     <SectionCard eyebrow="Zero-Click Reporting" title="File a report">
+      {draftWriteStatus.status !== 'saved' && (
+        <div
+          role={draftWriteStatus.status === 'failed' ? 'alert' : 'status'}
+          className={`mb-3 rounded-lg border p-3 text-sm ${
+            draftWriteStatus.status === 'failed'
+              ? 'border-red-300 bg-red-50 text-red-800'
+              : 'border-amber-300 bg-amber-50 text-amber-900'
+          }`}
+        >
+          <p>
+            {draftWriteStatus.status === 'failed'
+              ? draftWriteStatus.category === 'quota'
+                ? 'Encrypted draft storage is full. Free browser storage, keep this page open, and retry. Existing drafts were not deleted; the latest changes may only be in memory.'
+                : 'Encrypted draft storage failed. Check browser storage availability, keep this page open, and retry. Existing drafts were not deleted; the latest changes may only be in memory.'
+              : draftWriteStatus.status === 'memory_only'
+                ? 'Encrypted draft storage is unavailable. This report draft exists only for this page session and may be lost when it closes.'
+                : 'Saving your encrypted report draft. Keep this page open until the write completes.'}
+          </p>
+          {draftWriteStatus.status === 'failed' && (
+            <button
+              type="button"
+              onClick={handleRetryDraftWrite}
+              className="mt-2 rounded bg-red-700 px-3 py-1.5 font-semibold text-white hover:bg-red-600"
+            >
+              Retry encrypted save
+            </button>
+          )}
+        </div>
+      )}
       <div className="grid sm:grid-cols-2 gap-3 mb-2">
         <input disabled={loading} className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed" placeholder="Your name" aria-label="Your full name" value={name} maxLength={100} aria-invalid={Boolean(fieldErrors.name)} onChange={(e) => { setName(e.target.value); setFieldErrors((prev) => ({ ...prev, name: "" })); }} />{fieldErrors.name && <p role="alert" className="text-xs text-red-600">{fieldErrors.name}</p>}
         <input disabled={loading} className="rounded-lg border border-[var(--paper-line)] p-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--saffron)] min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed" placeholder="Your email for confirmation" aria-label="Your email address for confirmation" type="email" value={email} aria-invalid={Boolean(fieldErrors.email)} onChange={(e) => { setEmail(e.target.value); setFieldErrors((prev) => ({ ...prev, email: "" })); }} />{fieldErrors.email && <p role="alert" className="text-xs text-red-600">{fieldErrors.email}</p>}
