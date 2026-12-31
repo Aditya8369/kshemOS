@@ -41,3 +41,37 @@ def test_cross_store_backup_consistency_and_isolated_restore():
         approved_by="cmd-1",
     )
     assert good["status"] == "verified"
+
+
+def test_backup_integrity_verification():
+    svc = DisasterRecoveryService()
+    backup = svc.create_backup_manifest(
+        store_id="relational",
+        schema_version="2026.1",
+        dependencies=[],
+        record_count=10,
+        payload_digest_input={"rows": 10},
+        actor_id="op-1",
+        actor_role="operator",
+    )
+
+    backup_id = backup["backup_id"]
+
+    valid = svc.verify_backup_integrity(
+        backup_id=backup_id,
+        payload_digest_input={"rows": 10},
+    )
+    assert valid["status"] == "valid"
+    assert valid["expected_checksum"] == valid["actual_checksum"]
+
+    corrupted = svc.verify_backup_integrity(
+        backup_id=backup_id,
+        payload_digest_input={"rows": 99},
+    )
+    assert corrupted["status"] == "corrupted"
+
+    missing = svc.verify_backup_integrity(backup_id="BKP-MISSING")
+    assert missing["status"] == "missing"
+
+    report = svc.get_verification_report(backup_id)
+    assert report["status"] == "corrupted"

@@ -45,6 +45,7 @@ class DisasterRecoveryService:
         self._manifests: dict[str, BackupManifest] = {}
         self._jobs: dict[str, RestoreJob] = {}
         self._audit_log: list[dict[str, Any]] = []
+        self._verification_reports: dict[str, dict[str, Any]] = {}
 
     @staticmethod
     def _compute_checksum(payload: dict[str, Any]) -> str:
@@ -88,6 +89,52 @@ class DisasterRecoveryService:
                 "timestamp": now,
             })
             return asdict(manifest)
+
+
+    def verify_backup_integrity(
+        self,
+        *,
+        backup_id: str,
+        payload_digest_input: Optional[dict[str, Any]] = None,
+    ) -> dict[str, Any]:
+        """Verify a backup payload against its stored SHA-256 manifest checksum."""
+        now = datetime.now(timezone.utc).isoformat()
+
+        with self._lock:
+            manifest = self._manifests.get(backup_id)
+
+            if manifest is None or payload_digest_input is None:
+                status = "missing"
+                expected_checksum = manifest.checksum if manifest else None
+                actual_checksum = None
+            else:
+                expected_checksum = manifest.checksum
+                actual_checksum = self._compute_checksum(payload_digest_input)
+                status = (
+                    "valid"
+                    if actual_checksum == expected_checksum
+                    else "corrupted"
+                )
+
+            report = {
+                "backup_id": backup_id,
+                "status": status,
+                "expected_checksum": expected_checksum,
+                "actual_checksum": actual_checksum,
+                "verified_at": now,
+            }
+            self._verification_reports[backup_id] = report
+            self._audit_log.append({
+                "action": "backup_integrity_verified",
+                **report,
+            })
+            return dict(report)
+
+    def get_verification_report(self, backup_id: str) -> Optional[dict[str, Any]]:
+        """Return the latest stored integrity verification report."""
+        with self._lock:
+            report = self._verification_reports.get(backup_id)
+            return dict(report) if report else None
 
     def plan_restore(self, *, backup_ids: list[str]) -> dict[str, Any]:
         with self._lock:
