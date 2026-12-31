@@ -253,7 +253,10 @@ async def api_rate_limit_middleware(request: Request, call_next):
     return await call_next(request)
 
 
-from app.middleware.rate_limit import RateLimitMiddleware
+from app.middleware.rate_limit import (
+    RateLimitMiddleware,
+    rate_limit_telemetry,
+)
 
 # Permissive CORS for hackathon demo purposes — tighten before any real deployment.
 app.add_middleware(
@@ -396,6 +399,33 @@ def root():
         "status": "ok",
         "docs": "/docs",
     }
+
+
+@app.get("/api/admin/rate-limit/metrics", tags=["Admin"])
+def rate_limit_metrics(request: Request, hours: int = 24):
+    if hours < 1 or hours > 720:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "hours must be between 1 and 720"},
+        )
+
+    principal = try_resolve_optional_principal(
+        request.headers.get("authorization")
+    )
+
+    if principal is None:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Authentication required"},
+        )
+
+    if principal.role != "admin":
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "Admin access required"},
+        )
+
+    return rate_limit_telemetry.dashboard_snapshot(hours)
 
 
 # ============================================================
