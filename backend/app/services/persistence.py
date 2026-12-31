@@ -980,6 +980,11 @@ class InvestigationLineageRecord(Base):
     metadata_json: Mapped[dict] = mapped_column(
         "metadata", JSON, nullable=False, default=dict
     )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
 
 
 class RegionHealthSignalRecord(Base):
