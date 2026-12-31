@@ -309,6 +309,70 @@ export default function RuleBenchmarkView() {
                     </tbody>
                 </table>
             </div>
+
+            {/* Precision / Recall Comparison Chart & >2% False-Positive Regression Alert */}
+            {report && (
+                <div className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <span className="rounded bg-cyan-500/20 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase text-cyan-300">
+                                Regression Guardrail
+                            </span>
+                            <h3 className="mt-1 text-base font-bold text-white">
+                                Precision / Recall Comparison &amp; False-Positive Regression
+                            </h3>
+                        </div>
+
+                        {(() => {
+                            const fp = report.confusion_matrix?.false_positives ?? 0;
+                            const tn = report.confusion_matrix?.true_negatives ?? 0;
+                            const fpRate = fp / Math.max(1, fp + tn);
+                            const isRegressed = fpRate - 0.02 > 0.02;
+                            return (
+                                <span
+                                    className={`rounded-full px-3 py-1 font-mono text-xs font-bold ${
+                                        isRegressed
+                                            ? "bg-rose-500/20 text-rose-300 border border-rose-500/40"
+                                            : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                                    }`}
+                                >
+                                    {isRegressed
+                                        ? `⚠ FP REGRESSION (>2% increase): ${(fpRate * 100).toFixed(1)}%`
+                                        : `✓ FP Rate Within Guardrail (${(fpRate * 100).toFixed(1)}%)`}
+                                </span>
+                            );
+                        })()}
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-mono">
+                        <div className="space-y-1.5">
+                            <div className="flex justify-between text-slate-300">
+                                <span>Precision</span>
+                                <strong>{Math.round((report.metrics?.precision ?? 0) * 100)}%</strong>
+                            </div>
+                            <div className="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                                <div
+                                    className="h-full bg-cyan-500"
+                                    style={{ width: `${Math.round((report.metrics?.precision ?? 0) * 100)}%` }}
+                                />
+                            </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                            <div className="flex justify-between text-slate-300">
+                                <span>Recall</span>
+                                <strong>{Math.round((report.metrics?.recall ?? 0) * 100)}%</strong>
+                            </div>
+                            <div className="h-2.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                                <div
+                                    className="h-full bg-emerald-500"
+                                    style={{ width: `${Math.round((report.metrics?.recall ?? 0) * 100)}%` }}
+                                />
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
         </section>
     );
 }

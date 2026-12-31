@@ -407,6 +407,8 @@ app.include_router(dpdp_retention.router)
 app.include_router(ws_pubsub.router)
 app.include_router(honeypot.router)
 app.include_router(velocity_smurf.router)
+from app.routers.rule_benchmark import rules_benchmark_router
+app.include_router(rules_benchmark_router)
 app.include_router(merkle_affidavit.router)
 app.include_router(privacy_threat_bloom.router)
 app.include_router(sla_escalation.router)
