@@ -19,6 +19,7 @@ from app.models import (
     DefensiveSmsBlastRequest,
     DefensiveSmsBlastResponse,
 )
+from app.services.hotline_priority_queue import score_and_prioritize_hotline_sessions
 from app.services.voice_safety_hotline import (
     default_hotline_engine,
     SUPPORTED_INDIC_LANGUAGES,
@@ -144,3 +145,15 @@ def get_hotline_session(session_id: str):
 def get_hotline_statistics():
     """Returns aggregated deflection metrics, language breakdown, and SMS dispatches."""
     return default_hotline_engine.get_stats()
+
+
+@router.post("/priority-queue")
+def rank_hotline_priority_queue(payload: dict):
+    """Score incoming hotline sessions by distress/silence cues and sort deterministically."""
+    try:
+        return score_and_prioritize_hotline_sessions(
+            sessions=payload.get("sessions", []),
+            max_queue_size=int(payload.get("max_queue_size", 200)),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

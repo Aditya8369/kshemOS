@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from copy import deepcopy
+import hashlib
 import json
 import threading
 import uuid
@@ -64,6 +66,8 @@ class PolicyEngine:
         }
         allowed_fields = {"resource", "action", "roles", "priority"} | flags
 
+        seen_operations = set()
+
         for rule in rules:
             if not isinstance(rule, dict):
                 raise PolicyValidationError("Invalid rule")
@@ -77,6 +81,13 @@ class PolicyEngine:
             resource = rule["resource"]
             action = rule["action"]
             roles = rule["roles"]
+
+            operation = (resource, action)
+            if operation in seen_operations:
+                raise PolicyValidationError(
+                    f"Duplicate policy rule: {resource}.{action}"
+                )
+            seen_operations.add(operation)
 
             if (
                 not isinstance(resource, str)
@@ -319,6 +330,7 @@ def authorize_policy(principal, action, resource_type, resource=None, context=No
         subject, action, resource_type, resource, context
     )
 
+
 def enforce_policy(principal, action, resource_type, resource=None, context=None):
     from fastapi import HTTPException
 
@@ -337,8 +349,6 @@ def enforce_policy(principal, action, resource_type, resource=None, context=None
         )
 
     return decision
-import hashlib
-from copy import deepcopy
 
 
 def create_decision_replay_snapshot(

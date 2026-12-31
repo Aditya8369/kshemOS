@@ -25,7 +25,23 @@ export const TRANSLATION_RESOURCES = {
 };
 
 export function resolveLocale(locale) {
-  return SUPPORTED_LOCALES.includes(locale) ? locale : DEFAULT_LOCALE;
+  if (typeof locale !== 'string') return DEFAULT_LOCALE;
+  const cleaned = locale.trim().replaceAll('_', '-');
+  if (!cleaned) return DEFAULT_LOCALE;
+
+  const lower = cleaned.toLowerCase();
+  const exactMatch = SUPPORTED_LOCALES.find((loc) => loc.toLowerCase() === lower);
+  if (exactMatch) return exactMatch;
+
+  const primarySubtag = lower.split('-')[0];
+  if (primarySubtag) {
+    const subtagMatch = SUPPORTED_LOCALES.find(
+      (loc) => loc.toLowerCase().split('-')[0] === primarySubtag,
+    );
+    if (subtagMatch) return subtagMatch;
+  }
+
+  return DEFAULT_LOCALE;
 }
 
 export function t(key, locale = DEFAULT_LOCALE) {
@@ -73,11 +89,15 @@ function extractTemplatePlaceholders(template) {
   return placeholders;
 }
 
-export function resolveWithFallback(key, locale = DEFAULT_LOCALE, vars = null) {
+export function resolveWithFallback(key, locale = DEFAULT_LOCALE, vars = null, options = {}) {
+  const escapeHtml = options && options.escapeHtml === false ? false : true;
   const requestedLocale = typeof locale === 'string' && locale.trim() ? locale.trim() : DEFAULT_LOCALE;
-  const supported = SUPPORTED_LOCALES.includes(requestedLocale);
-  let activeLocale = supported ? requestedLocale : DEFAULT_LOCALE;
-  let fallbackUsed = !supported;
+  const resolved = resolveLocale(requestedLocale);
+  const exactSupported = SUPPORTED_LOCALES.some(
+    (loc) => loc.toLowerCase() === requestedLocale.replaceAll('_', '-').toLowerCase(),
+  );
+  let activeLocale = resolved;
+  let fallbackUsed = !exactSupported && resolved === DEFAULT_LOCALE;
 
   const activeDict = TRANSLATION_RESOURCES[activeLocale] || {};
   const baseDict = TRANSLATION_RESOURCES[DEFAULT_LOCALE] || {};
@@ -100,7 +120,7 @@ export function resolveWithFallback(key, locale = DEFAULT_LOCALE, vars = null) {
   if (vars && typeof vars === 'object' && typeof raw === 'string') {
     value = raw.replace(/\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g, (_, name) => {
       if (Object.prototype.hasOwnProperty.call(vars, name) && vars[name] !== undefined && vars[name] !== null) {
-        return escapeHtmlValue(vars[name]);
+        return escapeHtml ? escapeHtmlValue(vars[name]) : String(vars[name]);
       }
       if (!missingVariables.includes(name)) missingVariables.push(name);
       return `{${name}}`;
@@ -186,9 +206,50 @@ export function formatCurrency(amount, currencyCode, locale = DEFAULT_LOCALE) {
   if (!currencyCode || typeof currencyCode !== 'string') {
     throw new Error('Explicit currencyCode is required for currency formatting');
   }
-  if (!Number.isFinite(Number(amount))) return '';
-  return new Intl.NumberFormat(resolveLocale(locale), {
-    style: 'currency',
-    currency: currencyCode.toUpperCase(),
-  }).format(Number(amount));
+  const num = Number(amount);
+  if (amount === null || amount === undefined || !Number.isFinite(num)) return '';
+  try {
+    return new Intl.NumberFormat(resolveLocale(locale), {
+      style: 'currency',
+      currency: currencyCode.toUpperCase(),
+    }).format(num);
+  } catch {
+    return '';
+  }
+}
+
+export function formatCurrencyINR(amount, locale = DEFAULT_LOCALE) {
+  return formatCurrency(amount, 'INR', locale);
+}
+
+export function formatLocaleDate(value, locale = DEFAULT_LOCALE, options = {}) {
+  if (value === null || value === undefined || value === '') return '';
+  const dt = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(dt.getTime())) return '';
+  try {
+    return new Intl.DateTimeFormat(resolveLocale(locale), {
+      dateStyle: 'medium',
+      ...options,
+    }).format(dt);
+  } catch {
+    return '';
+  }
+}
+
+export function formatPlural(count, forms = {}, locale = DEFAULT_LOCALE) {
+  const num = Number(count);
+  if (!Number.isFinite(num)) return forms.other ?? '';
+  if (num === 0 && typeof forms.zero === 'string') {
+    return forms.zero.replaceAll('{count}', String(num));
+  }
+  let category = num === 1 ? 'one' : 'other';
+  try {
+    if (typeof Intl !== 'undefined' && typeof Intl.PluralRules === 'function') {
+      category = new Intl.PluralRules(resolveLocale(locale)).select(num);
+    }
+  } catch {
+    category = num === 1 ? 'one' : 'other';
+  }
+  const template = forms[category] ?? forms.other ?? forms.one ?? '';
+  return String(template).replaceAll('{count}', String(num));
 }

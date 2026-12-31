@@ -1,6 +1,8 @@
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from app.services.ncrp_packet_schema import PacketValidationError, compile_validated_ncrp_packet
 from app.services.packet_compiler import (
     compile_1930_complaint_packet,
     compile_i4c_packet_with_evidence,
@@ -61,6 +63,18 @@ def compile_complaint_packet_endpoint(body: ComplaintPacketRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/compile-validated")
+def compile_validated_packet_endpoint(payload: dict):
+    """Validate mandatory NCRP/I4C fields and emit deterministic hash-stamped JSON + HTML packet."""
+    try:
+        return compile_validated_ncrp_packet(payload)
+    except PacketValidationError as exc:
+        return JSONResponse(
+            status_code=422,
+            content={"code": "packet_validation_failed", "errors": exc.errors},
+        )
 
 
 packets_router = APIRouter(prefix="/api/packets", tags=["I4C Complaint Packet Compiler"])

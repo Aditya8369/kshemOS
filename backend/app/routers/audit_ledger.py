@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.security import Principal, get_current_principal, require_principal_roles
 from app.services import audit_ledger_db
@@ -11,9 +11,34 @@ router = APIRouter(prefix="/api/audit-ledger", tags=["audit-ledger"])
 
 
 class MerkleProofVerifyRequest(BaseModel):
-    leaf_hash: str = Field(..., min_length=1)
+    leaf_hash: str = Field(..., min_length=64, max_length=64)
     proof: list[dict[str, str]] = Field(default_factory=list)
-    merkle_root: str = Field(..., min_length=1)
+    merkle_root: str = Field(..., min_length=64, max_length=64)
+
+    @field_validator("leaf_hash", "merkle_root")
+    @classmethod
+    def validate_hash(cls, value: str) -> str:
+        if not all(char in "0123456789abcdef" for char in value):
+            raise ValueError("Hash must be a lowercase hexadecimal SHA-256 digest")
+        return value
+
+    @field_validator("proof")
+    @classmethod
+    def validate_proof(cls, value: list[dict[str, str]]) -> list[dict[str, str]]:
+        for step in value:
+            if set(step) != {"position", "hash"}:
+                raise ValueError("Each proof step must contain position and hash")
+
+            if step["position"] not in {"left", "right"}:
+                raise ValueError("Invalid Merkle proof position")
+
+            digest = step["hash"]
+            if len(digest) != 64 or not all(
+                char in "0123456789abcdef" for char in digest
+            ):
+                raise ValueError("Invalid Merkle proof hash")
+
+        return value
 
 
 class AuditAppendRequest(BaseModel):
@@ -44,7 +69,7 @@ def append_audit_event(
 
 @router.get("/verify")
 def verify_audit_ledger(
-    from_sequence_id: int = 1,
+    from_sequence_id: int = Query(default=1, ge=1),
     principal: Principal = Depends(
         require_principal_roles("supervisor", "commander", "command_officer", "admin", "officer", "responder")
     ),
@@ -89,8 +114,8 @@ def export_audit_integrity_report(
 
 @router.get("/checkpoints/verify")
 def verify_audit_checkpoint_range(
-    from_sequence_id: int = Query(default=1),
-    to_sequence_id: int | None = Query(default=None),
+    from_sequence_id: int = Query(default=1, ge=1),
+    to_sequence_id: int | None = Query(default=None, ge=1),
     principal: Principal = Depends(
         require_principal_roles("supervisor", "commander", "command_officer", "admin", "officer", "responder")
     ),
@@ -124,8 +149,8 @@ def verify_audit_checkpoint_range(
 @router.get("/events/{event_id}/merkle-proof")
 def export_event_merkle_proof(
     event_id: str,
-    from_sequence_id: int = Query(default=1),
-    to_sequence_id: int | None = Query(default=None),
+    from_sequence_id: int = Query(default=1, ge=1),
+    to_sequence_id: int | None = Query(default=None, ge=1),
     principal: Principal = Depends(
         require_principal_roles("supervisor", "commander", "command_officer", "admin", "officer", "responder")
     ),

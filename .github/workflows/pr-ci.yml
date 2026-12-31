@@ -77,3 +77,18 @@ jobs:
 
       - name: Run backend pytest suite
         run: python -m pytest tests
+
+  extension-permission-contract:
+    name: Browser extension permission contract
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Check approved extension permissions and host patterns
+        run: node --test frontend-extension/tests/permission-contract.test.mjs

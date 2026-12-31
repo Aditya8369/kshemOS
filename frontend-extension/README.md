@@ -20,6 +20,26 @@ A Manifest V3 browser extension providing real-time client-side protection again
    - Dedicated toolbar button that links directly to the local `EmergencyKillSwitchView.jsx` (`http://localhost:5173/?view=emergency-killswitch`) to freeze cards and lock Aadhaar biometrics if the user suspects they were deceived.
    - Pre-fills the suspect domain and impersonated brand into the mitigation receipt context.
 
+## Runtime Message Contract
+
+Messages exchanged between the background worker, popup, and content script use
+the versioned envelope
+`{ "protocolVersion": 1, "type": "...", "payload": {} }`. Receivers validate
+the complete envelope and payload before performing an action. Unknown message
+types, malformed payloads, and unsupported protocol versions return an `ERROR`
+response; an unsupported-version response includes `supportedVersion`.
+Increment `protocolVersion` when changing the envelope or payload contract.
+
+| Type | Payload |
+| --- | --- |
+| `OPEN_KILLSWITCH` | Optional `suspectDomain` (string, max 253 characters) and `brand` (string, max 100 characters) |
+| `CLOSE_CURRENT_TAB`, `SYNC_RULES`, `GET_STATUS`, `STOP_SECURITY_ALERT`, `GET_PAGE_SECURITY_STATE` | Empty object |
+| `PHISHING_PORTAL_DETECTED` | `data` with `hostname`, HTTP(S) `url`, one to 20 `detectedRisks`, and optional `impersonatedBrand` |
+| `GET_TAB_THREAT_STATE` | Non-negative integer `tabId` |
+| `SPEAK_SECURITY_ALERT` | Non-empty `text`, or `data` in the threat-data shape; optional boolean `force` and string `dedupKey` |
+
+Successful replies use `{ "protocolVersion": 1, "type": "RESPONSE", "payload": {} }`.
+
 ## Installation Instructions
 
 1. Open Google Chrome, Microsoft Edge, or Brave Browser.
@@ -78,5 +98,13 @@ Click **Listen for Command** to start a single-shot recognition session:
 ### Running Automated Extension Tests
 
 ```bash
-node --test frontend-extension/tests/voice-accessibility.test.js
+node --test frontend-extension/tests/message-contract.test.js frontend-extension/tests/voice-accessibility.test.js
+```
+
+The permission contract test compares `manifest.json` with its reviewed baseline
+and reports added or removed API permissions and host patterns. Update the
+baseline in the test only when a manifest permission change is intentional.
+
+```bash
+node --test frontend-extension/tests/permission-contract.test.mjs
 ```
