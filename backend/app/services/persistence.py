@@ -955,7 +955,6 @@ class OfficerAvailabilityRecord(Base):
         DateTime(timezone=True), nullable=False
     )
 
- feat/1138-data-lineage-registry
 class InvestigationLineageRecord(Base):
     """Persist source and derived investigation artifact provenance."""
 
@@ -980,6 +979,7 @@ class InvestigationLineageRecord(Base):
     integrity_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     metadata_json: Mapped[dict] = mapped_column(
         "metadata", JSON, nullable=False, default=dict
+    )
 
 
 class RegionHealthSignalRecord(Base):
