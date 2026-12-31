@@ -1,5 +1,7 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
+from copy import deepcopy
+import hashlib
 import json
 import threading
 import uuid
@@ -328,6 +330,7 @@ def authorize_policy(principal, action, resource_type, resource=None, context=No
         subject, action, resource_type, resource, context
     )
 
+
 def enforce_policy(principal, action, resource_type, resource=None, context=None):
     from fastapi import HTTPException
 
@@ -347,3 +350,52 @@ def enforce_policy(principal, action, resource_type, resource=None, context=None
 
     return decision
 
+
+def create_decision_replay_snapshot(
+    *,
+    artifact_id: str,
+    artifact_version: str,
+    decision_input: dict[str, Any],
+) -> dict[str, Any]:
+    """Create a deterministic snapshot for reproducible decision replay."""
+    if not artifact_id.strip() or not artifact_version.strip():
+        raise ValueError("Artifact ID and version are required")
+
+    normalized = json.dumps(
+        decision_input,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+
+    return {
+        "artifact_id": artifact_id,
+        "artifact_version": artifact_version,
+        "input_snapshot": normalized,
+        "input_hash": hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
+    }
+
+
+def compare_replay_outputs(
+    original_output: dict[str, Any],
+    replayed_output: dict[str, Any],
+) -> dict[str, Any]:
+    """Compare two decision outputs and report deterministic field drift."""
+    original = deepcopy(original_output)
+    replayed = deepcopy(replayed_output)
+
+    original_json = json.dumps(original, sort_keys=True, separators=(",", ":"))
+    replayed_json = json.dumps(replayed, sort_keys=True, separators=(",", ":"))
+
+    changed_fields = sorted(
+        key for key in set(original) | set(replayed)
+        if original.get(key) != replayed.get(key)
+        or (key in original) != (key in replayed)
+    )
+
+    return {
+        "drift_detected": original_json != replayed_json,
+        "changed_fields": changed_fields,
+        "original_hash": hashlib.sha256(original_json.encode()).hexdigest(),
+        "replayed_hash": hashlib.sha256(replayed_json.encode()).hexdigest(),
+    }
