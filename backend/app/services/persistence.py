@@ -955,7 +955,6 @@ class OfficerAvailabilityRecord(Base):
         DateTime(timezone=True), nullable=False
     )
 
- feat/1138-data-lineage-registry
 class InvestigationLineageRecord(Base):
     """Persist source and derived investigation artifact provenance."""
 
@@ -980,6 +979,12 @@ class InvestigationLineageRecord(Base):
     integrity_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     metadata_json: Mapped[dict] = mapped_column(
         "metadata", JSON, nullable=False, default=dict
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
 
 
 class RegionHealthSignalRecord(Base):
@@ -1076,7 +1081,6 @@ class MigrationExecutionRecord(Base):
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
- feat/1138-data-lineage-registry
 
 
 class InvestigationLineageEdgeRecord(Base):
@@ -1199,7 +1203,6 @@ class WorkflowExecutionRecord(Base):
         default=lambda: datetime.now(timezone.utc),
         nullable=False,
     )
- feat/1138-data-lineage-registry
 
 
     updated_at: Mapped[datetime] = mapped_column(
