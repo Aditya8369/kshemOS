@@ -472,6 +472,9 @@ class DPDPRetentionEnforcer:
 
         return {
             "dry_run": dry_run,
+            "policy_version": POLICY_VERSION,
+            "actor_id": actor_id,
+            "retention_policy": dict(self.retention_ttl_days),
             "candidate_count": len(candidates),
             "candidates": candidates,
             "skipped_legal_hold": skipped_legal_hold,
