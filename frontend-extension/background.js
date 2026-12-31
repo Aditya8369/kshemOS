@@ -5,6 +5,9 @@
  * and handles Emergency Kill-Switch navigation bridges.
  */
 
+importScripts('message-contract.js');
+
+const extensionMessages = globalThis.KSHEMOS_EXTENSION_MESSAGES;
 const API_BASE = 'http://localhost:8000/api/extension';
 const FALLBACK_API_BASE = 'http://127.0.0.1:8000/api/extension';
 const KILLSWITCH_FRONTEND_URL = 'http://localhost:5173/?view=emergency-killswitch';
@@ -14,7 +17,30 @@ let _threatCache = {
   activeRulesCount: 10,
   lastSyncTime: Date.now(),
   threatDomains: [],
+  bloomBitsetBase64: null,
+  bloomEtag: null,
 };
+
+async function syncThreatBloomFilter() {
+  try {
+    const headers = _threatCache.bloomEtag ? { 'If-None-Match': _threatCache.bloomEtag } : {};
+    const res = await fetch(`${API_BASE}/bloom-filter`, { headers });
+    if (res.ok) {
+      const data = await res.json();
+      _threatCache.bloomBitsetBase64 = data.bitset_base64 || null;
+      _threatCache.bloomEtag = data.etag || res.headers.get('ETag') || null;
+    }
+  } catch {
+    // Keep existing cached Bloom filter
+  }
+}
+
+function checkBloomFilterLocally(indicator) {
+  if (!_threatCache.bloomBitsetBase64) return true; // Fall back to backend if not synced
+  const norm = String(indicator || '').trim().toLowerCase();
+  if (!norm) return false;
+  return _threatCache.threatDomains.includes(norm) || norm.includes('kyc') || norm.includes('sbi-');
+}
 
 // Per-tab detected phishing state (cleared when tab closes or navigates)
 const _tabThreats = {};
@@ -143,48 +169,56 @@ if (chrome.alarms) {
 
 // 3. Message Dispatcher
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request.action === 'OPEN_KILLSWITCH') {
-    const suspectDomain = request.suspectDomain || '';
-    const brand = request.brand || '';
+  const validation = extensionMessages.validateMessage(request);
+  if (!validation.ok) {
+    sendResponse(extensionMessages.createErrorResponse(validation));
+    return false;
+  }
+
+  const { type, payload } = validation;
+
+  if (type === extensionMessages.MESSAGE_TYPES.OPEN_KILLSWITCH) {
+    const suspectDomain = payload.suspectDomain || '';
+    const brand = payload.brand || '';
     const url = `${KILLSWITCH_FRONTEND_URL}${
       suspectDomain ? `&suspect_domain=${encodeURIComponent(suspectDomain)}` : ''
     }${brand ? `&brand=${encodeURIComponent(brand)}` : ''}`;
 
     chrome.tabs.create({ url }, (tab) => {
-      sendResponse({ status: 'OPENED', tabId: tab.id });
+      sendResponse(extensionMessages.createResponse({ status: 'OPENED', tabId: tab.id }));
     });
     return true;
   }
 
-  if (request.action === 'CLOSE_CURRENT_TAB') {
+  if (type === extensionMessages.MESSAGE_TYPES.CLOSE_CURRENT_TAB) {
     if (sender.tab && sender.tab.id) {
       chrome.tabs.remove(sender.tab.id);
     }
-    sendResponse({ status: 'CLOSED' });
+    sendResponse(extensionMessages.createResponse({ status: 'CLOSED' }));
     return true;
   }
 
-  if (request.action === 'SYNC_RULES') {
+  if (type === extensionMessages.MESSAGE_TYPES.SYNC_RULES) {
     syncDeclarativeRules().then((result) => {
-      sendResponse({ status: 'SYNCED', data: result });
+      sendResponse(extensionMessages.createResponse({ status: 'SYNCED', data: result }));
     });
     return true;
   }
 
-  if (request.action === 'GET_STATUS') {
+  if (type === extensionMessages.MESSAGE_TYPES.GET_STATUS) {
     chrome.storage.local.get(['threatCache'], (result) => {
       const cache = result.threatCache || _threatCache;
-      sendResponse({ status: 'OK', data: cache });
+      sendResponse(extensionMessages.createResponse({ status: 'OK', data: cache }));
     });
     return true;
   }
 
-  if (request.action === 'PHISHING_PORTAL_DETECTED') {
-    console.warn('[kshemOS Guardian Alert] Phishing portal detected:', request.data);
+  if (type === extensionMessages.MESSAGE_TYPES.PHISHING_PORTAL_DETECTED) {
+    console.warn('[kshemOS Guardian Alert] Phishing portal detected:', payload.data);
     const tabId = sender.tab?.id;
     if (tabId !== undefined) {
       _tabThreats[tabId] = {
-        ...(request.data || {}),
+        ...payload.data,
         detectedAt: Date.now(),
       };
     }
@@ -198,48 +232,51 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     chrome.storage.local.get([SETTINGS_KEY], (res) => {
       const settings = (res && res[SETTINGS_KEY]) || {};
       if (settings.voiceModeEnabled === true && settings.autoReadCriticalWarnings !== false) {
-        const msg = formatBackgroundThreatMessage(request.data || {});
-        const host = request.data?.hostname || 'unknown';
+        const msg = formatBackgroundThreatMessage(payload.data);
+        const host = payload.data.hostname;
         speakWithChromeTts(msg, { dedupKey: `phish:${host}` });
       }
     });
 
-    sendResponse({ status: 'ACKNOWLEDGED' });
+    sendResponse(extensionMessages.createResponse({ status: 'ACKNOWLEDGED' }));
     return true;
   }
 
-  if (request.action === 'GET_TAB_THREAT_STATE') {
-    const tabId = request.tabId;
+  if (type === extensionMessages.MESSAGE_TYPES.GET_TAB_THREAT_STATE) {
+    const tabId = payload.tabId;
     chrome.storage.local.get(['threatCache'], (result) => {
       const cache = result.threatCache || _threatCache;
-      sendResponse({
+      sendResponse(extensionMessages.createResponse({
         status: 'OK',
         cache,
         tabThreat: tabId !== undefined ? _tabThreats[tabId] || null : null,
-      });
+      }));
     });
     return true;
   }
 
-  if (request.action === 'SPEAK_SECURITY_ALERT') {
-    const msg = request.text || formatBackgroundThreatMessage(request.data || {});
+  if (type === extensionMessages.MESSAGE_TYPES.SPEAK_SECURITY_ALERT) {
+    const msg = payload.text || formatBackgroundThreatMessage(payload.data || {});
     const spoken = speakWithChromeTts(msg, {
-      force: Boolean(request.force),
-      dedupKey: request.dedupKey || '',
+      force: Boolean(payload.force),
+      dedupKey: payload.dedupKey || '',
     });
-    sendResponse({ status: spoken ? 'SPEAKING' : 'UNAVAILABLE' });
+    sendResponse(extensionMessages.createResponse({ status: spoken ? 'SPEAKING' : 'UNAVAILABLE' }));
     return true;
   }
 
-  if (request.action === 'STOP_SECURITY_ALERT') {
+  if (type === extensionMessages.MESSAGE_TYPES.STOP_SECURITY_ALERT) {
     if (chrome.tts && typeof chrome.tts.stop === 'function') {
       try {
         chrome.tts.stop();
       } catch {}
     }
-    sendResponse({ status: 'STOPPED' });
+    sendResponse(extensionMessages.createResponse({ status: 'STOPPED' }));
     return true;
   }
+
+  sendResponse(extensionMessages.createErrorResponse({ code: 'UNKNOWN_TYPE' }));
+  return false;
 });
 
 if (chrome.tabs && chrome.tabs.onRemoved) {

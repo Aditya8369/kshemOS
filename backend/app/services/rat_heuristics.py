@@ -254,3 +254,67 @@ def evaluate_rat_session_risk(
         "signals": signals,
         "revocation_steps": revocation_steps,
     }
+
+
+APK_PACKAGE_SIGNATURES = {
+    "com.anydesk.anydeskandroid": "AnyDesk",
+    "com.teamviewer.quicksupport.market": "TeamViewer QuickSupport",
+    "com.carriez.flutter_hbb": "RustDesk",
+    "com.sand.airdroid": "AirDroid",
+    "com.zoho.assist": "Zoho Assist",
+}
+
+RAT_PORT_SIGNATURES = {
+    "7070": "AnyDesk Relay Port",
+    "5938": "TeamViewer TCP Port",
+    "21115": "RustDesk NAT/ID Port",
+    "21116": "RustDesk Relay Port",
+    "21117": "RustDesk TCP Tunnel",
+}
+
+
+def check_rat_signatures(transcript: str) -> dict:
+    """
+    Match APK package names, RAT port signatures, and 9-digit session IDs
+    in pasted chat/call transcripts, returning detected RAT tools and
+    step-by-step uninstall/network-cut instructions.
+    """
+    text = transcript or ""
+    lower = text.lower()
+
+    detected_tools: list[str] = []
+    matched_packages: list[str] = []
+    matched_ports: list[str] = []
+    session_ids: list[str] = re.findall(r"\b\d{3}[\s-]?\d{3}[\s-]?\d{3}\b", text)
+
+    for key, meta in REMOTE_ACCESS_APPS.items():
+        if key in lower:
+            detected_tools.append(meta["name"])
+
+    for pkg, tool_name in APK_PACKAGE_SIGNATURES.items():
+        if pkg in lower:
+            matched_packages.append(pkg)
+            detected_tools.append(tool_name)
+
+    for port, desc in RAT_PORT_SIGNATURES.items():
+        if re.search(rf"\b{port}\b", text):
+            matched_ports.append(f"{port} ({desc})")
+
+    unique_tools = sorted(set(detected_tools))
+    rat_detected = bool(unique_tools or matched_packages or matched_ports or session_ids)
+
+    instructions = [
+        "1. Turn OFF Wi-Fi and Mobile Data (enable Airplane Mode) immediately to sever remote control.",
+        "2. Force-stop and uninstall the remote access app from Settings -> Apps.",
+        "3. Revoke Accessibility Service & Device Admin permissions in Android Security Settings.",
+        "4. Call 1930 or use kshemOS Emergency Kill-Switch to freeze bank cards if any OTP/PIN was visible.",
+    ]
+
+    return {
+        "rat_detected": rat_detected,
+        "detected_tools": unique_tools,
+        "matched_apk_packages": matched_packages,
+        "matched_ports": matched_ports,
+        "detected_9digit_session_ids": session_ids,
+        "instructions": instructions,
+    }

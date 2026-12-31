@@ -19,8 +19,16 @@ import {
   Search,
   Check,
   CheckSquare,
-  Square
+  Square,
+  Bookmark
 } from 'lucide-react';
+import {
+  SAFETY_TIPS_BOOKMARKS_KEY,
+  loadBookmarks,
+  saveBookmarks,
+  toggleBookmark,
+  filterBookmarkedItems
+} from '../safetyBookmarks';
 import {
   EMERGENCY_ACTIONS,
   SAFETY_CATEGORIES,
@@ -42,6 +50,16 @@ export default function SafetyTipsPage({ setActiveView }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [completedSteps, setCompletedSteps] = useState({});
   const [viewTab, setViewTab] = useState('all'); // 'all' | 'emergency' | 'categories' | 'directory'
+  const [savedIds, setSavedIds] = useState(() => loadBookmarks(SAFETY_TIPS_BOOKMARKS_KEY));
+  const [showSavedOnly, setShowSavedOnly] = useState(false);
+
+  function handleToggleBookmark(id) {
+    setSavedIds((prev) => {
+      const next = toggleBookmark(prev, id);
+      saveBookmarks(SAFETY_TIPS_BOOKMARKS_KEY, next);
+      return next;
+    });
+  }
 
   // Toggle step completion for stressed users tracking progress
   function toggleStep(id) {
@@ -72,8 +90,12 @@ export default function SafetyTipsPage({ setActiveView }) {
       });
     }
 
+    if (showSavedOnly) {
+      cats = filterBookmarkedItems(cats, savedIds);
+    }
+
     return cats;
-  }, [categoryList, selectedCategory, searchQuery]);
+  }, [categoryList, selectedCategory, searchQuery, showSavedOnly, savedIds]);
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-8">
@@ -201,7 +223,7 @@ export default function SafetyTipsPage({ setActiveView }) {
                   </p>
 
                   <div className="mt-3 p-2.5 rounded-xl bg-[var(--paper)]/70 text-xs text-[var(--ink-text)]/80 italic border border-[var(--paper-line)]">
-                    Ã°Å¸â€™Â¡ {item.actionGuidance}
+                    💡 {item.actionGuidance}
                   </div>
                 </div>
 
@@ -267,13 +289,27 @@ export default function SafetyTipsPage({ setActiveView }) {
 
             <button
               type="button"
+              aria-pressed={showSavedOnly}
+              onClick={() => setShowSavedOnly((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
+                showSavedOnly
+                  ? 'bg-[var(--saffron)] text-white border-[var(--saffron)] shadow-xs'
+                  : 'bg-white text-[var(--ink-text)]/70 border-[var(--paper-line)] hover:border-[var(--saffron)]'
+              }`}
+            >
+              <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Saved ({savedIds.length})</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => {
                 const el = document.getElementById('reporting-directory');
                 if (el) el.scrollIntoView({ behavior: 'smooth' });
               }}
               className="px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap bg-amber-100 text-amber-900 border border-amber-200 hover:bg-amber-200 transition-all ml-1"
             >
-              Ã°Å¸â€œÅ¾ {t('directory')}
+              📞 {t('directory')}
             </button>
           </div>
 
@@ -305,14 +341,24 @@ export default function SafetyTipsPage({ setActiveView }) {
         </div>
 
         <div className="space-y-6">
-          {filteredCategories.map((cat) => (
-            <CategorySafetyBlock
-              key={cat.id}
-              category={cat}
-              language={language}
-              onNavigate={setActiveView}
-            />
-          ))}
+          {filteredCategories.length === 0 ? (
+            <div className="rounded-2xl border border-[var(--paper-line)] bg-white p-8 text-center text-sm text-[var(--ink-text)]/70">
+              {showSavedOnly
+                ? 'No saved safety categories yet. Click Save on any category card to bookmark it here.'
+                : 'No safety categories matched your current filter.'}
+            </div>
+          ) : (
+            filteredCategories.map((cat) => (
+              <CategorySafetyBlock
+                key={cat.id}
+                category={cat}
+                language={language}
+                onNavigate={setActiveView}
+                isBookmarked={savedIds.includes(String(cat.id))}
+                onToggleBookmark={handleToggleBookmark}
+              />
+            ))
+          )}
         </div>
       </section>
 
@@ -462,7 +508,7 @@ export default function SafetyTipsPage({ setActiveView }) {
  * Category Safety Block
  * Explicitly separates Immediate Actions from General Prevention Tips
  */
-function CategorySafetyBlock({ category, onNavigate, language }) {
+function CategorySafetyBlock({ category, onNavigate, language, isBookmarked = false, onToggleBookmark = () => {} }) {
   const [showAllTips, setShowAllTips] = useState(false);
 
   return (
@@ -483,9 +529,24 @@ function CategorySafetyBlock({ category, onNavigate, language }) {
           </div>
         </div>
 
-        <span className="text-[11px] font-mono uppercase tracking-wider text-[var(--saffron)] font-semibold">
-          {category.shortName} {getSafetyTipLabel('checklist', language)}
-        </span>
+        <div className="flex items-center gap-2.5">
+          <span className="text-[11px] font-mono uppercase tracking-wider text-[var(--saffron)] font-semibold">
+            {category.shortName} {getSafetyTipLabel('checklist', language)}
+          </span>
+          <button
+            type="button"
+            aria-pressed={isBookmarked}
+            onClick={() => onToggleBookmark(category.id)}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+              isBookmarked
+                ? 'border-[var(--saffron)] bg-orange-50 text-[var(--saffron)]'
+                : 'border-[var(--paper-line)] bg-white text-[var(--ink-text)]/70 hover:border-[var(--saffron)]'
+            }`}
+          >
+            <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{isBookmarked ? 'Saved' : 'Save'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Immediate Actions Highlight Box (Separated) */}

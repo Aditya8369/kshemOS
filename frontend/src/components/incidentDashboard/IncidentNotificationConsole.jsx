@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import {
   Bell,
   Mail,
@@ -110,6 +110,14 @@ export default function IncidentNotificationConsole({ onClose }) {
 
   const handleSavePreferences = async (officerId, newPrefs) => {
     try {
+      const invalidPreferences = Object.entries(newPrefs).filter(
+        ([key, value]) => key.endsWith("_enabled") && typeof value !== "boolean"
+      );
+
+      if (invalidPreferences.length > 0) {
+        throw new Error(`Invalid notification preferences: ${invalidPreferences.map(([key]) => key).join(", ")}`);
+      }
+
       await updateOfficerPreferencesApi(officerId, newPrefs);
       setFeedback({ type: 'success', text: `Notification preferences updated for ${officerId}.` });
       setEditingOfficer(null);
@@ -741,7 +749,31 @@ export default function IncidentNotificationConsole({ onClose }) {
                   </label>
                 </div>
 
-                {/* Quiet Hours Settings */}
+                <div className="space-y-2 pt-2 border-t border-slate-800">
+           {[
+             ["resolution_enabled", "Resolution Notifications"],
+             ["status_update_enabled", "Status Update Notifications"],
+           ].map(([key, label]) => (
+             <label key={key} className="flex items-center gap-2 text-slate-300 text-xs">
+               <input
+                 type="checkbox"
+                 checked={editingOfficer.preferences[key] ?? true}
+                 onChange={(e) =>
+                   setEditingOfficer({
+                     ...editingOfficer,
+                     preferences: {
+                       ...editingOfficer.preferences,
+                       [key]: e.target.checked,
+                     },
+                   })
+                 }
+                 className="w-4 h-4 rounded text-indigo-600 bg-slate-900"
+               />
+               {label}
+             </label>
+           ))}
+         </div>
+         {/* Quiet Hours Settings */}
                 <div className="pt-2 border-t border-slate-800 space-y-2 text-xs">
                   <label className="flex items-center gap-2 text-slate-300 font-semibold">
                     <input
@@ -924,3 +956,4 @@ export default function IncidentNotificationConsole({ onClose }) {
     </div>
   );
 }
+

@@ -1,34 +1,32 @@
-from fastapi import FastAPI
-from app.routers import maintenance
 import json
 import logging
 import os
 import threading
 import time
+import uuid
 from collections import defaultdict, deque
 
-from fastapi import Request
-from fastapi.responses import JSONResponse
-from fastapi import FastAPI
-from app.routers import region_failover
-from app.routers import threat_intelligence
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from app.services.cfcfrms_gateway import cfcfrms_router, cfcfrms_outbox_api_router
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.routers import notification_delivery
+from app.routers import region_failover
+from app.routers import threat_intelligence
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from fastapi.middleware.cors import CORSMiddleware
+
 
 from app.routers import (
-    security_config_drift,
-    scam,
-    currency,
-    graph,
-    citizen,
-    officer,
-    llm,
-    incidents,
-    incident_playbooks,
-    money_trail,
     advisory,
+    cfcfrms_outbox,
+    extension_guardian,
+    permission_auditor,
+    risk_propagation,
     jurisdiction,
     response_teams,
     mutual_aid,
@@ -46,6 +44,7 @@ from app.routers import (
     cli_spoof,
     syndicate_triage,
     mule_freeze,
+    webhooks,
     provenance,
     regional_threat_mesh,
     takedown,
@@ -53,88 +52,188 @@ from app.routers import (
     emergency_killswitch,
     voice_deepfake,
     advisory_subscriptions,
-    voice_fingerprint,
-    syndicate_honeypot,
-    telephony_honeypot,
-    sms_header_verifier,
-    extension_guardian,
-    smishing_guard,
-    shift_handover,
-    reputation,
-    cooloff_guard,
-    doc_verifier,
-    voice_safety_hotline,
-    spatial_intelligence,
     analytics_heatmap,
-    guardian_alert,
-    stage_uniform_inspector,
-    evidence_vault,
-    ncrp_drafter,
-    domain_intel,
-    remote_guard,
-    coercion_scorer,
-    telecom_correlator,
-    graph_occ,
-    cfcfrms_outbox,
-    audit_ledger,
+    audio_forensics,
     audit_export,
-    crdt_sync,
+    audit_ledger,
     auth_security,
     chunked_evidence,
-    webhook_security,
-    export_redaction,
-    rule_versioning,
-    custom_detection_rules,
-    dpdp_retention,
-    ws_pubsub,
-    honeypot,
-    velocity_smurf,
-    merkle_affidavit,
-    privacy_threat_bloom,
-    sla_escalation,
-    entity_resolution,
-    audio_forensics,
+    citizen,
+    coercion_scorer,
     complaint_packet,
-    currency_batch,
-    freeze_notice,
-    graph_simulator,
-    rat_shield,
-    rule_benchmark,
-    simulator,
-    telecom_verify,
-    upi_inspector,
-    vernacular_alerts,
-    threat_pipeline,
-    security_event_correlation,
-    detection_performance,
+    cooloff_guard,
+    crdt_sync,
     credential_broker,
-    policy_admin,
-    url_check,
-    distributed_tracing,
-    tenant_workload,
-    recovery,
-    wallet_inspector,
-    job_verify,
+    currency,
+    currency_batch,
+    custom_detection_rules,
     cyberbullying,
+    detection_performance,
+    distributed_tracing,
+    doc_verifier,
+    domain_intel,
+    dpdp_retention,
     email_forensics,
-    impersonation,
-    money_flow,
+    entity_resolution,
+    evidence_vault,
+    export_redaction,
+    freeze_notice,
+    graph,
+    graph_occ,
+    graph_simulator,
+    guardian_alert,
+    honeypot,
     identity_verifier,
-    sim_swap_warning,
+    impersonation,
+    incident_playbooks,
+    incidents,
+    job_verify,
+    llm,
+    maintenance,
+    merkle_affidavit,
+    money_flow,
+    money_trail,
+    ncrp_drafter,
+    officer,
+    policy_admin,
     preparedness,
+    privacy_threat_bloom,
+    rat_shield,
+    recovery,
+    remote_guard,
+    reputation,
+    rule_benchmark,
+    rule_versioning,
+    scam,
+    security_config_drift,
+    security_event_correlation,
+    shift_handover,
+    sim_swap_warning,
+    simulator,
+    sla_escalation,
+    smishing_guard,
+    sms_header_verifier,
+    spatial_intelligence,
+    stage_uniform_inspector,
+    syndicate_honeypot,
+    telecom_correlator,
+    telecom_verify,
+    telephony_honeypot,
+    tenant_workload,
+    threat_pipeline,
+    training_drills,
+    upi_inspector,
+    url_check,
+    velocity_smurf,
+    vernacular_alerts,
+    voice_fingerprint,
+    voice_safety_hotline,
+    wallet_inspector,
+    webhook_security,
+    ws_pubsub,
+    multimedia_verification,
 )
+from app.routers.audit import router as audit_router
+from app.security import try_resolve_optional_principal
+from app.services import audit, audit_ledger_db
+from app.services import distributed_tracing as _tracing
+from app.services.cfcfrms_gateway import cfcfrms_outbox_api_router, cfcfrms_router
+from app.services.maintenance import maintenance_store
 
+logger = logging.getLogger(__name__)
 
 app = FastAPI(
     title="KshemOS API",
     description=(
-        "AI operating system for digital public safety â€” digital-arrest scam "
+        "AI operating system for digital public safety — digital-arrest scam "
         "detection, counterfeit currency scanning, fraud-graph intelligence, "
         "citizen assistant, and officer copilot, wired together as a set of "
         "collaborating agents."
     ),
     version="0.1.0",
 )
+
+
+# Centralized structured API error responses.
+_HTTP_ERROR_CODES = {
+    400: "BAD_REQUEST",
+    401: "UNAUTHORIZED",
+    403: "FORBIDDEN",
+    404: "NOT_FOUND",
+    405: "METHOD_NOT_ALLOWED",
+    409: "CONFLICT",
+    422: "VALIDATION_ERROR",
+    429: "RATE_LIMITED",
+}
+
+
+def _error_response(code: str, message: str, status_code: int, details=None):
+    error = {
+        "code": code,
+        "message": message,
+    }
+    if details is not None:
+        error["details"] = details
+
+    return JSONResponse(
+        status_code=status_code,
+        content={"error": error},
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def structured_http_exception_handler(request: Request, exc: StarletteHTTPException):
+    code = _HTTP_ERROR_CODES.get(
+        exc.status_code,
+        "SERVER_ERROR" if exc.status_code >= 500 else "HTTP_ERROR",
+    )
+    message = (
+        "An internal server error occurred."
+        if exc.status_code >= 500
+        else str(exc.detail)
+    )
+
+    return _error_response(
+        code,
+        message,
+        exc.status_code,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def structured_validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+):
+    details = [
+        {
+            "field": ".".join(str(part) for part in error["loc"]),
+            "message": error["msg"],
+            "type": error["type"],
+        }
+        for error in exc.errors()
+    ]
+
+    return _error_response(
+        "VALIDATION_ERROR",
+        "Request validation failed.",
+        422,
+        details,
+    )
+
+
+@app.exception_handler(Exception)
+async def structured_unexpected_exception_handler(
+    request: Request,
+    exc: Exception,
+):
+    logger.exception("Unhandled API exception")
+
+    return _error_response(
+        "INTERNAL_SERVER_ERROR",
+        "An unexpected server error occurred.",
+        500,
+    )
 
 
 # Configurable in-memory API rate limiting.
@@ -203,7 +302,12 @@ async def api_rate_limit_middleware(request: Request, call_next):
     return await call_next(request)
 
 
-# Permissive CORS for hackathon demo purposes â€” tighten before any real deployment.
+from app.middleware.rate_limit import (
+    RateLimitMiddleware,
+    rate_limit_telemetry,
+)
+
+# Permissive CORS for hackathon demo purposes — tighten before any real deployment.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -211,6 +315,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(RateLimitMiddleware)
 
 # Register National Cyber Crime Reporting Portal (1930) Bi-directional Gateway
 app.include_router(cfcfrms_router)
@@ -235,9 +340,11 @@ app.include_router(geofence.router)
 app.include_router(alerts.router)
 app.include_router(triage.router)
 app.include_router(drills.router)
+app.include_router(training_drills.router)
 app.include_router(multilingual_asr.router)
 app.include_router(live_call_safety.router)
 app.include_router(incident_notifications.router)
+app.include_router(notification_delivery.router)
 app.include_router(official_contacts.router)
 app.include_router(dpdp.router)
 app.include_router(evidence.router)
@@ -246,6 +353,7 @@ app.include_router(cli_spoof.router)
 app.include_router(syndicate_triage.router)
 app.include_router(syndicate_triage.webhook_router)
 app.include_router(mule_freeze.router)
+app.include_router(multimedia_verification.router)
 app.include_router(provenance.router)
 app.include_router(regional_threat_mesh.router)
 app.include_router(takedown.router)
@@ -258,16 +366,25 @@ app.include_router(syndicate_honeypot.router)
 app.include_router(telephony_honeypot.router)
 app.include_router(sms_header_verifier.router)
 app.include_router(sms_header_verifier.sms_fusion_router)
+from app.routers.safety_cards import safety_rat_router
+app.include_router(safety_rat_router)
+from app.routers.doc_verifier import warrants_router
+app.include_router(warrants_router)
 app.include_router(extension_guardian.router)
 app.include_router(smishing_guard.router)
 app.include_router(shift_handover.router)
 app.include_router(reputation.router)
 app.include_router(cooloff_guard.router)
+app.include_router(cooloff_guard.policy_cooloff_router)
+from app.routers.coercion_scorer import transcript_coercion_router
+app.include_router(transcript_coercion_router)
 app.include_router(doc_verifier.router)
 app.include_router(voice_safety_hotline.router)
 app.include_router(spatial_intelligence.router)
 app.include_router(analytics_heatmap.router)
 app.include_router(guardian_alert.router)
+from app.routers.complaint_packet import packets_router
+app.include_router(packets_router)
 app.include_router(stage_uniform_inspector.router)
 app.include_router(evidence_vault.router)
 app.include_router(remote_guard.router)
@@ -278,6 +395,8 @@ app.include_router(cfcfrms_outbox.router)
 app.include_router(audit_ledger.router)
 app.include_router(ncrp_drafter.router)
 app.include_router(crdt_sync.router)
+from app.routers.field_seizure import sync_crdt_router
+app.include_router(sync_crdt_router)
 app.include_router(auth_security.router)
 app.include_router(domain_intel.router)
 app.include_router(chunked_evidence.router)
@@ -319,6 +438,8 @@ app.include_router(money_flow.router)
 app.include_router(identity_verifier.router)
 app.include_router(sim_swap_warning.router)
 app.include_router(preparedness.router)
+app.include_router(permission_auditor.router)
+app.include_router(risk_propagation.router)
 
 
 @app.get("/", tags=["Health"])
@@ -330,21 +451,36 @@ def root():
     }
 
 
+@app.get("/api/admin/rate-limit/metrics", tags=["Admin"])
+def rate_limit_metrics(request: Request, hours: int = 24):
+    if hours < 1 or hours > 720:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "hours must be between 1 and 720"},
+        )
+
+    principal = try_resolve_optional_principal(
+        request.headers.get("authorization")
+    )
+
+    if principal is None:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Authentication required"},
+        )
+
+    if principal.role != "admin":
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "Admin access required"},
+        )
+
+    return rate_limit_telemetry.dashboard_snapshot(hours)
+
+
 # ============================================================
 # CENTRALIZED AUDIT LOGGING & COMPLIANCE
 # ============================================================
-
-import logging
-import uuid
-
-from fastapi import Request
-from app.routers.audit import router as audit_router
-from app.security import try_resolve_optional_principal
-from app.services.maintenance import maintenance_store
-from app.services import audit, audit_ledger_db
-
-
-logger = logging.getLogger(__name__)
 
 
 @app.middleware("http")
@@ -354,19 +490,14 @@ async def maintenance_mode_middleware(request: Request, call_next):
     path = request.url.path
     method = request.method.upper()
 
-    if (
-        not path.startswith("/api/")
-        or method in {"GET", "HEAD", "OPTIONS"}
-    ):
+    if not path.startswith("/api/") or method in {"GET", "HEAD", "OPTIONS"}:
         return await call_next(request)
 
     state = maintenance_store.get_state()
     if not state["enabled"]:
         return await call_next(request)
 
-    principal = try_resolve_optional_principal(
-        request.headers.get("authorization")
-    )
+    principal = try_resolve_optional_principal(request.headers.get("authorization"))
 
     if principal is not None and principal.role == "admin":
         return await call_next(request)
@@ -485,6 +616,8 @@ async def audit_api_requests(request: Request, call_next):
 # Register centralized audit API.
 app.include_router(audit_router)
 
+app.include_router(webhooks.router)
+
 # Case audit-chain routes (/{incident_id}). Included AFTER audit_router so its
 # exact GET /events and GET /integrity routes win over the {incident_id} param.
 app.include_router(audit_export.router)
@@ -502,16 +635,12 @@ app.include_router(incident_playbooks.management_router)
 app.include_router(security_config_drift.router)
 
 # Distributed trace correlation middleware.
-import time as _trace_time
-from app.services import distributed_tracing as _tracing
-
-
 @app.middleware("http")
 async def distributed_trace_middleware(request: Request, call_next):
     incoming = request.headers.get("traceparent")
     trace = _tracing.start_trace(incoming)
     token = _tracing.set_current_trace(trace)
-    started = _trace_time.perf_counter()
+    started = time.perf_counter()
     response = None
     outcome = "ok"
 
@@ -524,11 +653,9 @@ async def distributed_trace_middleware(request: Request, call_next):
         outcome = "error"
         raise
     finally:
-        duration = (_trace_time.perf_counter() - started) * 1000
+        duration = (time.perf_counter() - started) * 1000
         try:
-            principal = try_resolve_optional_principal(
-                request.headers.get("authorization")
-            )
+            principal = try_resolve_optional_principal(request.headers.get("authorization"))
             tenant_id = principal.tenant_id if principal else None
             _tracing.record_span(
                 trace,
@@ -553,6 +680,5 @@ async def distributed_trace_middleware(request: Request, call_next):
             logger.exception("Trace recording failed")
         finally:
             _tracing.reset_current_trace(token)
-
 
 app.include_router(maintenance.router)

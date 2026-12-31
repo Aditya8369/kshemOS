@@ -494,9 +494,10 @@ export function IncidentList({
   }, [filters]);
 
   const totalPages = Math.max(1, Math.ceil(incidents.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
   const paginatedIncidents = incidents.slice(
-    (currentPage - 1) * PAGE_SIZE,
-    currentPage * PAGE_SIZE
+    (safePage - 1) * PAGE_SIZE,
+    safePage * PAGE_SIZE
   );
   if (incidents.length === 0) {
     return (
@@ -510,6 +511,7 @@ export function IncidentList({
   }
 
   return (
+    <>
     <ul className="space-y-1.5 max-h-[32rem] overflow-y-auto pr-1" aria-label="Incident cases list">
       {paginatedIncidents.map((incident) => (
         <li key={incident.id}>
@@ -598,5 +600,32 @@ export function IncidentList({
         </li>
       ))}
     </ul>
+    {totalPages > 1 && (
+      <div className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-[var(--navy-line)] bg-[var(--navy)]/40 px-3 py-2 text-[11px] font-mono">
+        <span className="text-[var(--mist)]">
+          Showing {(safePage - 1) * PAGE_SIZE + 1}–{Math.min(safePage * PAGE_SIZE, incidents.length)} of {incidents.length}
+        </span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+            disabled={safePage <= 1}
+            className="rounded-md border border-[var(--navy-line)] px-2.5 py-1 text-white disabled:opacity-40"
+          >
+            Previous
+          </button>
+          <span className="text-[var(--mist)]">Page {safePage} / {totalPages}</span>
+          <button
+            type="button"
+            onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+            disabled={safePage >= totalPages}
+            className="rounded-md border border-[var(--navy-line)] px-2.5 py-1 text-white disabled:opacity-40"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    )}
+    </>
   );
 }

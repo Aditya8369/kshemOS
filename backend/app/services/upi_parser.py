@@ -1,3 +1,4 @@
+import math
 import re
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -79,8 +80,49 @@ KNOWN_SAFE_MCC_CODES = {
 }
 
 
+def _bounded_unquote(raw_uri: str, max_passes: int = 2) -> tuple[str, bool]:
+    current = (raw_uri or "").strip()
+    changed_multi = False
+    for pass_idx in range(max_passes):
+        decoded = unquote(current)
+        if decoded == current:
+            break
+        if pass_idx > 0:
+            changed_multi = True
+        current = decoded
+    return current, changed_multi
+
+
+def _validate_upi_amount(am_raw: str) -> tuple[float | None, bool]:
+    if not am_raw:
+        return None, False
+    try:
+        amount = float(am_raw)
+    except ValueError:
+        return None, True
+    if not math.isfinite(amount) or amount <= 0:
+        return None, True
+    if "." in am_raw and len(am_raw.split(".", 1)[1]) > 2:
+        return amount, True
+    return amount, False
+
+
+def _detect_duplicate_params(raw_params: dict[str, list[str]]) -> list[str]:
+    collisions: list[str] = []
+    seen_values: dict[str, set[str]] = {}
+    for key, values in raw_params.items():
+        lk = key.lower()
+        bucket = seen_values.setdefault(lk, set())
+        for v in values:
+            bucket.add(v.strip())
+    for lk in sorted(seen_values):
+        if len(seen_values[lk]) > 1:
+            collisions.append(lk)
+    return collisions
+
+
 def inspect_upi_uri(raw_uri: str) -> dict:
-    cleaned = unquote((raw_uri or "").strip())
+    cleaned, double_encoded = _bounded_unquote(raw_uri)
     if not cleaned:
         raise ValueError("Provide a upi://pay URI or QR payload string to inspect.")
 
@@ -96,6 +138,7 @@ def inspect_upi_uri(raw_uri: str) -> dict:
     parsed = urlparse(cleaned)
     action_type = (parsed.netloc or "pay").lower()
     raw_params = parse_qs(parsed.query, keep_blank_values=True)
+    duplicate_param_keys = _detect_duplicate_params(raw_params)
     params = {k.lower(): (v[0].strip() if v else "") for k, v in raw_params.items()}
 
     pa = params.get("pa", "")
@@ -107,12 +150,9 @@ def inspect_upi_uri(raw_uri: str) -> dict:
     tr = params.get("tr", "")
     mode = params.get("mode", "")
 
-    amount = None
-    if am_raw:
-        try:
-            amount = float(am_raw)
-        except ValueError:
-            amount = None
+    amount, malformed_amount = _validate_upi_amount(am_raw)
+    non_inr_currency = bool(cu and cu != "INR")
+    unusual_action = action_type not in ("pay",)
 
     vpa_valid = bool(UPI_VPA_PATTERN.match(pa))
     vpa_user, vpa_handle = (pa.split("@", 1) if "@" in pa else (pa, ""))
@@ -310,4 +350,53 @@ def inspect_upi_uri(raw_uri: str) -> dict:
             "is_verified_merchant": not is_personal_p2p,
         },
         "flags": flags,
+    }
+
+
+def parse_upi_intent_uri(raw_uri: str) -> dict:
+    """
+    Validate upi://pay intent parameters (pa, pn, am, cu, tn, mode) against
+    known merchant whitelists and return risk flags and plain-language warnings.
+    """
+    base = inspect_upi_uri(raw_uri)
+    fields = base.get("fields", {})
+    pa = str(fields.get("pa") or "")
+    vpa_user = str(fields.get("vpa_user") or "")
+    vpa_handle = str(fields.get("vpa_handle") or "").lower()
+    am = fields.get("am")
+    cu = str(fields.get("cu") or "INR").upper()
+    mode = str(fields.get("mode") or "")
+
+    is_personal_phone_vpa = bool(re.match(r"^[6-9]\d{9}$", vpa_user))
+    is_amount_locked = am is not None and float(am) > 0
+    is_whitelisted_handle = vpa_handle in TRUSTED_MERCHANT_HANDLES
+    is_qr_collect_mode = mode == "02"
+
+    intent_warnings: list[str] = []
+    if is_amount_locked:
+        intent_warnings.append(
+            f"Pre-filled locked amount (am=₹{am}): Scanning or approving this link will immediately debit ₹{am}."
+        )
+    if is_personal_phone_vpa:
+        intent_warnings.append(
+            f"Personal phone-linked VPA detected ({pa}): Not a verified commercial merchant account."
+        )
+    if is_qr_collect_mode:
+        intent_warnings.append(
+            "QR-Collect mode (mode=02) detected: Often abused in fake refund/OLX buyer traps."
+        )
+    if not is_whitelisted_handle:
+        intent_warnings.append(
+            f"Unrecognized PSP handle '@{vpa_handle}': Not in NPCI trusted merchant whitelist."
+        )
+    if cu != "INR":
+        intent_warnings.append(f"Non-INR currency parameter (cu={cu}) detected.")
+
+    return {
+        **base,
+        "is_amount_locked": is_amount_locked,
+        "is_personal_phone_vpa": is_personal_phone_vpa,
+        "is_whitelisted_handle": is_whitelisted_handle,
+        "is_qr_collect_mode": is_qr_collect_mode,
+        "intent_warnings": intent_warnings,
     }

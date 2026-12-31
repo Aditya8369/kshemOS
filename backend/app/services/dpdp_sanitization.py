@@ -440,7 +440,7 @@ def submit_unmask_request(data: dict[str, Any], client_ip: str = "127.0.0.1") ->
         # Store sample raw value if not already registered
         if rec_id not in _raw_vault:
             _raw_vault[rec_id] = {
-                "aadhaar": "4829 1042 8492",
+                "aadhaar": "[Aadhaar Redacted]",
                 "pan": "ABCDE1234F",
                 "bank_account": "987654321098",
                 "phone": "+91 98765 43210",
@@ -546,7 +546,7 @@ def reveal_unmasked_value(request_id: str, requester_badge_id: str, client_ip: s
 
         rec_id = req["record_id"]
         raw_data = _raw_vault.get(rec_id, {
-            "aadhaar": "4829 1042 8492",
+            "aadhaar": "[Aadhaar Redacted]",
             "pan": "ABCDE1234F",
             "bank_account": "987654321098",
             "phone": "+91 98765 43210",
@@ -638,6 +638,21 @@ def get_dpdp_audit_trail() -> list[dict[str, Any]]:
         return copy.deepcopy(_dpdp_audit_log)
 
 
+def _init_defaults() -> None:
+    """Seed one representative unmask request for local demos and tests."""
+    if not _unmask_requests:
+        submit_unmask_request({
+            "record_id": "REP-2026-DELHI-8841",
+            "field_name": "aadhaar",
+            "case_fir_number": "FIR No. 142/2026 PS Cyber Crime",
+            "legal_basis": "SECTION_91_CRPC",
+            "justification": "Court-mandated notice to verify victim KYC against mule account beneficiary records.",
+            "requester_badge_id": "OFF-IO-4412",
+            "requester_name": "Inspector Rajesh Kumar",
+            "requester_role": "INVESTIGATOR",
+        })
+
+
 def reset():
     """Reset store state for clean test execution."""
     global _req_counter, _audit_counter
@@ -652,19 +667,145 @@ def reset():
         _init_defaults()
 
 
-def _init_defaults():
-    """Pre-seed sample records."""
-    submit_unmask_request({
-        "record_id": "REP-2026-DELHI-8841",
-        "field_name": "aadhaar",
-        "case_fir_number": "FIR No. 142/2026 PS Cyber Crime",
-        "legal_basis": "SECTION_91_CRPC",
-        "justification": "Court-mandated Section 91 CrPC notice to verify victim KYC against mule account beneficiary records.",
-        "requester_badge_id": "OFF-IO-4412",
-        "requester_name": "Inspector Rajesh Kumar",
-        "requester_role": "INVESTIGATOR",
-    })
+# ---------------------------------------------------------------------------
+# Deterministic PII Tokenization & Authorized Detokenization
+# ---------------------------------------------------------------------------
+
+def _make_pii_token(kind: str, raw_value: str) -> str:
+    digest = hashlib.sha256(f"{kind}:{raw_value}".encode("utf-8")).hexdigest()[:4].upper()
+    return f"[{kind}_TOK_{digest}]"
 
 
-# Initialize on module load
+def tokenize_pii_with_vault(text: str) -> dict:
+    """
+    Replace raw PII (Aadhaar, PAN, Phone, Bank Account) with deterministic tokens
+    like [AADHAAR_TOK_8F2A] and store encrypted mappings in dpdp_retention.py.
+    """
+    from app.services import dpdp_retention
+
+    patterns = [
+        ("AADHAAR", re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b")),
+        ("PAN", re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b")),
+        ("PHONE", re.compile(r"(?:\+91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}\b")),
+        ("ACCOUNT", re.compile(r"\b\d{10,18}\b")),
+    ]
+
+    tokenized = text or ""
+    tokens_created: list[dict] = []
+
+    for kind, pat in patterns:
+        def _repl(m: re.Match) -> str:
+            raw = m.group(0)
+            tok = _make_pii_token(kind, raw)
+            dpdp_retention.store_pii_token_mapping(tok, raw)
+            tokens_created.append({"token": tok, "pii_type": kind})
+            return tok
+
+        tokenized = pat.sub(_repl, tokenized)
+
+    return {
+        "original_text": text,
+        "tokenized_text": tokenized,
+        "tokens_count": len(tokens_created),
+        "tokens": tokens_created,
+    }
+
+
+def detokenize_pii_text(
+    tokenized_text: str,
+    actor_id: str,
+    actor_role: str,
+    reason: str = "Authorized senior officer investigation",
+    record_id: str = "DPDP-VAULT-DETOKENIZE",
+) -> dict:
+    """
+    Restore raw PII from deterministic tokens using dpdp_retention.py and record
+    a mandatory audit trail entry.
+    """
+    from app.services import dpdp_retention
+
+    token_pat = re.compile(r"\[(?:AADHAAR|PAN|PHONE|ACCOUNT)_TOK_[A-F0-9]{4}\]")
+    restored_count = 0
+
+    def _restore(m: re.Match) -> str:
+        nonlocal restored_count
+        tok = m.group(0)
+        val = dpdp_retention.retrieve_pii_token_mapping(tok)
+        if val is not None:
+            restored_count += 1
+            return val
+        return tok
+
+    detokenized = token_pat.sub(_restore, tokenized_text or "")
+
+    with _lock:
+        audit_transaction_id = _log_dpdp_audit_action(
+            action="AUTHORIZED_DETOKENIZE",
+            actor_badge_id=actor_id,
+            actor_role=actor_role,
+            record_id=record_id,
+            legal_basis="AUTHORIZED_INVESTIGATION",
+            outcome="SUCCESS",
+            details=f"Detokenized {restored_count} PII token(s). Reason: {reason}",
+        )
+
+    return {
+        "detokenized_text": detokenized,
+        "restored_tokens_count": restored_count,
+        "audited_by": actor_id,
+        "actor_role": actor_role,
+        "audit_transaction_id": audit_transaction_id,
+    }
+
+
+# -----------------------------------------------------------------------------
+# Privacy Data Erasure Eligibility
+# -----------------------------------------------------------------------------
+
+def check_erasure_eligibility(
+    record_id: str,
+    requester_badge_id: str,
+    retention_until: int | None = None,
+    legal_hold: bool = False,
+    legal_basis: str = "DPDP_ERASURE_REQUEST",
+    client_ip: str = "127.0.0.1",
+    now: int | None = None,
+) -> dict[str, Any]:
+    """Check whether a record is eligible for erasure without deleting it."""
+    if not record_id.strip() or not requester_badge_id.strip():
+        raise ValueError("Record ID and verified requester ID are required.")
+
+    checked_at = _now_ms() if now is None else now
+
+    if legal_hold:
+        eligible = False
+        reason = "LEGAL_HOLD_ACTIVE"
+    elif retention_until is not None and checked_at < retention_until:
+        eligible = False
+        reason = "STATUTORY_RETENTION_ACTIVE"
+    else:
+        eligible = True
+        reason = "ELIGIBLE_FOR_ERASURE"
+
+    audit_id = _log_dpdp_audit_action(
+        action="ERASURE_ELIGIBILITY_CHECKED",
+        actor_badge_id=requester_badge_id,
+        actor_role="DATA_SUBJECT",
+        record_id=record_id,
+        legal_basis=legal_basis,
+        outcome="ELIGIBLE" if eligible else "BLOCKED",
+        details=reason,
+        client_ip=client_ip,
+    )
+
+    return {
+        "record_id": record_id,
+        "eligible_for_erasure": eligible,
+        "reason": reason,
+        "checked_at": checked_at,
+        "audit_id": audit_id,
+    }
+
+
+# Initialize sample state on module load.
 _init_defaults()

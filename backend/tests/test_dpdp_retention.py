@@ -170,3 +170,105 @@ def test_configurable_retention_policy_and_dry_run(tmp_path):
     assert preview["erased_count"] == 0
     assert enforcer.reveal_pii("REC-CUSTOM") == "SensitiveData"
 
+
+def test_tenant_retention_policies_are_isolated(tmp_path):
+    enforcer = DPDPRetentionEnforcer(
+        database_url=f"sqlite:///{tmp_path / 'tenant_policy.db'}"
+    )
+
+    enforcer.set_retention_policy("tenant-a", {"closed_triage": 5})
+    enforcer.set_retention_policy("tenant-b", {"closed_triage": 90})
+
+    assert enforcer.get_retention_policy("tenant-a")["closed_triage"] == 5
+    assert enforcer.get_retention_policy("tenant-b")["closed_triage"] == 90
+    assert enforcer.get_retention_policy()["closed_triage"] == 30
+
+
+def test_tenant_retention_policy_rejects_invalid_ttl(tmp_path):
+    enforcer = DPDPRetentionEnforcer(
+        database_url=f"sqlite:///{tmp_path / 'tenant_invalid.db'}"
+    )
+
+    with pytest.raises(ValueError):
+        enforcer.set_retention_policy("tenant-a", {"closed_triage": 0})
+
+    with pytest.raises(ValueError):
+        enforcer.set_retention_policy("tenant-a", {"closed_triage": -10})
+
+from datetime import datetime, timedelta, timezone
+
+from app.services.dpdp_retention import DPDPRetentionEnforcer
+
+
+def test_compliance_report_classifies_upcoming_expired_and_held_records(tmp_path):
+    enforcer = DPDPRetentionEnforcer(
+        database_url=f"sqlite:///{tmp_path / 'compliance_report.db'}"
+    )
+    now = datetime.now(timezone.utc)
+
+    enforcer.register_record(
+        record_id="REPORT-UPCOMING",
+        category="closed_triage",
+        pii_payload="upcoming-pii",
+        created_at=now - timedelta(days=25),
+    )
+    enforcer.register_record(
+        record_id="REPORT-EXPIRED",
+        category="closed_triage",
+        pii_payload="expired-pii",
+        created_at=now - timedelta(days=40),
+    )
+    enforcer.register_record(
+        record_id="REPORT-HELD",
+        category="closed_triage",
+        pii_payload="held-pii",
+        legal_hold=True,
+        created_at=now - timedelta(days=40),
+    )
+
+    report = enforcer.get_compliance_report(warning_days=7, now=now)
+
+    assert [r["record_id"] for r in report["upcoming_expirations"]] == [
+        "REPORT-UPCOMING"
+    ]
+    assert [r["record_id"] for r in report["expired_records"]] == [
+        "REPORT-EXPIRED"
+    ]
+    assert [r["record_id"] for r in report["legal_hold_exclusions"]] == [
+        "REPORT-HELD"
+    ]
+    assert report["counts"]["upcoming_expirations"] == 1
+    assert report["counts"]["expired_records"] == 1
+    assert report["counts"]["legal_hold_exclusions"] == 1
+
+    # Reporting must not itself erase expired records.
+    assert enforcer.reveal_pii("REPORT-EXPIRED") == "expired-pii"
+
+
+def test_compliance_report_includes_exact_expiration_boundary(tmp_path):
+    enforcer = DPDPRetentionEnforcer(
+        database_url=f"sqlite:///{tmp_path / 'compliance_boundary.db'}"
+    )
+    now = datetime.now(timezone.utc)
+    expiration = now + timedelta(days=7)
+
+    enforcer.register_record(
+        record_id="REPORT-BOUNDARY",
+        category="closed_triage",
+        pii_payload="boundary-pii",
+        created_at=expiration - timedelta(days=30),
+    )
+
+    report = enforcer.get_compliance_report(warning_days=7, now=now)
+
+    assert report["upcoming_expirations"][0]["record_id"] == "REPORT-BOUNDARY"
+
+
+def test_compliance_report_rejects_negative_warning_window(tmp_path):
+    enforcer = DPDPRetentionEnforcer(
+        database_url=f"sqlite:///{tmp_path / 'compliance_invalid.db'}"
+    )
+
+    import pytest
+    with pytest.raises(ValueError):
+        enforcer.get_compliance_report(warning_days=-1)

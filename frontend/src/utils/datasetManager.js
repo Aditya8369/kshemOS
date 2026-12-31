@@ -1,4 +1,6 @@
 ﻿export const DATASET_STORAGE_KEY = 'kshemos_custom_scam_examples';
+export const DATASET_QUARANTINE_KEY = 'kshemos_custom_scam_examples_quarantine';
+export const DATASET_SCHEMA_VERSION = 2;
 
 const REQUIRED_FIELDS = [
   'id',
@@ -142,13 +144,139 @@ export function exportDatasetCsv(records) {
   ].join('\r\n');
 }
 
-export function loadCustomDataset(storage = globalThis.localStorage) {
-  try {
-    const raw = storage?.getItem(DATASET_STORAGE_KEY);
-    return raw ? parseJsonDataset(raw) : [];
-  } catch {
-    return [];
+export function computeDatasetChecksum(records) {
+  const text = JSON.stringify(records);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
   }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function buildEnvelope(records) {
+  return {
+    schemaVersion: DATASET_SCHEMA_VERSION,
+    records,
+    checksum: computeDatasetChecksum(records),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function migrateDatasetEnvelope(parsed) {
+  // Legacy v0: raw JSON array
+  if (Array.isArray(parsed)) {
+    const validated = parsed.map((record, index) => validateDatasetRecord(record, index));
+    return {
+      records: validated,
+      fromVersion: 0,
+      migrated: true,
+    };
+  }
+
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Stored dataset payload must be an array or versioned envelope object.');
+  }
+
+  const version = Number(parsed.schemaVersion);
+  if (!Number.isInteger(version) || version < 1 || version > DATASET_SCHEMA_VERSION) {
+    throw new Error(`Unsupported dataset schemaVersion: ${parsed.schemaVersion}`);
+  }
+
+  if (!Array.isArray(parsed.records)) {
+    throw new Error('Dataset envelope "records" must be an array.');
+  }
+
+  if (version === DATASET_SCHEMA_VERSION) {
+    if (typeof parsed.checksum !== 'string' || !parsed.checksum) {
+      throw new Error('Dataset envelope is missing integrity checksum.');
+    }
+    const expected = computeDatasetChecksum(parsed.records);
+    if (parsed.checksum !== expected) {
+      throw new Error('Dataset integrity checksum mismatch.');
+    }
+    const validated = parsed.records.map((record, index) => validateDatasetRecord(record, index));
+    return {
+      records: validated,
+      fromVersion: DATASET_SCHEMA_VERSION,
+      migrated: false,
+    };
+  }
+
+  // Forward migration from v1 -> v2
+  const validated = parsed.records.map((record, index) => validateDatasetRecord(record, index));
+  return {
+    records: validated,
+    fromVersion: version,
+    migrated: true,
+  };
+}
+
+export function loadCustomDatasetWithStatus(storage = globalThis.localStorage) {
+  const raw = storage?.getItem(DATASET_STORAGE_KEY);
+  if (!raw) {
+    return {
+      records: [],
+      status: 'empty',
+      schemaVersion: DATASET_SCHEMA_VERSION,
+      fromVersion: null,
+      migrated: false,
+      recovered: false,
+      quarantined: false,
+      reason: null,
+    };
+  }
+
+  try {
+    const parsed = JSON.parse(raw);
+    const result = migrateDatasetEnvelope(parsed);
+    if (result.migrated && storage?.setItem) {
+      storage.setItem(DATASET_STORAGE_KEY, JSON.stringify(buildEnvelope(result.records)));
+    }
+    return {
+      records: result.records,
+      status: result.migrated ? 'migrated' : 'ok',
+      schemaVersion: DATASET_SCHEMA_VERSION,
+      fromVersion: result.fromVersion,
+      migrated: result.migrated,
+      recovered: false,
+      quarantined: false,
+      reason: null,
+    };
+  } catch (error) {
+    const reason = error?.message || 'Unknown dataset corruption';
+    let quarantined = false;
+    try {
+      if (storage?.setItem) {
+        storage.setItem(
+          DATASET_QUARANTINE_KEY,
+          JSON.stringify({
+            quarantinedAt: new Date().toISOString(),
+            reason,
+            raw,
+          })
+        );
+        quarantined = true;
+        storage.setItem(DATASET_STORAGE_KEY, JSON.stringify(buildEnvelope([])));
+      }
+    } catch {
+      // Storage may be read-only or full; still fail safe to empty array
+    }
+    return {
+      records: [],
+      status: 'recovered',
+      schemaVersion: DATASET_SCHEMA_VERSION,
+      fromVersion: null,
+      migrated: false,
+      recovered: true,
+      quarantined,
+      reason,
+    };
+  }
+}
+
+export function loadCustomDataset(storage = globalThis.localStorage) {
+  return loadCustomDatasetWithStatus(storage).records;
 }
 
 export function saveCustomDataset(records, storage = globalThis.localStorage) {
@@ -160,6 +288,6 @@ export function saveCustomDataset(records, storage = globalThis.localStorage) {
     throw new Error('Browser storage is unavailable.');
   }
 
-  storage.setItem(DATASET_STORAGE_KEY, JSON.stringify(validated));
+  storage.setItem(DATASET_STORAGE_KEY, JSON.stringify(buildEnvelope(validated)));
   return validated;
 }

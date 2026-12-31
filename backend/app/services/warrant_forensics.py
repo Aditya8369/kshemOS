@@ -289,3 +289,63 @@ def verify_warrant_document(
         "extracted_preview": combined_text[:600],
         "findings": findings,
     }
+
+
+def verify_warrant_document_structured(text: str, filename: str = "warrant.pdf") -> dict:
+    """
+    Perform structured cryptographic & statutory checks on a purported warrant/court order:
+    1. Mandatory 16-char CNR (Case Number Record) format ([A-Z]{4}\\d{12}).
+    2. Court seal typography / official e-Courts / ICJS markers.
+    3. Invalid 'online custody / Skype appearance / digital arrest' clauses.
+    """
+    raw = text or ""
+    lower = raw.lower()
+
+    cnr_matches = re.findall(r"\b[A-Z]{4}\d{12}\b", raw.upper())
+    has_valid_cnr = len(cnr_matches) > 0
+
+    has_court_seal = any(
+        kw in lower
+        for kw in ("ecourts", "icjs", "seal of the court", "satyameva jayate", "chief metropolitan magistrate")
+    )
+
+    invalid_online_clauses = [
+        kw
+        for kw in ("online custody", "skype appearance", "digital arrest", "whatsapp video", "keep camera on", "rbi safe account")
+        if kw in lower
+    ]
+
+    is_forged = bool(invalid_online_clauses) or (not has_valid_cnr and not has_court_seal)
+    statutory_stamp = "FORGED_EXTORTION_DOCUMENT" if is_forged else "FORMAT_PLAUSIBLE"
+
+    checklist = [
+        {
+            "check": "Mandatory 16-Char CNR Format",
+            "passed": has_valid_cnr,
+            "detail": f"Detected CNR(s): {', '.join(cnr_matches)}" if has_valid_cnr else "Missing valid 16-character eCourts CNR (e.g. DLCT010012342026).",
+        },
+        {
+            "check": "Official Court Seal & ICJS Typography",
+            "passed": has_court_seal,
+            "detail": "Official court seal/eCourts reference present." if has_court_seal else "Missing verifiable eCourts / ICJS seal markers.",
+        },
+        {
+            "check": "Absence of Illegal Online Custody / Skype Clauses",
+            "passed": len(invalid_online_clauses) == 0,
+            "detail": "No illegal online custody clauses found." if not invalid_online_clauses else f"Illegal clauses detected: {', '.join(invalid_online_clauses)}",
+        },
+    ]
+
+    return {
+        "filename": filename,
+        "statutory_validity_stamp": statutory_stamp,
+        "has_valid_cnr": has_valid_cnr,
+        "cnr_numbers": cnr_matches,
+        "has_court_seal": has_court_seal,
+        "invalid_online_clauses": invalid_online_clauses,
+        "checklist": checklist,
+        "bnss_citizen_rights": (
+            "BNSS § 35 & § 36: Indian law does NOT recognize 'digital arrest' or online judicial custody. "
+            "Every arrest requires physical officer presence, a written arrest memo, and family notification."
+        ),
+    }

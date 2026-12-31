@@ -7,10 +7,14 @@ Implements Issue #43:
 - Restricted subscriber directory for DPDP privacy compliance.
 - Idempotent notification dispatch for published advisories.
 """
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from typing import List, Optional, Dict, Any
 
 from app.security import Principal, get_current_principal, require_principal_roles
+from app.services.advisory_webhook_security import (
+    WebhookVerificationError,
+    advisory_webhook_verifier,
+)
 
 from app.models import (
     AdvisorySubscriptionCreate,
@@ -149,4 +153,30 @@ def dispatch_advisory_to_subscribers(
         raise HTTPException(status_code=403, detail=str(err))
     except ValueError as err:
         raise HTTPException(status_code=400, detail=str(err))
+
+
+@router.post("/webhook/verify")
+async def verify_advisory_webhook(
+    request: Request,
+    x_kshemos_subscriber_id: Optional[str] = Header(default=None),
+    x_kshemos_signature: Optional[str] = Header(default=None),
+    x_kshemos_timestamp: Optional[str] = Header(default=None),
+    x_kshemos_nonce: Optional[str] = Header(default=None),
+):
+    """Verify signed advisory webhook deliveries with timestamp skew and nonce replay protection."""
+    raw_body = await request.body()
+    try:
+        return advisory_webhook_verifier.verify_delivery(
+            subscriber_id=x_kshemos_subscriber_id or "",
+            raw_body=raw_body,
+            signature=x_kshemos_signature,
+            timestamp=x_kshemos_timestamp,
+            nonce=x_kshemos_nonce,
+        )
+    except WebhookVerificationError as exc:
+        status_code = 403 if exc.code == "nonce_replay" else 401
+        raise HTTPException(
+            status_code=status_code,
+            detail={"code": exc.code, "message": str(exc)},
+        ) from exc
 

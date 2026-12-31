@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 from fastapi import APIRouter, HTTPException, Query, Response
+from pydantic import BaseModel, Field
 
 from app.models import (
     DeclarativeNetRequestRule,
@@ -15,8 +16,14 @@ from app.models import (
     PhishHeuristicEvaluationResponse,
 )
 from app.services import extension_guardian
+from app.services.extension_manifest_scorer import score_extension_manifest
 
 router = APIRouter(prefix="/api/extension", tags=["Citizen Safety Guardian Extension"])
+
+
+class ManifestScoreRequest(BaseModel):
+    manifest: Dict[str, Any]
+    script_snippets: List[str] = Field(default_factory=list, max_length=25)
 
 
 @router.get("/rules", response_model=ExtensionRulesResponse)
@@ -69,3 +76,31 @@ def get_extension_bridge_status_endpoint():
         "helpline": "1930",
         "last_compiled_at": compiled.compiled_at,
     }
+
+
+@router.get("/bloom-filter")
+def get_extension_bloom_filter_endpoint(response: Response):
+    """
+    Export compact base64-encoded Bloom filter bitset of active phishing domains
+    and flagged VPAs with ETag caching headers.
+    """
+    from app.services.privacy_threat_bloom import export_threat_bloom_filter
+
+    payload = export_threat_bloom_filter()
+    response.headers["ETag"] = payload["etag"]
+    response.headers["Cache-Control"] = "public, max-age=300"
+    return payload
+
+
+@router.post("/manifest/score")
+def score_extension_manifest_endpoint(payload: ManifestScoreRequest):
+    """
+    Calibrated manifest-permission risk scorer and static content-script indicator check.
+    """
+    try:
+        return score_extension_manifest(
+            manifest=payload.manifest,
+            script_snippets=payload.script_snippets,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

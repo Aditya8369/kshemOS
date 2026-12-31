@@ -1,0 +1,49 @@
+name: Stateful Backend Test Order
+
+on:
+  pull_request:
+    paths:
+      - "backend/**"
+      - ".github/workflows/stateful-test-order.yml"
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - ".github/workflows/stateful-test-order.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  seeded-service-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      PERSISTENCE_BACKEND: memory
+      GRAPH_BACKEND: networkx
+      PYTHONHASHSEED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend test dependencies
+        run: python -m pip install -r requirements.txt -r requirements-dev.txt
+      - name: Run bounded service suite under independent seeds
+        shell: bash
+        run: |
+          status=0
+          for seed in 17 73 2026; do
+            echo "::group::Stateful test order seed ${seed}"
+            python -m pytest -ra --state-order-seed "${seed}" \
+              tests/test_stateful_isolation.py \
+              tests/test_calibrated_risk_model.py \
+              tests/test_graph_occ_isolation.py \
+              tests/test_custom_detection_rules.py \
+              tests/test_rule_versioning.py || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"

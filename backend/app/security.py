@@ -319,6 +319,13 @@ def _access_principal(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if matched.get("revoked") is True:
+        _deny(
+            "Credential has been revoked",
+            status.HTTP_401_UNAUTHORIZED,
+            action="credential_revoked",
+        )
+
     subject = matched.get("subject")
     role = matched.get("role")
     if (

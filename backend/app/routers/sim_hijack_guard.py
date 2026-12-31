@@ -5,8 +5,14 @@ from app.services.mmi_code_analyzer import (
     HIJACK_PREVENTION_CHECKLIST,
     analyze_mmi_dialer_string,
 )
+from app.services.sim_forwarding_correlator import correlate_sim_and_forwarding
 
 router = APIRouter(prefix="/api/sim-guard", tags=["SIM-Swap & Call Forwarding Guard"])
+
+
+class SimForwardingCorrelateRequest(BaseModel):
+    events: list[dict] = Field(default_factory=list)
+    window_minutes: int = Field(default=120, ge=1, le=1440)
 
 
 class MmiAnalyzeRequest(BaseModel):
@@ -33,3 +39,12 @@ def analyze_mmi_code_endpoint(body: MmiAnalyzeRequest):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/correlate")
+def correlate_sim_forwarding_endpoint(body: SimForwardingCorrelateRequest):
+    """Correlate SIM-swap events, USSD call-forwarding codes, and banking/OTP anomalies."""
+    try:
+        return correlate_sim_and_forwarding(body.events, window_minutes=body.window_minutes)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

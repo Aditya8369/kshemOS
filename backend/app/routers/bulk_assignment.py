@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from app.services.bulk_assignment import bulk_assignment_service
+from app.services.bulk_assignment import PreviewStaleError, bulk_assignment_service
 
 router = APIRouter(prefix="/api/incidents/bulk-assign", tags=["Bulk Incident Assignment"])
 
@@ -16,6 +16,8 @@ class BulkAssignPreviewRequest(BaseModel):
 
 class BulkAssignApplyRequest(BulkAssignPreviewRequest):
     idempotency_key: str = Field(..., min_length=4, max_length=128)
+    preview_token: str | None = None
+    mode: str = "BEST_EFFORT"
 
 
 @router.post("/preview")
@@ -52,7 +54,11 @@ def apply_bulk_assign(
             idempotency_key=body.idempotency_key,
             actor_id=x_actor_id,
             actor_role=x_actor_role,
+            preview_token=body.preview_token,
+            mode=body.mode,
         )
+    except PreviewStaleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:

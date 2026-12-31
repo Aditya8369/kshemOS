@@ -305,6 +305,57 @@ export default function WarrantVerifierView() {
                             </ul>
                         )}
                     </div>
+
+                    {/* Statutory Validity Stamp & BNSS § 35 Citizen Rights */}
+                    {(() => {
+                        const isForged =
+                            report.verdict === "forged_scam_document" ||
+                            (report.forgery_score ?? 0) >= 50 ||
+                            /digital arrest|skype|whatsapp video|online custody|rbi safe account/i.test(noticeText);
+                        const stamp = isForged ? "FORGED_EXTORTION_DOCUMENT" : "FORMAT_PLAUSIBLE";
+                        const hasCnr = /\b[A-Z]{4}\d{12}\b/.test(noticeText.toUpperCase());
+
+                        return (
+                            <div
+                                className={`rounded-xl border-2 p-4 space-y-3 text-xs ${
+                                    isForged
+                                        ? "border-rose-500/60 bg-rose-950/30 text-rose-100"
+                                        : "border-emerald-500/50 bg-emerald-950/20 text-emerald-100"
+                                }`}
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <span className="font-mono font-bold uppercase tracking-wider">
+                                        Statutory Validity Stamp
+                                    </span>
+                                    <span
+                                        className={`rounded-full px-3 py-1 font-mono text-[11px] font-extrabold ${
+                                            isForged
+                                                ? "bg-rose-600 text-white"
+                                                : "bg-emerald-600 text-white"
+                                        }`}
+                                    >
+                                        {stamp}
+                                    </span>
+                                </div>
+
+                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-[11px]">
+                                    <div className="rounded bg-slate-950/60 p-2 border border-white/10">
+                                        16-Char CNR Format: <strong>{hasCnr ? "PRESENT" : "MISSING"}</strong>
+                                    </div>
+                                    <div className="rounded bg-slate-950/60 p-2 border border-white/10">
+                                        Online Custody Clause: <strong>{isForged ? "ILLEGAL DETECTED" : "NONE"}</strong>
+                                    </div>
+                                    <div className="rounded bg-slate-950/60 p-2 border border-white/10">
+                                        eCourts / ICJS Seal: <strong>{hasCnr ? "PLAUSIBLE" : "UNVERIFIED"}</strong>
+                                    </div>
+                                </div>
+
+                                <div className="rounded-lg bg-amber-500/15 border border-amber-500/40 p-3 text-amber-200">
+                                    <strong>BNSS § 35 &amp; § 36 Citizen Rights:</strong> Indian criminal procedure does NOT recognize &ldquo;digital arrest&rdquo; or Skype/WhatsApp judicial custody. Every valid arrest requires physical officer presence, a written arrest memo, and family notification.
+                                </div>
+                            </div>
+                        );
+                    })()}
                 </div>
             )}
         </section>

@@ -1,4 +1,4 @@
-/*
+﻿/*
  * Automated Chain of Custody & Digital Evidence Vault Store for KshemOS.
  *
  * Provides cryptographic SHA-256 fingerprinting, RFC 3161-compliant timestamping,
@@ -311,7 +311,7 @@ export const DEFAULT_SAMPLE_EVIDENCE = [
   {
     id: 'EVID-2026-00104',
     case_id: 'CASE-2026-NCR-02',
-    title: 'Counterfeit ₹500 Banknote High-Resolution Optical Scan',
+    title: 'Counterfeit â‚¹500 Banknote High-Resolution Optical Scan',
     description: 'Multi-spectrum optical scan of counterfeit Mahatma Gandhi New Series note seized in Saket.',
     evidence_type: 'image_screenshot',
     category: 'counterfeit_currency',
@@ -343,6 +343,51 @@ export function safeLocalStorage() {
     // Memory fallback
   }
   return null;
+}
+
+export function validateEvidenceMetadata(evidence = {}) {
+  const fields = [
+    {
+      key: 'title',
+      valid: typeof evidence.title === 'string'
+        && evidence.title.trim().length > 0
+        && evidence.title.trim() !== 'Untitled Evidence Item',
+    },
+    {
+      key: 'description',
+      valid: typeof evidence.description === 'string'
+        && evidence.description.trim().length > 0,
+    },
+    {
+      key: 'source',
+      valid: typeof evidence.source === 'string'
+        && evidence.source.trim().length > 0,
+    },
+    {
+      key: 'submission_timestamp',
+      valid: Number.isFinite(
+        typeof evidence.ingested_at === 'number'
+          ? evidence.ingested_at
+          : Date.parse(evidence.submitted_at || '')
+      ),
+    },
+    {
+      key: 'incident_reference',
+      valid: [evidence.case_id, evidence.incident_id]
+        .some((value) => typeof value === 'string' && value.trim().length > 0),
+    },
+  ];
+
+  const missingFields = fields.filter((field) => !field.valid).map((field) => field.key);
+  const completedCount = fields.length - missingFields.length;
+
+  return {
+    is_complete: missingFields.length === 0,
+    completion_percentage: Math.round((completedCount / fields.length) * 100),
+    missing_fields: missingFields,
+    invalid_fields: missingFields,
+    status: missingFields.length === 0 ? 'COMPLETE' : 'INCOMPLETE',
+  };
 }
 
 export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify = () => {} } = {}) {
@@ -518,6 +563,12 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
       custodial_status: 'vaulted',
       tags: data.tags || [],
       metadata: data.metadata || {},
+      review_required: data.review_required === true,
+      review_status: data.review_required === true ? 'pending' : 'not_required',
+      reviewed_by: null,
+      reviewer_name: null,
+      reviewed_at: null,
+      review_comment: '',
     };
 
     items.unshift(item);
@@ -1036,8 +1087,75 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
     return item;
   }
 
+  function markAttachmentReviewed(evidenceId, {
+    reviewerBadgeId,
+    reviewerName = 'OFFICER',
+    comment = '',
+    authorized = false,
+  } = {}) {
+    if (authorized !== true) {
+      throw new Error('Only authorized reviewers can review attachments.');
+    }
+
+    if (!reviewerBadgeId || !String(reviewerBadgeId).trim()) {
+      throw new Error('Reviewer badge ID is required.');
+    }
+
+    const items = read(EVIDENCE_STORE_KEY, []);
+    const item = items.find((entry) => entry.id === evidenceId);
+
+    if (!item) throw new Error(`Evidence item '${evidenceId}' not found.`);
+    if (item.review_required !== true) {
+      throw new Error('This attachment does not require mandatory review.');
+    }
+    if (item.review_status === 'reviewed') {
+      throw new Error('This attachment has already been reviewed.');
+    }
+
+    item.review_status = 'reviewed';
+    item.reviewed_by = String(reviewerBadgeId).trim();
+    item.reviewer_name = String(reviewerName || 'OFFICER').trim();
+    item.reviewed_at = Date.now();
+    item.review_comment = String(comment || '').trim();
+
+    write(EVIDENCE_STORE_KEY, items);
+
+    logCustodialAction(evidenceId, {
+      action: 'ATTACHMENT_REVIEWED',
+      officerBadgeId: item.reviewed_by,
+      officerName: item.reviewer_name,
+      details: `Attachment reviewed. Comment: ${item.review_comment || 'No comment provided.'}`,
+    });
+
+    notify();
+    return JSON.parse(JSON.stringify(item));
+  }
+
+  function getAttachmentReviewSummary(caseId) {
+    const attachments = getEvidenceItems({ caseId });
+    const required = attachments.filter((item) => item.review_required === true);
+    const completed = required.filter((item) => item.review_status === 'reviewed');
+    const pending = required.filter((item) => item.review_status !== 'reviewed');
+
+    return {
+      total: attachments.length,
+      required: required.length,
+      completed: completed.length,
+      pending: pending.length,
+      attachments: JSON.parse(JSON.stringify(attachments)),
+      pending_attachment_ids: pending.map((item) => item.id),
+    };
+  }
+
+  function validateAttachmentReviews(caseId) {
+    const summary = getAttachmentReviewSummary(caseId);
+    return { valid: summary.pending === 0, ...summary };
+  }
   return {
     getEvidenceItems,
+    markAttachmentReviewed,
+    getAttachmentReviewSummary,
+    validateAttachmentReviews,
     getUploadLinks,
     getUploadLink,
     createUploadLink,
@@ -1045,6 +1163,7 @@ export function createLocalEvidenceStore(storage = safeLocalStorage(), { notify 
     uploadEvidenceViaLink,
     revokeUploadLink,
     getEvidenceItem,
+    validateEvidenceMetadata,
     ingestEvidenceItem,
     getCustodialLedger,
     logCustodialAction,
@@ -1472,3 +1591,4 @@ export async function uploadChunkedEvidenceFile({
   }
   return finRes.json();
 }
+

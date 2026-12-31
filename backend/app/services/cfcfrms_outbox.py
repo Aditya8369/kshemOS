@@ -140,6 +140,14 @@ class CFCFRMSOutboxService:
                 conn.execute(
                     "ALTER TABLE cfcfrms_outbox ADD COLUMN next_retry_at TEXT"
                 )
+            if "last_replayed_by" not in columns:
+                conn.execute(
+                    "ALTER TABLE cfcfrms_outbox ADD COLUMN last_replayed_by TEXT"
+                )
+            if "replayed_at" not in columns:
+                conn.execute(
+                    "ALTER TABLE cfcfrms_outbox ADD COLUMN replayed_at TEXT"
+                )
         finally:
             self._close_if_transient(conn)
 
@@ -157,10 +165,14 @@ class CFCFRMSOutboxService:
         conn = self._connect()
         try:
             existing = conn.execute(
-                "SELECT outbox_id, status, attempts, last_error, acknowledgement_no, next_retry_at FROM cfcfrms_outbox WHERE idempotency_key = ?;",
+                "SELECT outbox_id, status, attempts, last_error, acknowledgement_no, next_retry_at, payload_json FROM cfcfrms_outbox WHERE idempotency_key = ?;",
                 (idem_key,),
             ).fetchone()
+            canonical_payload = json.dumps(payload, sort_keys=True)
             if existing is not None:
+                existing_payload = json.dumps(json.loads(existing[6]), sort_keys=True) if existing[6] else "{}"
+                if canonical_payload != existing_payload:
+                    raise ValueError("Idempotency key conflict: payload mismatch")
                 return {
                     "outbox_id": existing[0],
                     "idempotency_key": idem_key,
@@ -283,7 +295,7 @@ class CFCFRMSOutboxService:
                 """
                 SELECT outbox_id, idempotency_key, incident_id, utr_number, beneficiary_ifsc,
                        payload_json, status, attempts, last_error, acknowledgement_no,
-                       next_retry_at
+                       next_retry_at, last_replayed_by, replayed_at
                 FROM cfcfrms_outbox WHERE outbox_id = ?;
                 """,
                 (outbox_id,),
@@ -302,6 +314,8 @@ class CFCFRMSOutboxService:
                 "last_error": row[8],
                 "acknowledgement_no": row[9],
                 "next_retry_at": row[10],
+                "last_replayed_by": row[11] if len(row) > 11 else None,
+                "replayed_at": row[12] if len(row) > 12 else None,
                 "deduplicated": False,
             }
         finally:
@@ -331,6 +345,25 @@ class CFCFRMSOutboxService:
         self,
         outbox_id: str,
         sender: Callable[[dict[str, Any]], str] | None = None,
+        actor_id: str = "",
     ) -> dict[str, Any]:
         rec = self.get_record(outbox_id)
+        if rec["status"] not in ("DEAD_LETTER", "RETRYING"):
+            raise RuntimeError(f"Outbox item {outbox_id} is in state {rec['status']}, cannot replay")
+        now_iso = datetime.now(timezone.utc).isoformat()
+        conn = self._connect()
+        try:
+            cur = conn.execute(
+                """
+                UPDATE cfcfrms_outbox
+                SET status = 'PENDING', next_retry_at = NULL, updated_at = ?,
+                    last_replayed_by = ?, replayed_at = ?
+                WHERE outbox_id = ? AND status IN ('DEAD_LETTER', 'RETRYING');
+                """,
+                (now_iso, actor_id or None, now_iso, outbox_id),
+            )
+            if cur.rowcount == 0:
+                raise RuntimeError(f"Concurrent replay or invalid state for outbox_id: {outbox_id}")
+        finally:
+            self._close_if_transient(conn)
         return self._dispatch(outbox_id, rec["payload"], sender=sender)

@@ -8,7 +8,11 @@ const COLUMNS = [
 ];
 
 function escapeCsvValue(value) {
-  const text = value == null ? "" : String(value);
+  const rawText = value == null ? "" : String(value);
+  const text =
+    typeof value === "string" && /^[=+\-@\t\r]/.test(rawText)
+      ? `'${rawText}`
+      : rawText;
   return /[",\r\n]/.test(text)
     ? `"${text.replace(/"/g, '""')}"`
     : text;
@@ -34,7 +38,6 @@ export function downloadIncidentsCsv(incidents = []) {
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
-
   link.href = url;
   link.download = `incidents-${new Date().toISOString().slice(0, 10)}.csv`;
   document.body.appendChild(link);

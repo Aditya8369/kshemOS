@@ -23,19 +23,24 @@ def submit_to_cfcfrms_outbox(
     principal: Principal = Depends(get_current_principal),
 ) -> dict:
     """Idempotently enqueue and dispatch a 1930 CFCFRMS submission."""
-    return _outbox.submit_or_deduplicate(
-        incident_id=req.incident_id,
-        utr_number=req.utr_number,
-        beneficiary_ifsc=req.beneficiary_ifsc,
-        payload=req.payload,
-    )
+    try:
+        return _outbox.submit_or_deduplicate(
+            incident_id=req.incident_id,
+            utr_number=req.utr_number,
+            beneficiary_ifsc=req.beneficiary_ifsc,
+            payload=req.payload,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/dlq")
 def list_cfcfrms_dlq(
-    principal: Principal = Depends(get_current_principal),
+    principal: Principal = Depends(
+        require_principal_roles("supervisor", "commander", "command_officer", "admin")
+    ),
 ) -> dict:
-    """List dead-lettered 1930 submissions awaiting replay."""
+    """List dead-lettered 1930 submissions awaiting replay (supervisor+ only)."""
     return {"items": _outbox.list_dlq()}
 
 
@@ -46,11 +51,15 @@ def replay_cfcfrms_dlq(
         require_principal_roles("supervisor", "commander", "command_officer", "admin")
     ),
 ) -> dict:
-    """Replay a dead-lettered 1930 submission."""
+    """Replay a dead-lettered 1930 submission (attributed to the verified principal)."""
     try:
-        return _outbox.replay_dlq_item(outbox_id)
+        return _outbox.replay_dlq_item(
+            outbox_id, actor_id=principal.officer_id or principal.subject
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @router.get("/circuit-status")

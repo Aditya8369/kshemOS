@@ -75,3 +75,47 @@ def test_manifest_is_case_scoped():
     p.create_artifact("CASE-1", "source", digest(), "analyst")
     p.create_artifact("CASE-2", "source", digest("b"), "analyst")
     assert len(p.export_manifest("CASE-1")["artifacts"]) == 1
+
+
+def test_multi_source_transformation_chain_preserves_provenance():
+    source_a = p.create_artifact(
+        "CASE-3", "source", digest("a"), "analyst"
+    )
+    source_b = p.create_artifact(
+        "CASE-3", "source", digest("b"), "analyst"
+    )
+
+    combined = p.create_artifact(
+        "CASE-3",
+        "combined",
+        digest("c"),
+        "analyst",
+        [source_a["artifact_id"], source_b["artifact_id"]],
+    )
+
+    transformed = p.create_artifact(
+        "CASE-3",
+        "transformed",
+        digest("d"),
+        "analyst",
+        [combined["artifact_id"]],
+    )
+
+    graph = p.get_graph("CASE-3")
+
+    assert len(graph["nodes"]) == 4
+    assert len(graph["edges"]) == 3
+
+    parent_ids = {
+        edge["parent_id"] for edge in graph["edges"]
+        if edge["child_id"] == combined["artifact_id"]
+    }
+    assert parent_ids == {
+        source_a["artifact_id"],
+        source_b["artifact_id"],
+    }
+
+    assert p.traverse(
+        transformed["artifact_id"], "upstream", "CASE-3"
+    )
+    assert p.verify_ledger()["valid"] is True

@@ -512,3 +512,93 @@ def reset() -> None:
     with _lock:
         _drills.clear()
         _drill_id_counter = itertools.count(1)
+
+
+# ---------------------------------------------------------------------------
+# Adaptive Scam Defense Drill Difficulty & Personalized Weak-Spot Coaching
+# ---------------------------------------------------------------------------
+
+_ADAPTIVE_SCENARIOS: list[dict[str, Any]] = [
+    {
+        "scenario_id": "drill-digital-arrest-cbi",
+        "category": "digital_arrest",
+        "title": "Fake CBI Video Call & 'Digital Arrest' Bail Demand",
+        "difficulty": "HARD",
+        "coaching_tip": "Never transfer funds or stay on isolated video calls; Indian law (BNSS § 35) has no 'digital arrest'.",
+    },
+    {
+        "scenario_id": "drill-upi-collect-refund",
+        "category": "upi_collect",
+        "title": "OLX / Marketplace UPI Collect Request Trap",
+        "difficulty": "MEDIUM",
+        "coaching_tip": "Entering your UPI PIN always DEBITS money; you never need a PIN to receive a refund.",
+    },
+    {
+        "scenario_id": "drill-kyc-smishing-sbi",
+        "category": "kyc_smishing",
+        "title": "Urgent Bank KYC Suspension SMS + Shortened Link",
+        "difficulty": "MEDIUM",
+        "coaching_tip": "Banks never send bit.ly/tinyurl links for KYC; verify 6-character TRAI DLT headers.",
+    },
+]
+
+_CATEGORY_ACCURACY: dict[str, dict[str, int]] = {
+    "digital_arrest": {"attempts": 4, "correct": 2},
+    "upi_collect": {"attempts": 5, "correct": 4},
+    "kyc_smishing": {"attempts": 3, "correct": 1},
+}
+
+
+def record_category_attempt(category: str, is_correct: bool) -> dict[str, Any]:
+    """Record a citizen's drill attempt for a given scam category."""
+    cat = (category or "digital_arrest").strip().lower()
+    with _lock:
+        if cat not in _CATEGORY_ACCURACY:
+            _CATEGORY_ACCURACY[cat] = {"attempts": 0, "correct": 0}
+        _CATEGORY_ACCURACY[cat]["attempts"] += 1
+        if is_correct:
+            _CATEGORY_ACCURACY[cat]["correct"] += 1
+    return compute_weakness_profile()
+
+
+def compute_weakness_profile() -> dict[str, Any]:
+    """Compute per-category accuracy and identify the user's weakest category."""
+    with _lock:
+        categories = {}
+        for cat, stats in _CATEGORY_ACCURACY.items():
+            att = max(1, stats["attempts"])
+            acc = round((stats["correct"] / att) * 100.0, 1)
+            categories[cat] = {
+                "attempts": stats["attempts"],
+                "correct": stats["correct"],
+                "accuracy_pct": acc,
+            }
+
+        weakest_cat = min(categories.keys(), key=lambda c: categories[c]["accuracy_pct"]) if categories else "digital_arrest"
+        weakest_acc = categories[weakest_cat]["accuracy_pct"] if categories else 0.0
+        recommended_difficulty = "HARD" if weakest_acc < 50.0 else "MEDIUM" if weakest_acc < 80.0 else "EXPERT"
+
+        return {
+            "categories": categories,
+            "weakest_category": weakest_cat,
+            "weakest_accuracy_pct": weakest_acc,
+            "recommended_difficulty": recommended_difficulty,
+        }
+
+
+def get_next_adaptive_drill() -> dict[str, Any]:
+    """Serve the next drill scenario weighted toward the user's lowest-scoring category."""
+    profile = compute_weakness_profile()
+    weakest = profile["weakest_category"]
+    recommended = next(
+        (s for s in _ADAPTIVE_SCENARIOS if s["category"] == weakest),
+        _ADAPTIVE_SCENARIOS[0],
+    )
+    return {
+        "recommended_scenario": recommended,
+        "weakness_profile": profile,
+        "rationale": (
+            f"Targeted toward '{weakest}' (current accuracy: {profile['weakest_accuracy_pct']}%) "
+            f"at {profile['recommended_difficulty']} difficulty."
+        ),
+    }

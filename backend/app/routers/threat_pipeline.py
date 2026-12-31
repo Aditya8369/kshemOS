@@ -5,9 +5,10 @@ from __future__ import annotations
 from typing import Optional
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from app.security import Principal, require_principal_roles
 from app.services import threat_pipeline
 from app.services.security_event_correlation import SecurityEventCreate, ingest_event
 from app.services.entity_resolution import entity_registry
@@ -34,12 +35,16 @@ class CorrelateThreatRequest(BaseModel):
 
 
 class ProposalApproveRequest(BaseModel):
-    officer_id: str = Field(..., min_length=1)
     notes: str = Field(default="")
 
 
 @router.post("/correlate")
-def correlate_threat_endpoint(payload: CorrelateThreatRequest) -> dict:
+def correlate_threat_endpoint(
+    payload: CorrelateThreatRequest,
+    principal: Principal = Depends(require_principal_roles(
+        "officer", "supervisor", "commander", "command_officer", "admin"
+    )),
+) -> dict:
     """Correlate multi-modal signals and register normalized security events."""
     result = threat_pipeline.correlate_threat(payload.model_dump())
 
@@ -99,12 +104,18 @@ def list_safeguard_proposals(status: Optional[str] = None) -> dict:
 def approve_safeguard_proposal_endpoint(
     proposal_id: str,
     payload: ProposalApproveRequest,
+    principal: Principal = Depends(require_principal_roles(
+        "supervisor", "commander", "command_officer", "admin"
+    )),
 ) -> dict:
-    """Explicit human signoff required before submitting a staged 1930 outbox dispatch."""
+    """Explicit human signoff required before submitting a staged 1930 outbox dispatch.
+
+    Approver identity comes from the verified principal, never the request body.
+    """
     try:
         return threat_pipeline.approve_safeguard_proposal(
             proposal_id,
-            officer_id=payload.officer_id,
+            officer_id=principal.officer_id or principal.subject,
             notes=payload.notes,
         )
     except KeyError as exc:

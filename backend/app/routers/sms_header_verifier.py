@@ -16,8 +16,14 @@ from app.models import (
     UrlUnshortenResponse,
 )
 from app.services import sms_header_verifier
+from app.services.dlt_cache_verifier import dlt_sender_cache
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/sms-verifier", tags=["TRAI SMS Header & DLT Verifier"])
+
+
+class CachedSenderVerifyRequest(BaseModel):
+    sender_id: str = Field(..., min_length=2, max_length=32)
 
 
 @router.post("/verify", response_model=SmsHeaderVerifyResponse)
@@ -55,6 +61,21 @@ def get_dlt_directory_endpoint() -> Dict[str, Any]:
     DLT-registered Principal Entities (SBI, HDFC, ICICI, UIDAI, Income Tax, etc.).
     """
     return sms_header_verifier.get_dlt_registered_directory()
+
+
+@router.post("/verify-cached")
+def verify_sender_cached_endpoint(payload: CachedSenderVerifyRequest) -> Dict[str, Any]:
+    """Verify a DLT sender ID using the bounded TTL cache and lookalike spoof detector."""
+    try:
+        return dlt_sender_cache.verify(payload.sender_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/cache/stats")
+def get_dlt_cache_stats() -> Dict[str, Any]:
+    """Return hit/miss telemetry for the DLT sender-ID TTL cache."""
+    return dlt_sender_cache.stats()
 
 
 sms_fusion_router = APIRouter(prefix="/api/sms", tags=["Unified SMS + Link Risk Fusion"])

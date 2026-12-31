@@ -1,4 +1,4 @@
-"""Tests for PR2: durable database persistence, CAS storage, concurrency, recovery, and migrations."""
+﻿"""Tests for PR2: durable database persistence, CAS storage, concurrency, recovery, and migrations."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import delete, inspect, select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
@@ -139,10 +140,44 @@ def test_alembic_upgrade_and_downgrade_evidence_persistence(tmp_path: Path, monk
     alembic_cfg.set_main_option("script_location", str(backend_dir / "migrations"))
     alembic_cfg.set_main_option("sqlalchemy.url", db_url)
 
-    command.upgrade(alembic_cfg, "head")
+    # Establish the baseline schema before applying newer migrations.
+    command.upgrade(alembic_cfg, "0002_sync_operations")
 
     persistence.reset_engine_cache()
     engine = persistence.get_engine()
+
+    def schema_snapshot():
+        current_inspector = inspect(engine)
+        snapshot = {}
+
+        for table in sorted(
+            set(current_inspector.get_table_names()) - {"alembic_version"}
+        ):
+            snapshot[table] = {
+                "columns": tuple(
+                    (col["name"], str(col["type"]), col["nullable"])
+                    for col in current_inspector.get_columns(table)
+                ),
+                "indexes": tuple(sorted(
+                    idx["name"] for idx in current_inspector.get_indexes(table)
+                )),
+                "foreign_keys": tuple(sorted(
+                    (
+                        fk["referred_table"],
+                        tuple(fk["constrained_columns"] or []),
+                        tuple(fk["referred_columns"] or []),
+                    )
+                    for fk in current_inspector.get_foreign_keys(table)
+                )),
+            }
+
+        return snapshot
+
+    baseline_schema = schema_snapshot()
+
+    # Apply all migration branches.
+    command.upgrade(alembic_cfg, "heads")
+
     inspector = inspect(engine)
     tables = set(inspector.get_table_names())
     assert {"evidence_blobs", "evidence_records", "evidence_custody_events"}.issubset(tables)
@@ -161,8 +196,15 @@ def test_alembic_upgrade_and_downgrade_evidence_persistence(tmp_path: Path, monk
     custody_fks = inspector.get_foreign_keys("evidence_custody_events")
     assert any(fk["referred_table"] == "evidence_records" for fk in custody_fks)
 
-    # Downgrade cleanly back to 0002 and re-upgrade to head.
+    # Roll back and verify that the original schema is restored.
     command.downgrade(alembic_cfg, "0002_sync_operations")
+
+    restored_schema = schema_snapshot()
+    assert restored_schema == baseline_schema, (
+        f"Schema mismatch after rollback: "
+        f"expected={baseline_schema}, actual={restored_schema}"
+    )
+
     tables_after_down = set(inspect(engine).get_table_names())
     assert "evidence_custody_events" not in tables_after_down
     assert "evidence_records" not in tables_after_down
@@ -170,16 +212,16 @@ def test_alembic_upgrade_and_downgrade_evidence_persistence(tmp_path: Path, monk
     assert "incidents" in tables_after_down
     assert "sync_operations" in tables_after_down
 
-    command.upgrade(alembic_cfg, "head")
+    # Verify that migrations can be applied again after rollback.
+    command.upgrade(alembic_cfg, "heads")
     tables_after_reup = set(inspect(engine).get_table_names())
     assert {"evidence_blobs", "evidence_records", "evidence_custody_events"}.issubset(
         tables_after_reup
     )
+
     persistence.reset_engine_cache()
-
-
 def test_evidence_and_custody_persist_across_application_restarts(durable_env):
-    text_payload = "Section 63 BSA evidence — ₹12,50,000 extortion demand"
+    text_payload = "Section 63 BSA evidence â€” â‚¹12,50,000 extortion demand"
     expected_sha = hashlib.sha256(text_payload.encode("utf-8")).hexdigest()
 
     created = evidence_service.ingest_evidence(
@@ -889,3 +931,35 @@ def test_ensure_blob_row_generic_dialect_conflict_safe(durable_env, monkeypatch)
         monkeypatch.setattr(session, "get", real_get)
         assert locked.sha256 == sha
         session.commit()
+
+
+
+def test_alembic_migration_graph_has_valid_dependencies():
+    """Every migration must reference an existing parent revision."""
+    backend_dir = Path(__file__).resolve().parents[1]
+    config = Config(str(backend_dir / "alembic.ini"))
+    script = ScriptDirectory.from_config(config)
+
+    revisions = list(script.walk_revisions())
+    revision_ids = {revision.revision for revision in revisions}
+
+    assert len(revisions) == len(revision_ids), (
+        "Duplicate Alembic migration revision IDs detected"
+    )
+
+    for revision in revisions:
+        dependencies = revision.down_revision
+        if dependencies is None:
+            continue
+
+        if isinstance(dependencies, str):
+            dependencies = (dependencies,)
+
+        missing = set(dependencies) - revision_ids
+
+        assert not missing, (
+            f"Migration {revision.revision} references "
+            f"missing dependencies: {sorted(missing)}"
+        )
+
+

@@ -881,6 +881,34 @@ export default function CliSpoofDetectorView() {
             </div>
           </div>
         )}
+
+        {/* SIP Header Inspector: From vs P-Asserted-Identity Diff */}
+        <div className="bg-[var(--navy)] border border-cyan-500/30 rounded-2xl p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <span className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 font-bold">
+                SIP Trunk &amp; STIR/SHAKEN Attestation
+              </span>
+              <h3 className="font-display text-lg font-bold text-white">
+                SIP Header Inspector (From vs P-Asserted-Identity Diff)
+              </h3>
+            </div>
+            <span className="px-3 py-1 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40 font-mono text-xs font-bold">
+              Attestation: NONE • Spoof Prob: {sipFromHeader !== sipP事AssertedId ? '95%' : '15%'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
+            <div className="p-4 rounded-xl bg-rose-950/30 border border-rose-500/30 space-y-1">
+              <div className="text-[10px] uppercase text-rose-300 font-bold">SIP From Header (Claimed)</div>
+              <div className="text-white break-all">{sipFromHeader}</div>
+            </div>
+            <div className="p-4 rounded-xl bg-cyan-950/30 border border-cyan-500/30 space-y-1">
+              <div className="text-[10px] uppercase text-cyan-300 font-bold">P-Asserted-Identity (True Trunk Origin)</div>
+              <div className="text-white break-all">{sipP事AssertedId}</div>
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

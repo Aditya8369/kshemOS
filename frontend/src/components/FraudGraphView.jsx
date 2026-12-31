@@ -85,6 +85,7 @@ function FraudGraphExplorer({
 }) {
   const [relationshipFilter, setRelationshipFilter] = useState('all');
   const [provenanceFilter, setProvenanceFilter] = useState('all');
+  const [strengthFilter, setStrengthFilter] = useState('all');
   const [hoveredNode, setHoveredNode] = useState(null);
   const [inspectedNode, setInspectedNode] = useState(null);
 
@@ -101,6 +102,7 @@ function FraudGraphExplorer({
     centerId, edges, paths, neighbors: suppliedNeighbors, relationships,
   }), [centerId, edges, paths, suppliedNeighbors, relationships]);
   const allEdges = index.records;
+
   const relationshipTypes = useMemo(
     () => [...new Set(allEdges.map((edge) => edge.relationship_type).filter(Boolean))].sort(),
     [allEdges],
@@ -111,14 +113,32 @@ function FraudGraphExplorer({
   );
 
   const { visibleEdges, visiblePaths } = useMemo(() => {
-    const matchesFilters = (edge) =>
-      (relationshipFilter === 'all' || edge.relationship_type === relationshipFilter)
-      && (provenanceFilter === 'all' || edge.provenance === provenanceFilter);
+    const matchesFilters = (edge) => {
+      const confidence = Number(edge.confidence);
+      const hasConfidence =
+        edge.confidence !== null &&
+        edge.confidence !== undefined &&
+        Number.isFinite(confidence);
+
+      const matchesStrength =
+        strengthFilter === 'all' ||
+        (hasConfidence &&
+          ((strengthFilter === 'high' && confidence >= 0.8) ||
+            (strengthFilter === 'medium' && confidence >= 0.5 && confidence < 0.8) ||
+            (strengthFilter === 'low' && confidence < 0.5)));
+
+      return (
+        (relationshipFilter === 'all' || edge.relationship_type === relationshipFilter) &&
+        (provenanceFilter === 'all' || edge.provenance === provenanceFilter) &&
+        matchesStrength
+      );
+    };
+
     return {
       visibleEdges: edges.filter(matchesFilters),
       visiblePaths: paths.filter((path) => (path.edge_explanations || []).some(matchesFilters)),
     };
-  }, [edges, paths, relationshipFilter, provenanceFilter]);
+  }, [edges, paths, relationshipFilter, provenanceFilter, strengthFilter]);
 
   const projection = useMemo(() => projectGraph(index, {
     budget, requested: requestedNodes, inspectedId: inspectedNode?.id,
@@ -137,7 +157,10 @@ function FraudGraphExplorer({
   const directWindow = pageWindow(visibleEdges, edgePage);
   const pathWindow = pageWindow(visiblePaths, pathPage);
   const renderedEdgeWindow = pageWindow(projection.visibleEdges, renderedEdgePage);
-  const hasActiveFilters = relationshipFilter !== 'all' || provenanceFilter !== 'all';
+  const hasActiveFilters =
+    relationshipFilter !== 'all' ||
+    provenanceFilter !== 'all' ||
+    strengthFilter !== 'all';
   const expansionTarget = inspectedNode?.id || centerId;
   const expansionCount = expandableNeighbors(index, projection.nodeIds, expansionTarget,
     relationshipFilter, provenanceFilter).length;
@@ -267,6 +290,23 @@ function FraudGraphExplorer({
                 {formatLabel(type)}
               </option>
             ))}
+          </select>
+        </label>
+        <label className="text-xs text-[var(--mist)] min-w-0">
+          Relationship strength
+          <select
+            value={strengthFilter}
+            onChange={(event) => {
+              setStrengthFilter(event.target.value);
+              setEdgePage(0);
+              setPathPage(0);
+            }}
+            className="block w-full mt-1 rounded-lg bg-[var(--ink)] border border-[var(--navy-line)] text-white p-2 text-xs truncate"
+          >
+            <option value="all">All strengths</option>
+            <option value="high">High (80%+)</option>
+            <option value="medium">Medium (50–79%)</option>
+            <option value="low">Low (below 50%)</option>
           </select>
         </label>
       </div>
@@ -709,6 +749,11 @@ function FraudGraphExplorer({
                   Provenance: {formatLabel(provenanceFilter)}
                 </span>
               )}
+              {strengthFilter !== 'all' && (
+                <span className="px-2 py-0.5 rounded bg-[var(--navy)] text-white border border-[var(--navy-line)]">
+                  Strength: {formatLabel(strengthFilter)}
+                </span>
+              )}
             </div>
             <p className="text-xs text-[var(--mist)] max-w-md mx-auto leading-relaxed">
               No recorded links between these accounts match your filter criteria. Try resetting filters to view all connections.
@@ -718,6 +763,7 @@ function FraudGraphExplorer({
               onClick={() => {
                 setRelationshipFilter('all');
                 setProvenanceFilter('all');
+                setStrengthFilter('all');
               }}
               className="inline-flex items-center justify-center text-xs font-semibold px-3 py-1.5 rounded-lg bg-[var(--navy)] border border-[var(--saffron)] text-[var(--saffron)] hover:bg-[var(--saffron)] hover:text-white transition-colors"
             >
