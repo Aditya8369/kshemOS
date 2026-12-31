@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from app.security import Principal, get_current_principal
 from app.routers.policy_admin import require_policy_admin
 from app.services import security_config_drift as drift
+from app.services.config_drift_remediation import generate_remediation_diff
 
 
 router = APIRouter(
@@ -26,6 +27,21 @@ class DetectionRequest(BaseModel):
 class ClassificationRequest(BaseModel):
     classification: str
     note: str | None = Field(default=None, max_length=500)
+
+
+class RemediationDiffRequest(BaseModel):
+    baseline: dict = Field(default_factory=dict)
+    live: dict = Field(default_factory=dict)
+
+
+@router.post("/drift/remediation-diff")
+def compute_remediation_diff(
+    payload: RemediationDiffRequest,
+    principal: Principal = Depends(get_current_principal),
+) -> dict:
+    """Compute a deterministic baseline-vs-live security config remediation diff (secrets redacted)."""
+    require_policy_admin(principal)
+    return generate_remediation_diff(payload.baseline, payload.live)
 
 
 @router.post("/baselines", status_code=201)

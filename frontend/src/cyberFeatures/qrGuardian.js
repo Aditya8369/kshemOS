@@ -229,3 +229,46 @@ export function generateQRReport(data) {
   };
 }
 
+export function validateUpiIntentStrict(uri) {
+  const raw = typeof uri === 'string' ? uri.trim() : '';
+  if (!raw || raw.length > 2048) {
+    return { valid: false, intent_type: 'invalid', risk_score: 100, warnings: ['Payload is empty or too long.'] };
+  }
+  const match = raw.match(/^upi:\/\/(pay|collect)\?(.*)$/i);
+  if (!match) {
+    return { valid: false, intent_type: 'invalid', risk_score: 90, warnings: ['Expected upi://pay or upi://collect URI.'] };
+  }
+  const intentType = match[1].toLowerCase();
+  const seen = new Set();
+  const params = {};
+  const warnings = [];
+  let riskScore = intentType === 'collect' ? 45 : 0;
+  if (intentType === 'collect') warnings.push('Collect request deducts funds when approved.');
+
+  const query = new URLSearchParams(match[2]);
+  for (const [k, v] of query.entries()) {
+    const lk = k.toLowerCase();
+    if (seen.has(lk)) {
+      return { valid: false, intent_type: intentType, risk_score: 85, warnings: [`Duplicate parameter "${lk}" rejected.`] };
+    }
+    seen.add(lk);
+    params[lk] = v.trim();
+  }
+  if (!params.pa || !/^[a-zA-Z0-9._-]{2,64}@[a-zA-Z0-9]{2,32}$/.test(params.pa)) {
+    return { valid: false, intent_type: intentType, risk_score: 85, warnings: ['Missing or invalid payee VPA (pa).'] };
+  }
+  const combined = `${params.pa} ${params.pn || ''} ${params.tn || ''}`.toLowerCase();
+  if (/(refund|cashback|prize|lottery|kyc|verify|scam)/.test(combined)) {
+    riskScore += 35;
+    warnings.push('Suspicious refund/lure keywords detected.');
+  }
+  const finalScore = Math.min(100, riskScore);
+  return {
+    valid: true,
+    intent_type: intentType,
+    risk_score: finalScore,
+    risk_band: finalScore >= 70 ? 'critical' : finalScore >= 45 ? 'high' : finalScore >= 20 ? 'medium' : 'low',
+    warnings,
+  };
+}
+

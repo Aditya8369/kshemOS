@@ -954,3 +954,93 @@ class OfficerAvailabilityRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
+
+class WorkflowExecutionRecord(Base):
+    """Persist the lifecycle of a multi-step workflow."""
+
+    __tablename__ = "workflow_executions"
+
+    workflow_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending"
+    )
+    current_step_index: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0
+    )
+    failure_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class WorkflowStepExecutionRecord(Base):
+    """Persist execution and compensation state for each workflow step."""
+
+    __tablename__ = "workflow_step_executions"
+    __table_args__ = (
+        UniqueConstraint(
+            "workflow_id",
+            "step_key",
+            name="uq_workflow_step_key",
+        ),
+        UniqueConstraint(
+            "workflow_id",
+            "step_order",
+            name="uq_workflow_step_order",
+        ),
+        Index(
+            "ix_workflow_step_status",
+            "workflow_id",
+            "status",
+            "compensation_status",
+        ),
+    )
+
+    step_execution_id: Mapped[str] = mapped_column(
+        String(64), primary_key=True
+    )
+    workflow_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("workflow_executions.workflow_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    step_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    step_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending"
+    )
+    compensation_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="not_required"
+    )
+    retryable: Mapped[Optional[bool]] = mapped_column(
+        Boolean, nullable=True
+    )
+    attempt_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0
+    )
+    input_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    output_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+

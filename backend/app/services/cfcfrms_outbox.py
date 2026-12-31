@@ -140,6 +140,14 @@ class CFCFRMSOutboxService:
                 conn.execute(
                     "ALTER TABLE cfcfrms_outbox ADD COLUMN next_retry_at TEXT"
                 )
+            if "last_replayed_by" not in columns:
+                conn.execute(
+                    "ALTER TABLE cfcfrms_outbox ADD COLUMN last_replayed_by TEXT"
+                )
+            if "replayed_at" not in columns:
+                conn.execute(
+                    "ALTER TABLE cfcfrms_outbox ADD COLUMN replayed_at TEXT"
+                )
         finally:
             self._close_if_transient(conn)
 
@@ -287,7 +295,7 @@ class CFCFRMSOutboxService:
                 """
                 SELECT outbox_id, idempotency_key, incident_id, utr_number, beneficiary_ifsc,
                        payload_json, status, attempts, last_error, acknowledgement_no,
-                       next_retry_at
+                       next_retry_at, last_replayed_by, replayed_at
                 FROM cfcfrms_outbox WHERE outbox_id = ?;
                 """,
                 (outbox_id,),
@@ -306,6 +314,8 @@ class CFCFRMSOutboxService:
                 "last_error": row[8],
                 "acknowledgement_no": row[9],
                 "next_retry_at": row[10],
+                "last_replayed_by": row[11] if len(row) > 11 else None,
+                "replayed_at": row[12] if len(row) > 12 else None,
                 "deduplicated": False,
             }
         finally:
@@ -335,6 +345,7 @@ class CFCFRMSOutboxService:
         self,
         outbox_id: str,
         sender: Callable[[dict[str, Any]], str] | None = None,
+        actor_id: str = "",
     ) -> dict[str, Any]:
         rec = self.get_record(outbox_id)
         if rec["status"] not in ("DEAD_LETTER", "RETRYING"):
@@ -345,10 +356,11 @@ class CFCFRMSOutboxService:
             cur = conn.execute(
                 """
                 UPDATE cfcfrms_outbox
-                SET status = 'PENDING', next_retry_at = NULL, updated_at = ?
+                SET status = 'PENDING', next_retry_at = NULL, updated_at = ?,
+                    last_replayed_by = ?, replayed_at = ?
                 WHERE outbox_id = ? AND status IN ('DEAD_LETTER', 'RETRYING');
                 """,
-                (now_iso, outbox_id),
+                (now_iso, actor_id or None, now_iso, outbox_id),
             )
             if cur.rowcount == 0:
                 raise RuntimeError(f"Concurrent replay or invalid state for outbox_id: {outbox_id}")

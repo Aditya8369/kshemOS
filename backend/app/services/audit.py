@@ -1,4 +1,4 @@
-"""
+﻿"""
 Centralized audit logging service for KshemOS.
 
 Features:
@@ -301,6 +301,69 @@ def record_event(
         return copy.deepcopy(event)
 
 
+
+def record_ai_decision(
+    *,
+    actor_id: str,
+    resource_id: str,
+    model_name: str,
+    model_version: str,
+    prediction: str,
+    confidence: float,
+    explanation: dict[str, Any],
+    actor_role: str = "system",
+    human_override: Optional[dict[str, str]] = None,
+    verified_outcome: Optional[str] = None,
+) -> dict[str, Any]:
+    """Record an explainable AI decision in the centralized audit chain."""
+    if not isinstance(model_name, str) or not model_name.strip():
+        raise ValueError("Model name is required.")
+    if not isinstance(model_version, str) or not model_version.strip():
+        raise ValueError("Model version is required.")
+    if not isinstance(prediction, str) or not prediction.strip():
+        raise ValueError("Prediction must be a non-empty string.")
+    if (
+        isinstance(confidence, bool)
+        or not isinstance(confidence, (int, float))
+        or not math.isfinite(confidence)
+        or not 0 <= confidence <= 1
+    ):
+        raise ValueError("Confidence must be a finite number between 0 and 1.")
+    if not isinstance(explanation, dict) or not explanation:
+        raise ValueError("A structured explanation is required.")
+
+    if human_override is not None:
+        if not isinstance(human_override, dict):
+            raise ValueError("Human override must be an object.")
+        if not str(human_override.get("actor_id", "")).strip():
+            raise ValueError("Human override actor is required.")
+        if not str(human_override.get("reason", "")).strip():
+            raise ValueError("Human override reason is required.")
+        if not str(human_override.get("prediction", "")).strip():
+            raise ValueError("Human override prediction is required.")
+
+    if verified_outcome is not None and (
+        not isinstance(verified_outcome, str) or not verified_outcome.strip()
+    ):
+        raise ValueError("Verified outcome must be a non-empty string.")
+
+    return record_event(
+        actor_id=actor_id,
+        actor_role=actor_role,
+        action="AI_DECISION_RECORDED",
+        resource_type="ai_decision",
+        resource_id=resource_id,
+        metadata={
+            "model_name": model_name.strip(),
+            "model_version": model_version.strip(),
+            "prediction": prediction.strip(),
+            "confidence": float(confidence),
+            "explanation": explanation,
+            "human_override": human_override,
+            "verified_outcome": verified_outcome,
+        },
+        source="ai",
+    )
 def list_events(
     *,
     actor_id: Optional[str] = None,

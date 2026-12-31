@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 import networkx as nx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.routers.graph import router as graph_router
+from app.services import fraud_graph
 from app.services.fraud_graph import (
     compute_hub_centrality,
     detect_bounded_cycles,
     export_deterministic_subgraph,
     get_neighborhood_diagnostics,
+    get_graph_snapshot,
 )
 
 ANALYST_TOKEN = "fRaUd_GrApH_AnAlYsT_ToKeN_2026_XyZ"
@@ -108,9 +111,29 @@ def test_deterministic_export_insertion_order_independent():
         assert edge["target"] in node_ids
 
 
+def test_graph_snapshots_isolate_concurrent_callers(monkeypatch):
+    shared_graph = nx.Graph()
+    shared_graph.add_node("root", metadata={"events": ["created"]})
+    monkeypatch.setattr(fraud_graph, "_graph", shared_graph)
+
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        snapshots = list(executor.map(lambda _: get_graph_snapshot(), range(16)))
+
+    snapshots[0].add_node("caller-only")
+    snapshots[0].nodes["root"]["metadata"]["events"].append("caller-only")
+    legacy_graph = fraud_graph.get_graph()
+    legacy_graph.add_node("legacy-caller-only")
+
+    assert set(shared_graph.nodes) == {"root"}
+    assert shared_graph.nodes["root"]["metadata"]["events"] == ["created"]
+    for snapshot in snapshots[1:]:
+        assert set(snapshot.nodes) == {"root"}
+        assert snapshot.nodes["root"]["metadata"]["events"] == ["created"]
+
+
 def test_graph_diagnostics_and_export_api(monkeypatch):
     g = _build_cycle_graph()
-    monkeypatch.setattr("app.services.fraud_graph.get_graph", lambda: g)
+    monkeypatch.setattr("app.services.fraud_graph.get_graph_snapshot", lambda: g)
 
     app = FastAPI()
     app.include_router(graph_router)

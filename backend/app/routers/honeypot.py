@@ -18,6 +18,7 @@ from fastapi import APIRouter, HTTPException, Path
 from pydantic import BaseModel, Field
 
 from app.services import honeypot_engine
+from app.services.honeypot_ttp_telemetry import extract_honeypot_ttp_telemetry
 from app.services.honeypot_engine import (
     HoneypotNotFoundError,
     HoneypotValidationError,
@@ -117,3 +118,16 @@ def extract_transcript_iocs(payload: HoneypotTranscriptExtractRequest):
 def list_honeypot_intel_feed():
     """Return harvested honeypot IOC intelligence for Officer Copilot & Fraud Graph analysts."""
     return {"items": honeypot_engine.get_intel_feed()}
+
+
+@router.post("/ttp-telemetry")
+def extract_session_ttp_telemetry(payload: dict):
+    """Extract deduplicated IOCs, tactic cues, and engagement-duration telemetry."""
+    try:
+        return extract_honeypot_ttp_telemetry(
+            messages=payload.get("messages", []),
+            session_id=str(payload.get("session_id") or ""),
+            syndicate_id=payload.get("syndicate_id"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

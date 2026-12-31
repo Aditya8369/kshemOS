@@ -1,9 +1,10 @@
-"""Incident lifecycle with in-memory and PostgreSQL persistence."""
+﻿"""Incident lifecycle with in-memory and PostgreSQL persistence."""
 
 from __future__ import annotations
 
 from datetime import datetime, timezone
 import itertools
+import json
 import threading
 import time
 import uuid
@@ -241,7 +242,7 @@ def derive_title(description: str) -> str:
     if len(first_sentence) <= TITLE_MAX_LENGTH:
         return first_sentence or "Untitled report"
 
-    return first_sentence[: TITLE_MAX_LENGTH - 1].rstrip() + "…"
+    return first_sentence[: TITLE_MAX_LENGTH - 1].rstrip() + "â€¦"
 
 
 def create_incident(
@@ -807,7 +808,7 @@ def merge_crdt_fields(
             if extra_fields:
                 updated.update(extra_fields)
             if conflicts:
-                updated["open_conflicts"] = list(conflicts)
+                updated["open_conflicts"] = sorted(`n                    conflicts,`n                    key=lambda conflict: json.dumps(conflict, sort_keys=True, default=str),`n                )
             if not direct_changes:
                 updated["version"] = current.get("version", 1) + 1
                 updated["updated_at"] = ts
@@ -827,7 +828,7 @@ def merge_crdt_fields(
         if extra_fields:
             updated.update(extra_fields)
         if conflicts:
-            updated["open_conflicts"] = list(conflicts)
+            updated["open_conflicts"] = sorted(`n                    conflicts,`n                    key=lambda conflict: json.dumps(conflict, sort_keys=True, default=str),`n                )
         if not direct_changes:
             updated["version"] = current.get("version", 1) + 1
             updated["updated_at"] = ts
@@ -1533,8 +1534,6 @@ def save_triage_record(incident_id: str, triage: dict[str, Any]) -> bool:
         incident["triage"] = dict(triage)
         return True
 
- feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
         _incidents.clear()
         _collaboration_notes.clear()
 
@@ -1557,14 +1556,6 @@ def update_incident_idempotent_authorized(
     """Authorize an incident update before applying its idempotent mutation."""
     from fastapi import HTTPException
     from app.security import has_permission, require_incident_scope
-
- feat/726-evidence-integrity-dashboard
-feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
-
-feat/732-analyst-shift-handover
-
-        _incident_id_counter = itertools.count(1)
 
     if not has_permission(principal, "incidents", "update"):
         raise HTTPException(status_code=403, detail="Access forbidden")
@@ -1809,9 +1800,7 @@ def get_shift_handovers(analyst_id: str) -> list[dict[str, Any]]:
                 or item["incoming_analyst"] == analyst_id
             )
         ])
- feat/726-evidence-integrity-dashboard
 
- feat/726-evidence-integrity-dashboard
 # ---------- Analyst Collaboration Notes (Issue #725) ----------
 
 _collaboration_notes: dict[str, dict[str, Any]] = {}
@@ -1937,5 +1926,6 @@ def update_collaboration_note(
         force=force,
         now=now,
     )
+
 
 

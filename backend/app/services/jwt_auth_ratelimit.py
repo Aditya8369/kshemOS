@@ -316,7 +316,7 @@ class JWTAuthService:
         return payload
 
 
-_default_auth_store = PersistentAuthStore(os.getenv("KSHEMOS_AUTH_DB", ":memory:"))
+_default_auth_store = PersistentAuthStore(os.getenv("KSHEMOS_AUTH_DB") or None)
 
 jwt_auth_service = JWTAuthService(
     key_ring=KeyRing.from_env(),

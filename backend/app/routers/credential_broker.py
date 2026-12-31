@@ -11,7 +11,12 @@ from sqlalchemy import select
 
 from app.security import Principal, get_current_principal
 from app.services.credential_broker import (
-    audit, get_secret_provider, require_service, require_tenant, validate_replacement,
+    audit,
+    ephemeral_token_broker,
+    get_secret_provider,
+    require_service,
+    require_tenant,
+    validate_replacement,
 )
 from app.services.credential_broker_models import IntegrationCredential
 from app.services.persistence import get_session
@@ -30,6 +35,45 @@ class CredentialCreate(BaseModel):
 class CredentialRotate(BaseModel):
     secret: SecretStr
     expires_at: datetime | None = None
+
+
+class MintTokenRequest(BaseModel):
+    requested_scopes: list[str] = Field(..., min_length=1)
+    allowed_scopes: list[str] = Field(default_factory=lambda: ["incidents:read", "evidence:read"])
+    ttl_seconds: int = Field(default=300, ge=1)
+
+
+class VerifyTokenRequest(BaseModel):
+    token: str = Field(..., min_length=1)
+
+
+@router.post("/tokens/mint", status_code=status.HTTP_201_CREATED)
+def mint_ephemeral_token(payload: MintTokenRequest, principal: Principal = Depends(get_current_principal)):
+    try:
+        return ephemeral_token_broker.mint(
+            subject=principal.subject,
+            allowed_scopes=payload.allowed_scopes,
+            requested_scopes=payload.requested_scopes,
+            ttl_seconds=payload.ttl_seconds,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/tokens/verify")
+def verify_ephemeral_token(payload: VerifyTokenRequest):
+    try:
+        claims = ephemeral_token_broker.verify(payload.token)
+        return {"valid": True, "claims": claims}
+    except PermissionError as exc:
+        raise HTTPException(status_code=401, detail=str(exc)) from exc
+
+
+@router.post("/tokens/{jti}/revoke")
+def revoke_ephemeral_token(jti: str, principal: Principal = Depends(get_current_principal)):
+    return ephemeral_token_broker.revoke(jti, actor=principal.subject)
 
 
 def _metadata(row: IntegrationCredential) -> dict:

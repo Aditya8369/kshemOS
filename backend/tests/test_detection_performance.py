@@ -76,3 +76,54 @@ def test_does_not_store_request_payload():
     metrics = monitor.get_metrics()[0]
     assert "payload" not in metrics
     assert "transcript" not in metrics
+from app.services.detection_performance import DetectionPerformanceMonitor
+
+
+def test_detects_adaptive_latency_spike_with_evidence():
+    monitor = DetectionPerformanceMonitor(min_baseline_observations=5)
+
+    for timestamp in range(5):
+        monitor.record("module_a", 100, timestamp=timestamp)
+
+    monitor.record("module_a", 300, timestamp=6)
+
+    alert = next(
+        a for a in monitor.list_alerts()
+        if a["type"] == "baseline_latency_spike"
+    )
+    assert alert["evidence"]["observed_latency_ms"] == 300
+    assert alert["evidence"]["baseline_average_ms"] == 100
+    assert alert["evidence"]["historical_samples"] == 5
+
+
+def test_detects_adaptive_latency_drop():
+    monitor = DetectionPerformanceMonitor(min_baseline_observations=5)
+
+    for timestamp in range(5):
+        monitor.record("module_b", 400, timestamp=timestamp)
+
+    monitor.record("module_b", 50, timestamp=6)
+
+    assert any(
+        a["type"] == "baseline_latency_drop"
+        for a in monitor.list_alerts()
+    )
+
+
+def test_does_not_detect_anomaly_without_enough_history():
+    monitor = DetectionPerformanceMonitor(min_baseline_observations=5)
+
+    monitor.record("module_c", 100, timestamp=1)
+    monitor.record("module_c", 500, timestamp=2)
+
+    assert not any(
+        a["type"].startswith("baseline_latency")
+        for a in monitor.list_alerts()
+    )
+
+
+def test_sensitivity_is_configurable():
+    monitor = DetectionPerformanceMonitor()
+    monitor.configure(sensitivity=4.0)
+
+    assert monitor.sensitivity == 4.0

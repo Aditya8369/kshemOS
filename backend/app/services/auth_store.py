@@ -9,11 +9,23 @@ import time
 from pathlib import Path
 
 
+def _default_db_path() -> str:
+    """Durable default: the shared DATABASE_URL sqlite file (fail-open :memory: only if explicit)."""
+    from app.services.persistence import database_url
+
+    url = database_url() or ""
+    if url.startswith("sqlite:///"):
+        path = url[len("sqlite:///"):]
+        if path and path != ":memory:":
+            return path
+    return "kshemos.db"
+
+
 class PersistentAuthStore:
     """Thread-safe, WAL-backed SQLite store for revoked JTIs and rate-limit events."""
 
     def __init__(self, db_path: str | Path | None = None) -> None:
-        resolved = db_path if db_path is not None else os.getenv("KSHEMOS_AUTH_DB", ":memory:")
+        resolved = db_path if db_path is not None else (os.getenv("KSHEMOS_AUTH_DB") or _default_db_path())
         self.db_path = str(resolved)
         self._lock = threading.RLock()
         self._shared_conn: sqlite3.Connection | None = None

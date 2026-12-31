@@ -17,6 +17,7 @@ from app.models import (
     ThreatHeatmapResponse,
 )
 from app.services import spatial_intelligence as service
+from app.services.spatial_kde_patrol import estimate_hotspot_kde_and_patrol
 
 router = APIRouter(prefix="/api/spatial", tags=["Predictive Spatial Intelligence & Threat Heatmap"])
 
@@ -73,3 +74,19 @@ def query_citizen_micro_advisory(
 ):
     """GET variant for quick browser-based location probing."""
     return service.evaluate_citizen_micro_advisory(lat, lng)
+
+
+@router.post("/kde-patrol")
+def compute_kde_patrol_ranking(payload: dict[str, Any]):
+    """Compute deterministic time-decayed grid KDE scores and priority patrol ranking."""
+    try:
+        return estimate_hotspot_kde_and_patrol(
+            incidents=payload.get("incidents", []),
+            cell_size_deg=float(payload.get("cell_size_deg", 0.02)),
+            bandwidth_km=float(payload.get("bandwidth_km", 3.0)),
+            half_life_hours=float(payload.get("half_life_hours", 24.0)),
+            top_n=int(payload.get("top_n", 5)),
+            available_units=int(payload.get("available_units", 6)),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

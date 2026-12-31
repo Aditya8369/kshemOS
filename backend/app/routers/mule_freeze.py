@@ -18,8 +18,23 @@ from app.models import (
     RevokeFreezeRequest,
 )
 from app.services import mule_freeze
+from app.services.freeze_dispatch_tracker import freeze_dispatch_tracker
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/mule-freeze", tags=["UPI Mule Account Freeze (CFCFRMS / 1930)"])
+
+
+class IdempotentFreezeRequest(BaseModel):
+    idempotency_key: str = Field(..., min_length=1)
+    incident_id: str = Field(..., min_length=1)
+    bank_ifsc: str = Field(..., min_length=4)
+    account_ref: str = Field(..., min_length=3)
+    amount_inr: float = Field(..., gt=0)
+
+
+class DeliveryStatusUpdateRequest(BaseModel):
+    status: str = Field(..., min_length=1)
+    note: str = Field(default="", max_length=200)
 
 _require_freeze_dispatcher = require_principal_roles(
     "officer", "responder", "supervisor", "commander", "command_officer", "admin"
@@ -182,4 +197,46 @@ def revoke_freeze(
 def get_stats():
     """Retrieve aggregate statistics for the Mule Account Freeze Dashboard."""
     return mule_freeze.get_freeze_stats()
+
+
+@router.post("/dispatch-idempotent")
+def dispatch_freeze_idempotent(
+    payload: IdempotentFreezeRequest,
+    principal: Principal = Depends(_require_freeze_dispatcher),
+):
+    """Idempotently queue a freeze notice, returning the existing notice ID on duplicate requests."""
+    actor = principal.officer_id or principal.subject
+    try:
+        return freeze_dispatch_tracker.dispatch(
+            **payload.model_dump(),
+            authorized_by=actor,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/delivery-status/{notice_id}")
+def get_freeze_delivery_status(notice_id: str):
+    """Query current delivery status and history for a freeze notice."""
+    try:
+        return freeze_dispatch_tracker.get_status(notice_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.post("/delivery-status/{notice_id}")
+def update_freeze_delivery_status(
+    notice_id: str,
+    payload: DeliveryStatusUpdateRequest,
+    principal: Principal = Depends(_require_freeze_acknowledger),
+):
+    """Advance delivery status (queued -> acknowledged / failed) with audit history."""
+    try:
+        return freeze_dispatch_tracker.update_status(
+            notice_id, new_status=payload.status, note=payload.note
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 

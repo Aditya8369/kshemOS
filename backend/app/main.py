@@ -8,16 +8,21 @@ from collections import defaultdict, deque
 
 from fastapi.responses import JSONResponse
 
+from app.routers import notification_delivery
 from app.routers import region_failover
 from app.routers import threat_intelligence
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 
 from app.routers import (
     advisory,
- feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
+    cfcfrms_outbox,
+    extension_guardian,
+    permission_auditor,
+    risk_propagation,
 
     jurisdiction,
     response_teams,
@@ -36,8 +41,6 @@ from app.routers import (
     cli_spoof,
     syndicate_triage,
     mule_freeze,
- feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
 
     webhooks,
 
@@ -150,8 +153,6 @@ from app.routers import (
     voice_fingerprint,
     voice_safety_hotline,
     wallet_inspector,
- feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
 
     job_verify,
     cyberbullying,
@@ -165,7 +166,6 @@ from app.routers import (
     webhook_security,
     ws_pubsub,
 
- feat/726-evidence-integrity-dashboard
 
     multimedia_verification,
 
@@ -189,6 +189,89 @@ app = FastAPI(
     ),
     version="0.1.0",
 )
+
+
+# Centralized structured API error responses.
+_HTTP_ERROR_CODES = {
+    400: "BAD_REQUEST",
+    401: "UNAUTHORIZED",
+    403: "FORBIDDEN",
+    404: "NOT_FOUND",
+    405: "METHOD_NOT_ALLOWED",
+    409: "CONFLICT",
+    422: "VALIDATION_ERROR",
+    429: "RATE_LIMITED",
+}
+
+
+def _error_response(code: str, message: str, status_code: int, details=None):
+    error = {
+        "code": code,
+        "message": message,
+    }
+    if details is not None:
+        error["details"] = details
+
+    return JSONResponse(
+        status_code=status_code,
+        content={"error": error},
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def structured_http_exception_handler(request: Request, exc: StarletteHTTPException):
+    code = _HTTP_ERROR_CODES.get(
+        exc.status_code,
+        "SERVER_ERROR" if exc.status_code >= 500 else "HTTP_ERROR",
+    )
+    message = (
+        "An internal server error occurred."
+        if exc.status_code >= 500
+        else str(exc.detail)
+    )
+
+    return _error_response(
+        code,
+        message,
+        exc.status_code,
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def structured_validation_exception_handler(
+    request: Request,
+    exc: RequestValidationError,
+):
+    details = [
+        {
+            "field": ".".join(str(part) for part in error["loc"]),
+            "message": error["msg"],
+            "type": error["type"],
+        }
+        for error in exc.errors()
+    ]
+
+    return _error_response(
+        "VALIDATION_ERROR",
+        "Request validation failed.",
+        422,
+        details,
+    )
+
+
+@app.exception_handler(Exception)
+async def structured_unexpected_exception_handler(
+    request: Request,
+    exc: Exception,
+):
+    logger.exception("Unhandled API exception")
+
+    return _error_response(
+        "INTERNAL_SERVER_ERROR",
+        "An unexpected server error occurred.",
+        500,
+    )
+
 
 # Configurable in-memory API rate limiting.
 _RATE_WINDOW = max(1, int(os.getenv("API_RATE_LIMIT_WINDOW", "60")))
@@ -256,7 +339,10 @@ async def api_rate_limit_middleware(request: Request, call_next):
     return await call_next(request)
 
 
-from app.middleware.rate_limit import RateLimitMiddleware
+from app.middleware.rate_limit import (
+    RateLimitMiddleware,
+    rate_limit_telemetry,
+)
 
 # Permissive CORS for hackathon demo purposes — tighten before any real deployment.
 app.add_middleware(
@@ -295,6 +381,7 @@ app.include_router(training_drills.router)
 app.include_router(multilingual_asr.router)
 app.include_router(live_call_safety.router)
 app.include_router(incident_notifications.router)
+app.include_router(notification_delivery.router)
 app.include_router(official_contacts.router)
 app.include_router(dpdp.router)
 app.include_router(evidence.router)
@@ -399,6 +486,33 @@ def root():
         "status": "ok",
         "docs": "/docs",
     }
+
+
+@app.get("/api/admin/rate-limit/metrics", tags=["Admin"])
+def rate_limit_metrics(request: Request, hours: int = 24):
+    if hours < 1 or hours > 720:
+        return JSONResponse(
+            status_code=400,
+            content={"detail": "hours must be between 1 and 720"},
+        )
+
+    principal = try_resolve_optional_principal(
+        request.headers.get("authorization")
+    )
+
+    if principal is None:
+        return JSONResponse(
+            status_code=401,
+            content={"detail": "Authentication required"},
+        )
+
+    if principal.role != "admin":
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "Admin access required"},
+        )
+
+    return rate_limit_telemetry.dashboard_snapshot(hours)
 
 
 # ============================================================
@@ -539,10 +653,6 @@ async def audit_api_requests(request: Request, call_next):
 # Register centralized audit API.
 app.include_router(audit_router)
 
- feat/726-evidence-integrity-dashboard
-feat/726-evidence-integrity-dashboard
-
-feat/731-webhook-delivery-monitoring
 
 app.include_router(webhooks.router)
 
@@ -609,10 +719,7 @@ async def distributed_trace_middleware(request: Request, call_next):
         finally:
             _tracing.reset_current_trace(token)
 
-feat/726-evidence-integrity-dashboard
- feat/726-evidence-integrity-dashboard
 
-feat/731-webhook-delivery-monitoring
 
 
 app.include_router(maintenance.router)
