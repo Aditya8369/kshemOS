@@ -58,7 +58,7 @@ export const test = base.extend({
     });
     await context.routeWebSocket('**/*', (socket) => {
       const socketUrl = new URL(socket.url());
-      if (socketUrl.origin === origin && socketUrl.pathname === '/api/ws/officer-feed') {
+      if (socketUrl.host === new URL(origin).host && socketUrl.pathname === '/api/ws/officer-feed') {
         // Keep the officer-feed realtime connection inside the synthetic test boundary.
         socket.close();
         return;
