@@ -97,6 +97,21 @@ TXN001,2026-11-10T11:00:00Z,VICTIM_Z,SBI,SBIN001,MULE_Z,HDFC,HDFC001,600000,IMPS
   assert.equal(notified, true);
 });
 
+test('empty imports preserve the previous Money Trail analysis without notifying subscribers', () => {
+  const store = new MoneyTrailStore();
+  const header = 'utr,timestamp,sender,receiver,amount';
+  const csv = header + '\nT1,2026-12-20T10:00:00Z,A,B,150';
+  const previous = store.ingest('CASE-1', csv, null);
+  let notifications = 0;
+  store.subscribe(() => { notifications += 1; });
+
+  for (const input of [header, header + '\r\n  \r\n', null]) {
+    assert.throws(() => store.ingest('CASE-1', input, []), /at least one transaction/i);
+    assert.strictEqual(store.getAnalysis('CASE-1'), previous);
+    assert.equal(notifications, 0);
+  }
+});
+
 test('exportScheduleAsCsv exports the cached backend analysis, not the sample', () => {
   const store = new MoneyTrailStore();
   store.setCachedAnalysis({
