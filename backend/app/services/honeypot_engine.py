@@ -600,6 +600,7 @@ def _ioc_graph_node_id(ioc: Dict[str, Any]) -> str:
     return f"IOC-{value}"
 
 
+@fraud_graph.graph_mutation
 def bridge_iocs_to_fraud_graph(
     *,
     session_id: str,
@@ -620,7 +621,7 @@ def bridge_iocs_to_fraud_graph(
             "ring_id": None,
         }
 
-    graph = fraud_graph.get_graph()
+    graph = fraud_graph.get_mutable_graph()
     store = fraud_graph._get_store()
     now_iso = datetime.now(timezone.utc).isoformat()
     hub_node = f"HONEYPOT_SIM-{session_id}"

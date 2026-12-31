@@ -123,6 +123,7 @@ def test_integrity_report_detects_checkpoint_signature_tampering(tmp_path):
 
     conn = sqlite3.connect(db_file)
     conn.execute(
+        conn.execute("DROP TRIGGER IF EXISTS prevent_audit_checkpoint_update")
         "UPDATE audit_checkpoints SET hmac_signature = ?",
         ("invalid-signature",),
     )

@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 import networkx as nx
 
 from app.services import incidents
-from app.services.fraud_graph import get_graph
+from app.services.fraud_graph import get_mutable_graph, graph_mutation
 from app.services.fraud_graph_reviews import get_review_history
 
 
@@ -141,8 +141,9 @@ def _score_pair(left: dict, right: dict, thresholds: dict) -> dict | None:
     }
 
 
+@graph_mutation
 def _register_candidate_edge(left: dict, right: dict, score: dict) -> str:
-    graph = get_graph()
+    graph = get_mutable_graph()
     left_id = left["id"]
     right_id = right["id"]
     edge_id = _edge_id(left_id, right_id)

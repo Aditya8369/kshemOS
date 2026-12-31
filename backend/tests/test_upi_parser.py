@@ -1,6 +1,6 @@
 import pytest
 
-from app.services.upi_parser import inspect_upi_payload
+from app.services.upi_parser import inspect_upi_uri as inspect_upi_payload
 
 
 def codes(result):

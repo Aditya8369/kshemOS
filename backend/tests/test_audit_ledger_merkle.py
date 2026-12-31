@@ -200,6 +200,43 @@ def test_api_checkpoint_verify_and_merkle_proof_endpoints(tmp_path):
     assert check_resp.status_code == 200
     assert check_resp.json()["valid"] is True
 
+    # Reject malformed Merkle proof inputs at the API boundary.
+    malformed_payloads = [
+        {
+            "leaf_hash": "invalid",
+            "proof": [],
+            "merkle_root": proof_body["merkle_root"],
+        },
+        {
+            "leaf_hash": proof_body["leaf_hash"],
+            "proof": [{"position": "middle", "hash": "a" * 64}],
+            "merkle_root": proof_body["merkle_root"],
+        },
+        {
+            "leaf_hash": proof_body["leaf_hash"],
+            "proof": [{"position": "right", "hash": "invalid"}],
+            "merkle_root": proof_body["merkle_root"],
+        },
+        {
+            "leaf_hash": proof_body["leaf_hash"],
+            "proof": [{"position": "right", "hash": "a" * 64, "extra": "value"}],
+            "merkle_root": proof_body["merkle_root"],
+        },
+    ]
+
+    for malformed_payload in malformed_payloads:
+        invalid_resp = client.post(
+            "/api/audit-ledger/merkle-proof/verify",
+            json=malformed_payload,
+        )
+        assert invalid_resp.status_code == 422
+
+    # Sequence identifiers must be positive.
+    invalid_sequence = client.get(
+        "/api/audit-ledger/checkpoints/verify?from_sequence_id=0"
+    )
+    assert invalid_sequence.status_code == 422
+
     # Missing entry -> 404
     missing_resp = client.get("/api/audit-ledger/events/does-not-exist/merkle-proof")
     assert missing_resp.status_code == 404

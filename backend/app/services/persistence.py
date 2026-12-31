@@ -955,6 +955,7 @@ class OfficerAvailabilityRecord(Base):
         DateTime(timezone=True), nullable=False
     )
 
+
 class RegionHealthSignalRecord(Base):
     """Persist health observations for service deployment regions."""
 
@@ -1017,3 +1018,198 @@ class FailoverDecisionRecord(Base):
         nullable=False,
     )
 
+
+class MigrationExecutionRecord(Base):
+    """Persist database migration execution and recovery state."""
+
+    __tablename__ = "migration_executions"
+    __table_args__ = (
+        Index("ix_migration_execution_status", "status"),
+        Index("ix_migration_execution_version", "migration_version"),
+    )
+
+    migration_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    migration_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending"
+    )
+    checkpoint: Mapped[Optional[str]] = mapped_column(String(256), nullable=True)
+    worker_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    attempt_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    failure_details: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    rollback_verified: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class MigrationDependencyRecord(Base):
+    """Persist ordered dependencies between database migrations."""
+
+    __tablename__ = "migration_dependencies"
+    __table_args__ = (
+        UniqueConstraint(
+            "migration_id",
+            "depends_on_id",
+            name="uq_migration_dependency",
+        ),
+    )
+
+    dependency_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    migration_id: Mapped[str] = mapped_column(
+        String(128),
+        ForeignKey("migration_executions.migration_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    depends_on_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class EventDeadLetterRecord(Base):
+    """Durable reference to an event that failed during delivery or processing."""
+
+    __tablename__ = "event_dead_letters"
+    __table_args__ = (
+        Index("ix_event_dead_letters_status", "status"),
+        Index("ix_event_dead_letters_retryable", "retryable"),
+    )
+
+    event_ref: Mapped[str] = mapped_column(String(64), primary_key=True)
+    source_event_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    incident_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+    original_metadata: Mapped[dict] = mapped_column(JSON, nullable=False)
+    failure_reason: Mapped[str] = mapped_column(Text, nullable=False)
+    failure_class: Mapped[str] = mapped_column(String(32), nullable=False)
+    retryable: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    schema_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class EventReplayCheckpointRecord(Base):
+    """Durable checkpoint for an isolated event replay execution."""
+
+    __tablename__ = "event_replay_checkpoints"
+
+    replay_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    event_refs: Mapped[list] = mapped_column(JSON, nullable=False)
+    next_offset: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    batch_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
+    schema_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    report: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    updated_at: Mapped[int] = mapped_column(BigInteger, nullable=False)
+
+
+class WorkflowExecutionRecord(Base):
+    """Persist the lifecycle of a multi-step workflow."""
+
+    __tablename__ = "workflow_executions"
+
+    workflow_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending"
+    )
+    current_step_index: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0
+    )
+    failure_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    completed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class WorkflowStepExecutionRecord(Base):
+    """Persist execution and compensation state for each workflow step."""
+
+    __tablename__ = "workflow_step_executions"
+    __table_args__ = (
+        UniqueConstraint(
+            "workflow_id",
+            "step_key",
+            name="uq_workflow_step_key",
+        ),
+        UniqueConstraint(
+            "workflow_id",
+            "step_order",
+            name="uq_workflow_step_order",
+        ),
+        Index(
+            "ix_workflow_step_status",
+            "workflow_id",
+            "status",
+            "compensation_status",
+        ),
+    )
+
+    step_execution_id: Mapped[str] = mapped_column(
+        String(64), primary_key=True
+    )
+    workflow_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("workflow_executions.workflow_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    step_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    step_order: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="pending"
+    )
+    compensation_status: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="not_required"
+    )
+    retryable: Mapped[Optional[bool]] = mapped_column(
+        Boolean, nullable=True
+    )
+    attempt_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0
+    )
+    input_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    output_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from app.services.rule_dry_run import rule_dry_run_service
+from app.services.sandboxed_rule_ast import UnsafeRuleError, diff_rule_expressions
 
 router = APIRouter(prefix="/api/rules/dry-run", tags=["Rule Dry-Run Preview"])
 
@@ -50,3 +51,22 @@ def cancel_dry_run_preview(preview_id: str, x_actor_id: str = Header(...)):
         return rule_dry_run_service.cancel_preview(preview_id=preview_id, actor=x_actor_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+class AstDiffRequest(BaseModel):
+    active_expression: str = Field(..., min_length=1, max_length=500)
+    candidate_expression: str = Field(..., min_length=1, max_length=500)
+    corpus: list[dict] = Field(default_factory=list, max_length=200)
+
+
+@router.post("/ast-diff")
+def run_sandboxed_ast_diff(body: AstDiffRequest):
+    """Evaluate active vs candidate sandboxed AST rules and return classification deltas."""
+    try:
+        return diff_rule_expressions(
+            active_expression=body.active_expression,
+            candidate_expression=body.candidate_expression,
+            corpus=body.corpus,
+        )
+    except UnsafeRuleError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
