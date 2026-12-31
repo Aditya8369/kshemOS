@@ -16,8 +16,25 @@ from app.models import (
     RevokeGuestUnitRequest,
 )
 from app.services import mutual_aid as mutual_aid_service
+from app.services import mutual_aid_escalation
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api/mutual-aid", tags=["Cross-Jurisdiction Mutual Aid & Rebalancing"])
+
+
+class MutualAidSlaRequestItem(BaseModel):
+    request_id: str = Field(..., min_length=1)
+    primary_station_id: str = Field(..., min_length=1)
+    status: str = Field(default="pending")
+    sla_deadline_ms: int
+    escalation_tier: int = Field(default=1, ge=1)
+    requested_units_count: int = Field(default=1, ge=1)
+
+
+class SlaEscalationEvaluateRequest(BaseModel):
+    requests: list[MutualAidSlaRequestItem] = Field(default_factory=list)
+    now_ms: Optional[int] = None
+    stations: Optional[list[dict[str, Any]]] = None
 
 
 # ---------- Mutual Aid Declarations ----------
@@ -144,17 +161,43 @@ def evaluate_dynamic_rebalancing():
     return mutual_aid_service.evaluate_dynamic_rebalancing()
 
 
-@router.get("/requests")
-def list_interstate_mutual_aid_requests():
-    """List inter-state mutual aid requests with SLA tracking and state-wise nodal contacts."""
-    return mutual_aid_service.list_interstate_requests()
+# ---------- SLA Breach Escalation & Nodal Fallback Matrix ----------
 
-
-@router.post("/requests/{req_id}/ack")
-def acknowledge_interstate_mutual_aid_request(req_id: str, status: str = Query("ACKNOWLEDGED")):
-    """Transition an inter-state mutual aid request status (ACKNOWLEDGED, EVIDENCE_SHARED, CLOSED)."""
+@router.get("/fallback-matrix")
+def get_fallback_matrix(
+    primary_station_id: str = Query(..., min_length=1),
+    required_capacity: int = Query(default=1, ge=1),
+):
+    """Return deterministically ranked backup nodal stations for a primary station."""
     try:
-        return mutual_aid_service.acknowledge_interstate_request(req_id=req_id, next_status=status)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        ranked = mutual_aid_escalation.rank_fallback_stations(
+            primary_station_id=primary_station_id,
+            required_capacity=required_capacity,
+        )
+        return {
+            "primary_station_id": primary_station_id.strip().upper(),
+            "required_capacity": required_capacity,
+            "eligible_fallbacks": ranked,
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/sla-escalations/evaluate")
+def evaluate_mutual_aid_sla_escalations(req: SlaEscalationEvaluateRequest):
+    """Evaluate unacknowledged mutual-aid requests past SLA deadlines and assign fallback routing."""
+    try:
+        return mutual_aid_escalation.evaluate_sla_escalations(
+            [item.model_dump() for item in req.requests],
+            now_ms=req.now_ms,
+            stations=req.stations,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.get("/sla-escalations/audit")
+def list_sla_escalation_audit():
+    """Return recorded SLA breach escalation audit entries."""
+    return {"entries": mutual_aid_escalation.get_escalation_audit_log()}
 

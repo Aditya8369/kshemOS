@@ -310,3 +310,23 @@ def run_all_tests():
 
 if __name__ == "__main__":
     run_all_tests()
+
+
+
+def test_tampered_snapshot_is_rejected_without_changing_live_configuration():
+    snapshots = service.list_snapshots()
+    snapshot_id = snapshots[0]["snapshot_id"]
+
+    original_jurisdictions = service.list_jurisdictions()
+    target = next(s for s in service._snapshots if s["snapshot_id"] == snapshot_id)
+    target["jurisdictions"][0]["name"] = "Tampered Configuration"
+
+    validation = service.validate_snapshot(snapshot_id)
+    assert validation["valid"] is False
+    assert validation["status"] == "invalid"
+
+    restore_result = service.restore_snapshot(snapshot_id, "OFF-TEST")
+    assert restore_result is None
+
+    assert service.list_jurisdictions() == original_jurisdictions
+    assert service.list_snapshot_validation_history()

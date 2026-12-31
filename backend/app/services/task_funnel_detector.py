@@ -220,7 +220,34 @@ def analyze_task_scam_funnel(
             }
         )
 
+    stage_warnings_map = {
+        "stage_1_initial_lure": "Initial micro-task payouts are commonly used to build false trust before recharge demands.",
+        "stage_2_telegram_pivot": "Avoid moving job communications to unverified Telegram groups or anonymous receptionist handles.",
+        "stage_3_prepaid_recharge": "Never transfer advance deposits or recharge balances to unlock VIP or merchant tasks.",
+        "stage_4_withdrawal_extortion": "CRITICAL: Do not pay 'tax', 'penalty', or 'unlock' fees to recover frozen funds — report on 1930.",
+    }
+    stage_warnings = [
+        {"stage": st, "warning": stage_warnings_map[st]}
+        for st in detected_stages
+        if st in stage_warnings_map
+    ]
+    stage_transitions = [
+        {"from_stage": detected_stages[i], "to_stage": detected_stages[i + 1]}
+        for i in range(len(detected_stages) - 1)
+    ]
+
+    has_critical_flag = any(f["severity"] == "critical" for f in flags)
     clamped_score = min(100, risk_score)
+    if stage4_hits:
+        clamped_score = max(clamped_score, 85)
+        alert_level = "critical"
+    elif clamped_score >= 70 or has_critical_flag:
+        alert_level = "critical" if clamped_score >= 70 else "high"
+    elif clamped_score >= 40:
+        alert_level = "high"
+    else:
+        alert_level = "low"
+
     if clamped_score >= 70:
         verdict = "confirmed_task_scam_funnel"
         current_stage = detected_stages[-1] if detected_stages else "stage_3_prepaid_recharge"
@@ -241,11 +268,19 @@ def analyze_task_scam_funnel(
             "No overt prepaid recharge trap detected. Still verify job offers strictly on the company's official careers domain."
         )
 
+    evidence_count = len(stage1_hits) + len(stage2_hits) + len(stage3_hits) + len(stage4_hits)
+    confidence = round(min(0.95, 0.25 + 0.12 * evidence_count + 0.1 * len(detected_stages)), 2)
+
     return {
         "risk_score": clamped_score,
+        "alert_level": alert_level,
+        "confidence": confidence,
+        "evidence_count": evidence_count,
         "verdict": verdict,
         "current_funnel_stage": current_stage,
         "detected_stages": detected_stages,
+        "stage_transitions": stage_transitions,
+        "stage_warnings": stage_warnings,
         "extracted_handles": handles,
         "cloned_brands": matched_brands,
         "implied_daily_inr": round(implied_daily, 2),

@@ -14,26 +14,55 @@ function parseDateSafe(raw) {
     return Number.isNaN(d.getTime()) ? null : d;
 }
 
+// A comma or newline only ends a field when it is outside quotes.
+function parseStatementRows(text) {
+    const rows = [];
+    let row = [];
+    let field = "";
+    let quoted = false;
+
+    for (let i = 0; i < text.length; i += 1) {
+        const char = text[i];
+        if (char === '"' && quoted && text[i + 1] === '"') {
+            field += '"';
+            i += 1;
+        } else if (char === '"' && (quoted || !field.trim())) {
+            quoted = !quoted;
+        } else if (!quoted && (char === "," || char === "\n" || char === "\r")) {
+            row.push(field.trim());
+            field = "";
+            if (char !== ",") {
+                if (row.some(Boolean)) rows.push(row);
+                row = [];
+                if (char === "\r" && text[i + 1] === "\n") i += 1;
+            }
+        } else {
+            field += char;
+        }
+    }
+
+    if (quoted) throw new Error("Unclosed quoted field in statement CSV.");
+    row.push(field.trim());
+    if (row.some(Boolean)) rows.push(row);
+    return rows;
+}
+
 export function scanStatementCsvLocally({
     csvText,
     dwellThresholdMinutes = 15,
     structuringThresholdInr = 50000,
 }) {
-    const lines = String(csvText || "")
-        .trim()
-        .split(/\r?\n/)
-        .map((l) => l.trim())
-        .filter(Boolean);
+    const rows = parseStatementRows(String(csvText || "").trim());
 
-    if (lines.length < 2) {
+    if (rows.length < 2) {
         throw new Error("CSV must include a header row and at least one transaction row.");
     }
 
-    const headers = lines[0].split(",").map((h) => h.trim().toLowerCase());
+    const headers = rows[0].map((h) => h.toLowerCase());
     const transactions = [];
 
-    for (let i = 1; i < lines.length; i += 1) {
-        const cols = lines[i].split(",").map((c) => c.trim());
+    for (let i = 1; i < rows.length; i += 1) {
+        const cols = rows[i];
         const row = {};
         headers.forEach((h, idx) => {
             row[h] = cols[idx] || "";

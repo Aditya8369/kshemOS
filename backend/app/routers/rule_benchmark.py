@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 
 from app.services.benchmark_runner import (
     BENCHMARK_TEST_SUITE,
+    run_regression_benchmark,
     run_scam_rule_benchmark,
     run_threshold_sweep,
 )
@@ -55,46 +56,13 @@ def run_custom_benchmark(body: BenchmarkRunRequest):
     )
 
 
-@router.get("/sweep")
-def get_threshold_sweep(
-    min_threshold: int = Query(default=30, ge=1, le=99),
-    max_threshold: int = Query(default=90, ge=1, le=99),
-    step: int = Query(default=5, ge=1, le=50),
-    baseline_f1: float | None = Query(default=None, ge=0.0, le=1.0),
-    dataset: str = Query(default="labeled"),
-    include_inconclusive: bool = Query(default=False),
-    fail_on_regression: bool = Query(default=False),
-) -> JSONResponse:
-    try:
-        report = run_threshold_sweep(
-            min_threshold=min_threshold,
-            max_threshold=max_threshold,
-            step=step,
-            baseline_f1=baseline_f1,
-            dataset=dataset,
-            include_inconclusive=include_inconclusive,
-        )
-    except ValueError as exc:
-        return JSONResponse(status_code=422, content={"detail": str(exc)})
-
-    status_code = 409 if (fail_on_regression and report["regression_guard"]["regression_detected"]) else 200
-    return JSONResponse(status_code=status_code, content=report)
+rules_benchmark_router = APIRouter(prefix="/api/rules/benchmark", tags=["Rule Engine Benchmark"])
 
 
-@router.post("/sweep")
-def post_threshold_sweep(body: ThresholdSweepRequest) -> JSONResponse:
-    try:
-        report = run_threshold_sweep(
-            min_threshold=body.min_threshold,
-            max_threshold=body.max_threshold,
-            step=body.step,
-            baseline_f1=body.baseline_f1,
-            dataset=body.dataset,
-            include_inconclusive=body.include_inconclusive,
-            custom_cases=[c.model_dump() for c in body.custom_cases],
-        )
-    except ValueError as exc:
-        return JSONResponse(status_code=422, content={"detail": str(exc)})
-
-    status_code = 409 if (body.fail_on_regression and report["regression_guard"]["regression_detected"]) else 200
-    return JSONResponse(status_code=status_code, content=report)
+@rules_benchmark_router.post("/run")
+def run_rules_regression_benchmark(body: BenchmarkRunRequest):
+    """Run corpus benchmark returning per-category precision/recall and >2% FP regression diffs."""
+    return run_regression_benchmark(
+        threshold=body.threshold,
+        custom_cases=[c.model_dump() for c in body.custom_cases],
+    )

@@ -218,7 +218,6 @@ class PersistentAuditLedger:
                 );
                 """
             )
-
             conn.execute(
                 """
                 CREATE TRIGGER IF NOT EXISTS prevent_audit_checkpoint_update
@@ -228,7 +227,6 @@ class PersistentAuditLedger:
                 END;
                 """
             )
-    
             conn.execute(
                 """
                 CREATE TRIGGER IF NOT EXISTS prevent_audit_checkpoint_delete
@@ -238,7 +236,6 @@ class PersistentAuditLedger:
                 END;
                 """
             )
-    
         finally:
             self._close_if_transient(conn)
 

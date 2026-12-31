@@ -11,6 +11,10 @@ from pydantic import BaseModel, Field
 from app import security
 from app.security import Principal, get_current_principal, require_incident_scope
 from app.services import incidents, incident_playbooks as playbooks
+from app.services.playbook_branching_engine import (
+    evaluate_playbook_branches,
+    record_step_execution_audit,
+)
 
 router = APIRouter(prefix="/api/incidents", tags=["Incident Response Playbooks"])
 
@@ -399,3 +403,40 @@ def export_execution(
         return service.export_execution(principal, execution_id)
     except Exception as exc:
         raise _translate(exc) from exc
+
+
+@management_router.post("/evaluate-branch")
+def evaluate_branch(
+    payload: dict,
+    principal: Principal = Depends(get_current_principal),
+):
+    _authorize(principal)
+    try:
+        return evaluate_playbook_branches(
+            incident=payload.get("incident") or {},
+            rules=payload.get("rules"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@management_router.post("/executions/{execution_id}/steps/audit")
+def audit_execution_step(
+    execution_id: str,
+    payload: dict,
+    principal: Principal = Depends(get_current_principal),
+):
+    _authorize(principal, "update")
+    audit_log: list[dict] = []
+    try:
+        entry = record_step_execution_audit(
+            audit_log,
+            execution_id=execution_id,
+            step_id=str(payload.get("step_id") or ""),
+            actor_id=_actor(principal),
+            status=str(payload.get("status") or ""),
+            notes=str(payload.get("notes") or ""),
+        )
+        return {"recorded": True, "audit_entry": entry}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc

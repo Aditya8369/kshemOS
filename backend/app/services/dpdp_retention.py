@@ -472,6 +472,9 @@ class DPDPRetentionEnforcer:
 
         return {
             "dry_run": dry_run,
+            "policy_version": POLICY_VERSION,
+            "actor_id": actor_id,
+            "retention_policy": dict(self.retention_ttl_days),
             "candidate_count": len(candidates),
             "candidates": candidates,
             "skipped_legal_hold": skipped_legal_hold,
@@ -507,6 +510,63 @@ class DPDPRetentionEnforcer:
                     else None
                 ),
             }
+
+    def get_compliance_report(
+        self,
+        *,
+        warning_days: int = 7,
+        now: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Report upcoming expirations, expired records, and legal-hold exclusions."""
+        if isinstance(warning_days, bool) or not isinstance(warning_days, int) or warning_days < 0:
+            raise ValueError("warning_days must be a non-negative integer")
+
+        current_time = _ensure_utc(now or datetime.now(timezone.utc))
+        warning_cutoff = current_time + timedelta(days=warning_days)
+        expiring = []
+        expired = []
+        held = []
+        erased = []
+
+        with self._lock, self._open_session() as session:
+            rows = session.execute(
+                select(DPDPRetentionRow).order_by(DPDPRetentionRow.expires_at)
+            ).scalars().all()
+
+            for row in rows:
+                expires_at = _ensure_utc(row.expires_at)
+                item = {
+                    "record_id": row.record_id,
+                    "category": row.category,
+                    "created_at": _ensure_utc(row.created_at).isoformat(),
+                    "expires_at": expires_at.isoformat(),
+                    "days_remaining": (expires_at - current_time).total_seconds() / 86400,
+                    "status": row.status,
+                }
+
+                if row.erased:
+                    erased.append(item)
+                elif self._has_active_hold(session, row):
+                    held.append(item)
+                elif expires_at <= current_time:
+                    expired.append(item)
+                elif expires_at <= warning_cutoff:
+                    expiring.append(item)
+
+        return {
+            "generated_at": current_time.isoformat(),
+            "warning_days": warning_days,
+            "upcoming_expirations": expiring,
+            "expired_records": expired,
+            "legal_hold_exclusions": held,
+            "erased_records": erased,
+            "counts": {
+                "upcoming_expirations": len(expiring),
+                "expired_records": len(expired),
+                "legal_hold_exclusions": len(held),
+                "erased_records": len(erased),
+            },
+        }
 
     def list_tombstones(self, limit: int = 100) -> list[dict[str, Any]]:
         with self._lock, self._open_session() as session:

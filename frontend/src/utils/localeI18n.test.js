@@ -7,9 +7,12 @@ import {
   resolveLocale,
   findMissingTranslationKeys,
   formatDateTime,
+  formatLocaleDate,
   formatNumber,
   formatPercent,
   formatCurrency,
+  formatCurrencyINR,
+  formatPlural,
   resolveWithFallback,
   validateTranslationTemplates,
 } from './localeI18n.js';
@@ -79,4 +82,34 @@ test('resolveWithFallback handles missing keys gracefully without throwing', () 
   assert.equal(missing.value, 'nonexistent.key');
   assert.equal(missing.fallbackUsed, true);
   assert.equal(missing.locale, DEFAULT_LOCALE);
+});
+
+test('resolveLocale supports BCP-47 tags, underscores, and case-insensitive matching', () => {
+  assert.equal(resolveLocale('hi'), 'hi-IN');
+  assert.equal(resolveLocale('hi_IN'), 'hi-IN');
+  assert.equal(resolveLocale('HI-in'), 'hi-IN');
+  assert.equal(resolveLocale('en-US'), 'en-IN');
+  assert.equal(resolveLocale('fr-FR'), 'en-IN');
+  assert.equal(resolveLocale(null), 'en-IN');
+});
+
+test('formatPlural, formatCurrencyINR, and formatLocaleDate handle valid and invalid inputs', () => {
+  assert.equal(
+    formatPlural(0, { zero: 'No alerts', one: '{count} alert', other: '{count} alerts' }, 'en-IN'),
+    'No alerts',
+  );
+  assert.equal(
+    formatPlural(1, { one: '{count} alert', other: '{count} alerts' }, 'en-IN'),
+    '1 alert',
+  );
+  assert.equal(
+    formatPlural(3, { one: '{count} alert', other: '{count} alerts' }, 'en-IN'),
+    '3 alerts',
+  );
+  assert.ok(formatCurrencyINR(2500, 'en-IN').includes('2,500'));
+  assert.equal(formatCurrencyINR(NaN, 'en-IN'), '');
+  assert.equal(formatCurrencyINR(null, 'en-IN'), '');
+  assert.ok(formatLocaleDate('2026-12-16T10:00:00Z', 'en-IN').length > 0);
+  assert.equal(formatLocaleDate('not-a-date', 'en-IN'), '');
+  assert.equal(formatLocaleDate(null, 'en-IN'), '');
 });
