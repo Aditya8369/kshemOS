@@ -34,6 +34,12 @@ from app.models import (
     UrlUnshortenRequest,
     UrlUnshortenResponse,
 )
+from app.services.url_ssrf_redirect import (
+    SSRFBlockedError,
+    UrlValidationError,
+    resolve_and_validate_host,
+    validate_url_syntax,
+)
 
 logger = logging.getLogger("kshemOS.sms_verifier")
 
@@ -483,9 +489,35 @@ def unshorten_url_trace(raw_url: str, max_hops: int = 5) -> UnshortenedUrlTrace:
                 ),
             )
 
+    # Enforce SSRF/scheme validation before any live request
+    safe_max_hops = max(1, min(int(max_hops or 5), 10))
+    ssrf_blocked = False
+    ssrf_reason: Optional[str] = None
+    protocol_downgrade = False
+
+    try:
+        current_url, initial_host, initial_port = validate_url_syntax(raw_url)
+        resolve_and_validate_host(initial_host, initial_port)
+    except (UrlValidationError, SSRFBlockedError) as exc:
+        ssrf_blocked = True
+        ssrf_reason = str(exc)
+        parsed_bad = urllib.parse.urlparse(raw_url or "")
+        bad_domain = (parsed_bad.hostname or raw_url or "").lower()
+        return UnshortenedUrlTrace(
+            original_short_url=raw_url,
+            final_destination_url=raw_url,
+            final_domain=bad_domain,
+            final_ip=None,
+            redirect_count=0,
+            redirect_chain=[],
+            is_threat_domain=True,
+            is_legitimate_bank_domain=False,
+            threat_summary=f"Blocked unsafe URL before request: {ssrf_reason}",
+        )
+
     # Attempt safe live HTTP HEAD/GET resolution with redirects disabled
     hop_count = 0
-    while hop_count < max_hops:
+    while hop_count < safe_max_hops:
         hop_count += 1
         try:
             req = urllib.request.Request(
@@ -509,10 +541,23 @@ def unshorten_url_trace(raw_url: str, max_hops: int = 5) -> UnshortenedUrlTrace:
             status_code = http_err.code
             location = http_err.headers.get("Location")
             if status_code in (301, 302, 303, 307, 308) and location:
-                # Resolve relative redirects
+                # Resolve relative redirects and validate every hop against SSRF policy
                 next_url = urllib.parse.urljoin(current_url, location)
-                hops.append(UrlRedirectHop(hop_number=hop_count, url=current_url, status_code=status_code, destination=next_url))
-                current_url = next_url
+                prev_scheme = urllib.parse.urlparse(current_url).scheme.lower()
+                try:
+                    normalized_next, next_host, next_port = validate_url_syntax(next_url)
+                    resolve_and_validate_host(next_host, next_port)
+                except (UrlValidationError, SSRFBlockedError) as exc:
+                    ssrf_blocked = True
+                    ssrf_reason = str(exc)
+                    hops.append(UrlRedirectHop(hop_number=hop_count, url=current_url, status_code=status_code, destination=next_url))
+                    current_url = next_url
+                    break
+                next_scheme = urllib.parse.urlparse(normalized_next).scheme.lower()
+                if prev_scheme == "https" and next_scheme == "http":
+                    protocol_downgrade = True
+                hops.append(UrlRedirectHop(hop_number=hop_count, url=current_url, status_code=status_code, destination=normalized_next))
+                current_url = normalized_next
             else:
                 hops.append(UrlRedirectHop(hop_number=hop_count, url=current_url, status_code=status_code, destination=current_url))
                 break
@@ -524,28 +569,35 @@ def unshorten_url_trace(raw_url: str, max_hops: int = 5) -> UnshortenedUrlTrace:
     parsed_final = urllib.parse.urlparse(current_url)
     final_domain = parsed_final.netloc.split(":")[0].lower() if parsed_final.netloc else current_url.lower()
 
-    # DNS IP lookup
+    # DNS IP lookup (only when not already SSRF-blocked)
     final_ip = None
-    try:
-        if final_domain:
-            final_ip = socket.gethostbyname(final_domain)
-    except Exception:
-        final_ip = None
+    if not ssrf_blocked:
+        try:
+            if final_domain:
+                final_ip = socket.gethostbyname(final_domain)
+        except Exception:
+            final_ip = None
 
     # Threat categorization
     is_threat = (
-        any(final_domain.endswith(ext) for ext in SUSPICIOUS_DOMAIN_EXTENSIONS)
+        ssrf_blocked
+        or protocol_downgrade
+        or any(final_domain.endswith(ext) for ext in SUSPICIOUS_DOMAIN_EXTENSIONS)
         or any(kw in current_url.lower() for kw in SUSPICIOUS_PHISHING_KEYWORDS)
         or re.match(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$", final_domain) is not None
     )
-    is_bank = any(
+    is_bank = (not ssrf_blocked) and any(
         final_domain.endswith(d)
         for entity in DLT_REGISTERED_ENTITIES.values()
         for d in entity.get("official_domains", [])
     )
 
     threat_summary = None
-    if is_threat:
+    if ssrf_blocked:
+        threat_summary = f"Blocked unsafe redirect destination: {ssrf_reason}"
+    elif protocol_downgrade:
+        threat_summary = f"Protocol downgrade (HTTPS -> HTTP) detected redirecting to '{final_domain}'."
+    elif is_threat:
         threat_summary = f"Identified High-Risk Phishing/Smishing Domain: '{final_domain}'."
     elif is_bank:
         threat_summary = f"Verified Legitimate Financial Portal: '{final_domain}'."

@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "node --test",
+    "perf:budget": "node scripts/check-route-budgets.mjs --report dist/route-budgets.json",
     "test:e2e": "playwright test",
     "test:e2e:report": "playwright show-report"
   },

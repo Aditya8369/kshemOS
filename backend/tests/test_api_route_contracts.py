@@ -63,3 +63,45 @@ def test_openapi_contract_matches_registered_api_routes():
             assert operation.get("responses"), (
                 f"{method} {path} has no documented responses"
             )
+
+
+def test_openapi_contract_has_valid_schema_references_and_unique_operations():
+    """Detect broken schema references and duplicate operation IDs."""
+    schema = app.openapi()
+    component_schemas = schema.get("components", {}).get("schemas", {})
+    operation_ids = set()
+
+    def validate_references(value, location):
+        if isinstance(value, dict):
+            ref = value.get("$ref")
+            if ref and ref.startswith("#/components/schemas/"):
+                name = ref.rsplit("/", 1)[-1]
+                assert name in component_schemas, (
+                    f"Broken schema reference {ref} at {location}"
+                )
+
+            for key, nested in value.items():
+                validate_references(nested, f"{location}.{key}")
+
+        elif isinstance(value, list):
+            for index, nested in enumerate(value):
+                validate_references(nested, f"{location}[{index}]")
+
+    for path, path_item in schema.get("paths", {}).items():
+        for method, operation in path_item.items():
+            if method.lower() not in {
+                "get", "post", "put", "patch", "delete", "options", "head"
+            }:
+                continue
+
+            operation_id = operation.get("operationId")
+            assert operation_id, f"Missing operationId: {method.upper()} {path}"
+            assert operation_id not in operation_ids, (
+                f"Duplicate operationId: {operation_id}"
+            )
+            operation_ids.add(operation_id)
+
+            validate_references(
+                operation,
+                f"{method.upper()} {path}",
+            )

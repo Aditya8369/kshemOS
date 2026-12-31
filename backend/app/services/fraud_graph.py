@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import copy
 from collections import deque
+from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import wraps
 import hashlib
+import threading
+from threading import RLock
+from typing import Any, Callable, Iterator, ParamSpec, TypeVar
 
 import networkx as nx
 
@@ -16,56 +22,111 @@ from app.data.seed_graph import (
 )
 from app.services.graph_store import create_graph_store
 
+_graph_lock: RLock = threading.RLock()
 _graph: nx.Graph | None = None
 _graph_store = None
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 HARVESTED_HONEYPOT_ACCOUNTS: set[str] = set()
 
 
 def _get_store():
-    """Return the configured graph adapter."""
+    """Return the configured graph adapter, lazily initializing it thread-safely."""
     global _graph_store
+
+    if _graph_store is None:
+        with _graph_lock:
+            if _graph_store is None:
+                _graph_store = create_graph_store()
 
     return _graph_store
 
 
+def graph_mutation(operation: Callable[_P, _R]) -> Callable[_P, _R]:
+    """Serialize an intentional shared-graph mutation with snapshot creation."""
+
+    @wraps(operation)
+    def synchronized_operation(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with _graph_lock:
+            return operation(*args, **kwargs)
+
+    return synchronized_operation
+
+
+@contextmanager
+def mutate_graph() -> Iterator[nx.Graph]:
+    """Yield the live graph while holding its mutation lock."""
+
+    with _graph_lock:
+        yield get_mutable_graph()
+
 
 def _build_graph() -> nx.Graph:
     """Build and initialize the configured graph backend."""
-
-    store = _get_store()
-
-    store.seed_graph(
-        accounts=ACCOUNTS,
-        edges=EDGES,
-        flagged_accounts=FLAGGED_ACCOUNTS,
-        known_mule_accounts=KNOWN_MULE_ACCOUNTS,
-    )
-
-    return store.load_graph()
+    with _graph_lock:
+        store = _get_store()
+        store.seed_graph(
+            accounts=ACCOUNTS,
+            edges=EDGES,
+            flagged_accounts=FLAGGED_ACCOUNTS,
+            known_mule_accounts=KNOWN_MULE_ACCOUNTS,
+        )
+        return store.load_graph()
 
 
-def get_graph() -> nx.Graph:
-    """Return a NetworkX-compatible graph snapshot."""
+def _sync_node_flags(graph: nx.Graph) -> None:
+    """Synchronize module-level account flag sets safely from graph node metadata."""
+    for account, attrs in graph.nodes(data=True):
+        if not isinstance(attrs, dict):
+            continue
+        if bool(attrs.get("harvested", False)):
+            HARVESTED_HONEYPOT_ACCOUNTS.add(account)
+        if bool(attrs.get("flagged", False)):
+            FLAGGED_ACCOUNTS.add(account)
+        if bool(attrs.get("known_mule", False)):
+            KNOWN_MULE_ACCOUNTS.add(account)
+
+
+def get_mutable_graph() -> nx.Graph:
+    """Return the shared graph for code already inside a mutation boundary."""
 
     global _graph
 
-    if _graph is None:
-        _graph = _build_graph()
+    with _graph_lock:
+        if _graph is None:
+            initialized = _build_graph()
+            _sync_node_flags(initialized)
+            _graph = initialized
 
-        for account in _graph.nodes:
-            node = _graph.nodes[account]
+        return _graph
 
-            if node.get("harvested"):
-                HARVESTED_HONEYPOT_ACCOUNTS.add(account)
 
-            if node.get("flagged"):
-                FLAGGED_ACCOUNTS.add(account)
+def get_graph_snapshot() -> nx.Graph:
+    """Return an isolated deep copy for read-only graph queries."""
 
-            if node.get("known_mule"):
-                KNOWN_MULE_ACCOUNTS.add(account)
+    with _graph_lock:
+        return copy.deepcopy(get_mutable_graph())
 
-    return _graph
+
+def get_graph() -> nx.Graph:
+    """Return an isolated graph copy; use mutate_graph() for shared mutations."""
+
+    return get_graph_snapshot()
+
+
+def reset_graph_state(*, close_store: bool = False) -> None:
+    """Reset cached graph and store state under lock (for controlled reloads and tests)."""
+    global _graph, _graph_store
+
+    with _graph_lock:
+        store = _graph_store
+        _graph = None
+        _graph_store = None
+        HARVESTED_HONEYPOT_ACCOUNTS.clear()
+        if close_store and store is not None and hasattr(store, "close"):
+            store.close()
 
 
 def get_neighborhood_subgraph(
@@ -193,7 +254,7 @@ def get_neighborhood_diagnostics(
     graph: nx.Graph | None = None,
 ) -> dict:
     """Return bounded cycle-detection and hub-centrality diagnostics for an account neighborhood."""
-    target_graph = graph if graph is not None else get_graph()
+    target_graph = graph if graph is not None else get_graph_snapshot()
     account_found = account_id in target_graph
     subgraph, graph_truncated = get_neighborhood_subgraph(
         target_graph, account_id, max_depth=max_depth, max_nodes=max_nodes
@@ -223,7 +284,7 @@ def export_deterministic_subgraph(
     graph: nx.Graph | None = None,
 ) -> dict:
     """Export a canonically sorted, deterministic JSON-ready subgraph with diagnostics."""
-    target_graph = graph if graph is not None else get_graph()
+    target_graph = graph if graph is not None else get_graph_snapshot()
     account_found = account_id in target_graph
     subgraph, graph_truncated = get_neighborhood_subgraph(
         target_graph, account_id, max_depth=max_depth, max_nodes=max_nodes
@@ -271,11 +332,12 @@ def export_deterministic_subgraph(
     }
 
 
+@graph_mutation
 def seed_default_graph() -> nx.Graph:
     """Reset and re-seed the default fraud graph."""
     global _graph
     _graph = None
-    return get_graph()
+    return get_graph_snapshot()
 
 
 def _public_provenance(value: Any) -> str:
@@ -360,6 +422,7 @@ def _get_explainable_paths(
     )
 
 
+@graph_mutation
 def inject_harvested_mule_account(
     account_id: str,
     connected_to: str = "ACC-1002",
@@ -367,7 +430,7 @@ def inject_harvested_mule_account(
 ) -> dict:
     """Persist an account harvested by the AI Telephony Honeypot."""
 
-    graph = get_graph()
+    graph = get_mutable_graph()
     store = _get_store()
 
     HARVESTED_HONEYPOT_ACCOUNTS.add(account_id)
@@ -436,7 +499,10 @@ def inject_harvested_mule_account(
 def get_ring_info(account_id: str) -> dict:
     """Return fraud-ring information with explainable relationships."""
 
-    graph = get_graph()
+    with _graph_lock:
+        graph = copy.deepcopy(get_mutable_graph())
+        is_known_mule = account_id in KNOWN_MULE_ACCOUNTS
+        harvested_by_honeypot = account_id in HARVESTED_HONEYPOT_ACCOUNTS
 
     if account_id not in graph:
         return {
@@ -483,10 +549,10 @@ def get_ring_info(account_id: str) -> dict:
     if flagged_neighbor:
         base += 0.3
 
-    if account_id in KNOWN_MULE_ACCOUNTS:
+    if is_known_mule:
         base += 0.2
 
-    if account_id in HARVESTED_HONEYPOT_ACCOUNTS:
+    if harvested_by_honeypot:
         base = max(base, 0.96)
 
     mule_probability = round(min(1.0, base), 2)
@@ -511,12 +577,11 @@ def get_ring_info(account_id: str) -> dict:
         "shared_signals": shared_signals,
         "edges": edges,
         "paths": paths,
-        "harvested_by_honeypot": (
-            account_id in HARVESTED_HONEYPOT_ACCOUNTS
-        ),
+        "harvested_by_honeypot": harvested_by_honeypot,
     }
 
 
+@graph_mutation
 def link_voiceprint_cluster_to_fraud_graph(
     cluster_id: str,
     speaker_alias: str,
@@ -531,7 +596,7 @@ def link_voiceprint_cluster_to_fraud_graph(
     linking disparate phone numbers, bank accounts, and geographic locations
     associated with a confirmed SAME_CALLER_SYNDICATE_OPERATOR.
     """
-    graph = get_graph()
+    graph = get_mutable_graph()
     store = _get_store()
     now_iso = datetime.now(timezone.utc).isoformat()
 

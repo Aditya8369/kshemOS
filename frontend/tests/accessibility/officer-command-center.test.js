@@ -5,8 +5,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   createFocusTrap,
+  getActiveTrapStackSize,
   getFocusableElements,
   handleRovingKeyDown,
+  isElementFocusable,
 } from '../../src/utils/focusTrap.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -157,4 +159,119 @@ test('Officer Command Center incidentDashboard components expose required ARIA c
   assert.match(bannerSrc, /role="region"/);
   assert.match(bannerSrc, /role="alert"/);
   assert.match(bannerSrc, /role="status"/);
+});
+
+test('nested focus traps delegate Escape and Tab exclusively to the topmost trap', () => {
+  const triggerBtn = createMockElement('BUTTON');
+  const outerBtn = createMockElement('BUTTON');
+  const innerBtn = createMockElement('BUTTON');
+  const doc = createMockDocument([triggerBtn, outerBtn, innerBtn]);
+
+  let outerEscaped = false;
+  let innerEscaped = false;
+
+  const outerTrap = createFocusTrap({
+    container: createMockContainer([outerBtn]),
+    onEscape: () => {
+      outerEscaped = true;
+      outerTrap.deactivate();
+    },
+  });
+  const innerTrap = createFocusTrap({
+    container: createMockContainer([innerBtn]),
+    onEscape: () => {
+      innerEscaped = true;
+      innerTrap.deactivate();
+    },
+  });
+
+  triggerBtn.focus();
+  outerTrap.activate(triggerBtn, doc);
+  assert.equal(getActiveTrapStackSize(), 1);
+  assert.equal(outerTrap.isTop(), true);
+  assert.equal(doc.activeElement, outerBtn);
+
+  innerTrap.activate(outerBtn, doc);
+  assert.equal(getActiveTrapStackSize(), 2);
+  assert.equal(outerTrap.isTop(), false);
+  assert.equal(innerTrap.isTop(), true);
+  assert.equal(doc.activeElement, innerBtn);
+
+  // Outer trap ignores Escape while inner trap is on top
+  const outerHandled = outerTrap.handleKeyDown({ key: 'Escape', preventDefault: () => {} }, doc);
+  assert.equal(outerHandled, false);
+  assert.equal(outerEscaped, false);
+
+  // Inner trap handles Escape and restores focus to outerBtn
+  const innerHandled = innerTrap.handleKeyDown({ key: 'Escape', preventDefault: () => {} }, doc);
+  assert.equal(innerHandled, true);
+  assert.equal(innerEscaped, true);
+  assert.equal(getActiveTrapStackSize(), 1);
+  assert.equal(outerTrap.isTop(), true);
+  assert.equal(doc.activeElement, outerBtn);
+
+  // Outer trap now handles Escape and restores focus to triggerBtn
+  outerTrap.handleKeyDown({ key: 'Escape', preventDefault: () => {} }, doc);
+  assert.equal(outerEscaped, true);
+  assert.equal(getActiveTrapStackSize(), 0);
+  assert.equal(doc.activeElement, triggerBtn);
+});
+
+test('getFocusableElements excludes inert/hidden ancestors and includes contenteditable', () => {
+  const inertAncestor = createMockElement('DIV', { inert: '' });
+  const childInInert = createMockElement('BUTTON');
+  childInInert.parentElement = inertAncestor;
+
+  const hiddenAncestor = createMockElement('DIV', { hidden: '' });
+  const childInHidden = createMockElement('BUTTON');
+  childInHidden.parentElement = hiddenAncestor;
+
+  const ariaHiddenAncestor = createMockElement('DIV', { 'aria-hidden': 'true' });
+  const childInAriaHidden = createMockElement('INPUT');
+  childInAriaHidden.parentElement = ariaHiddenAncestor;
+
+  const editableDiv = createMockElement('DIV', { contenteditable: 'true' });
+  const disabledEditableDiv = createMockElement('DIV', { contenteditable: 'false', tabIndex: -1 });
+  const normalBtn = createMockElement('BUTTON');
+
+  assert.equal(isElementFocusable(childInInert), false);
+  assert.equal(isElementFocusable(childInHidden), false);
+  assert.equal(isElementFocusable(childInAriaHidden), false);
+  assert.equal(isElementFocusable(editableDiv), true);
+  assert.equal(isElementFocusable(disabledEditableDiv), false);
+
+  const container = createMockContainer([
+    childInInert,
+    childInHidden,
+    childInAriaHidden,
+    editableDiv,
+    disabledEditableDiv,
+    normalBtn,
+  ]);
+  assert.deepEqual(getFocusableElements(container), [editableDiv, normalBtn]);
+});
+
+test('recoverFocus moves focus to remaining element when active element is disabled or removed', () => {
+  const firstBtn = createMockElement('BUTTON');
+  const secondBtn = createMockElement('BUTTON');
+  const doc = createMockDocument([firstBtn, secondBtn]);
+
+  const trap = createFocusTrap({
+    container: createMockContainer([firstBtn, secondBtn]),
+  });
+
+  trap.activate(null, doc);
+  assert.equal(doc.activeElement, firstBtn);
+
+  // Active element is still valid — no recovery needed
+  assert.equal(trap.recoverFocus(doc), false);
+
+  // Disable active element and recover focus
+  firstBtn.disabled = true;
+  assert.equal(trap.recoverFocus(doc), true);
+  assert.equal(doc.activeElement, secondBtn);
+
+  // Disconnect active element — no focusables remain
+  secondBtn.isConnected = false;
+  trap.deactivate();
 });

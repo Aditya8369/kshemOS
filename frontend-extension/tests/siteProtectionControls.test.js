@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  normalizeOrigin,
-  createDefaultSettings,
   addAllowlistedSite,
-  removeAllowlistedSite,
+  classifyOrigin,
+  createDefaultSettings,
   getEffectiveTabProtection,
+  normalizeOrigin,
+  pruneExpiredAllowlistEntries,
+  removeAllowlistedSite,
 } from '../src/background/siteProtectionControls.js';
 
 test('normalizes http/https origins and rejects invalid or punycode hosts', () => {
@@ -28,4 +30,33 @@ test('manages per-site allowlist and effective tab protection state', () => {
 
   settings = removeAllowlistedSite(settings, 'https://trusted.gov.in');
   assert.equal(getEffectiveTabProtection(settings, 'https://trusted.gov.in/').active, true);
+});
+
+test('supports TTL expiry, per-feature pauses, and IDN classification', () => {
+  const idn = classifyOrigin('https://xn--sbi-90a.com/login');
+  assert.equal(idn.valid, true);
+  assert.equal(idn.kind, 'punycode_idn');
+
+  const now = 1_000_000;
+  let settings = createDefaultSettings();
+  settings = addAllowlistedSite(settings, 'https://temp.example.com', {
+    nowMs: now,
+    ttlMs: 5_000,
+  });
+
+  assert.equal(getEffectiveTabProtection(settings, 'https://temp.example.com', now + 1_000).active, false);
+  assert.equal(getEffectiveTabProtection(settings, 'https://temp.example.com', now + 6_000).active, true);
+
+  const pruned = pruneExpiredAllowlistEntries(settings, now + 6_000);
+  assert.equal(pruned.allowlistEntries.length, 0);
+
+  settings = addAllowlistedSite(settings, 'https://partial.example.com', {
+    nowMs: now,
+    features: { linkScanner: false },
+  });
+  const partial = getEffectiveTabProtection(settings, 'https://partial.example.com', now + 1_000);
+  assert.equal(partial.active, true);
+  assert.equal(partial.reason, 'site_feature_paused');
+  assert.equal(partial.effectiveFeatures.linkScanner, false);
+  assert.equal(partial.effectiveFeatures.remoteAccessGuard, true);
 });

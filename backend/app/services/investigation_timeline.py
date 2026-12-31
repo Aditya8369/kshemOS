@@ -65,13 +65,18 @@ def normalize_timeline_event(
     }
 
 
-def sort_timeline_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Sort timeline events chronologically, placing unknown timestamps last."""
+def sort_timeline_events(
+    events: list[dict[str, Any]],
+    *,
+    reverse: bool = False,
+) -> list[dict[str, Any]]:
+    """Sort timeline events in either direction, keeping unknown timestamps last."""
     return sorted(
         events,
         key=lambda event: (
             event.get("timestamp_ms") is None,
-            event.get("timestamp_ms") or 0,
+            -(event.get("timestamp_ms") or 0) if reverse
+            else (event.get("timestamp_ms") or 0),
             event.get("event_id") or "",
         ),
     )

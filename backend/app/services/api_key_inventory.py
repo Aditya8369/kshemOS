@@ -353,6 +353,8 @@ class ApiKeyInventoryService:
         """Revoke grace-expired, hard-expired, and stale unused API keys with audit records."""
         if unused_ttl_days < 1:
             raise ValueError("unused_ttl_days must be >= 1")
+        if not isinstance(tenant_id, str) or not tenant_id.strip():
+            raise ValueError("tenant_id is required for tenant-scoped key sweeps")
         current = _ensure_utc(now or datetime.now(timezone.utc))
         unused_cutoff = current - timedelta(days=unused_ttl_days)
 
